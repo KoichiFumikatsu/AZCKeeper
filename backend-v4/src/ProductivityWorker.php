@@ -20,6 +20,8 @@ namespace Keeper;
 final class ProductivityWorker
 {
     public const VERSION='activity-b1-1';
+    /** Veces que una corrida calcula el mismo dia (el segundo cierra lo que llego durante el primero). */
+    private const MAX_PER_RUN=2;
     /** @param ?\Closure $probe solo para pruebas: se llama con ('prepared'|'written', tenant, day). */
     public function __construct(private Database $db, private ?\Closure $probe = null) {}
 
@@ -36,11 +38,18 @@ final class ProductivityWorker
         // abierto horas despues de la medianoche UTC), el mas reciente primero; las siguientes, el dia pendiente mas viejo.
         // Antes era siempre el mas viejo: con lotes atrasados que volvian a ensuciar dias viejos, hoy quedaba sin calcular
         // toda la mañana. Un dia que quedo pendiente durante su calculo (llego un envio) se vuelve a tomar en la misma
-        // corrida solo cuando no hay dias mas viejos pendientes.
+        // corrida solo cuando no hay dias mas viejos pendientes, y como maximo dos veces por corrida: con envios en vivo el
+        // dia en curso nunca queda limpio y repetirlo hasta agotar el presupuesto solo cargaba el servidor.
+        $times=[];
         while ($done<$maxDays && microtime(true)-$start<$seconds) {
+            $full=array_keys(array_filter($times,fn (int $n): bool => $n>=self::MAX_PER_RUN));
+            $args=$tenant===null?[]:[Util::bin($tenant)];
+            foreach ($full as $key) { [$t,$d]=explode('|',$key,2); array_push($args,hex2bin($t),$d); }
             $order=$done===0?'r.day>=UTC_DATE()-INTERVAL 1 DAY DESC,IF(r.day>=UTC_DATE()-INTERVAL 1 DAY,r.day,NULL) DESC,r.day':'r.day';
-            $row=$this->db->one('SELECT r.tenant_id,r.day FROM rollup_days r JOIN retention_settings s ON s.tenant_id=r.tenant_id WHERE r.dirty=TRUE AND r.day>=UTC_DATE()-INTERVAL s.raw_days DAY AND r.day>=DATE_SUB(UTC_DATE(),INTERVAL s.aggregate_months MONTH)'.($tenant===null?'':' AND r.tenant_id=?')." ORDER BY $order,r.tenant_id LIMIT 1",$tenant===null?[]:[Util::bin($tenant)]);
+            $row=$this->db->one('SELECT r.tenant_id,r.day FROM rollup_days r JOIN retention_settings s ON s.tenant_id=r.tenant_id WHERE r.dirty=TRUE AND r.day>=UTC_DATE()-INTERVAL s.raw_days DAY AND r.day>=DATE_SUB(UTC_DATE(),INTERVAL s.aggregate_months MONTH)'.($tenant===null?'':' AND r.tenant_id=?')
+                .($full===[]?'':' AND (r.tenant_id,r.day) NOT IN ('.implode(',',array_fill(0,count($full),'(?,?)')).')')." ORDER BY $order,r.tenant_id LIMIT 1",$args);
             if (!$row) { break; }
+            $key=bin2hex($row['tenant_id']).'|'.$row['day']; $times[$key]=($times[$key]??0)+1;
             $lock='rollup:'.bin2hex($row['tenant_id']).':'.$row['day'];
             if (!(int)$this->db->one('SELECT GET_LOCK(?,0) acquired',[$lock])['acquired']) { break; }
             try { if ($this->calculate($row['tenant_id'],$row['day'])===false) { $requeued++; } $done++; }

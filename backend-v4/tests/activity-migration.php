@@ -69,6 +69,12 @@ function activityMigrationTests(Database $db): void
     check($worker->run($tid,1,60)['days']===1 && !$dirty($from),'older pending day follows');
     $db->run('UPDATE rollup_days SET dirty=TRUE,input_revision=input_revision+1 WHERE tenant_id=? AND day IN (?,?)',[$tenant,$today,$from]);
     check($worker->run($tid,5,300)['days']===2 && !$dirty($today) && !$dirty($from),'one run covers current and older days');
+    // Envios en vivo durante cada calculo de hoy: la corrida lo calcula dos veces como maximo, no hasta agotar el presupuesto.
+    $live=function (string $point,string $t,string $d) use ($db,$today): void { if ($point==='prepared' && $d===$today) { $db->run('UPDATE rollup_days SET input_revision=input_revision+1 WHERE tenant_id=? AND day=?',[$t,$d]); } };
+    $db->run('UPDATE rollup_days SET dirty=TRUE,input_revision=input_revision+1 WHERE tenant_id=? AND day=?',[$tenant,$today]);
+    $r=(new ProductivityWorker($db,$live))->run($tid,5,300);
+    check($r['days']===2 && $r['requeued']===2 && $dirty($today),'live day calculated at most twice per run '.Util::json($r));
+    check($worker->run($tid,5,300)['days']===1 && !$dirty($today),'live day closes once sends stop');
     check($snapshot===$db->one('SELECT COUNT(*) n,SUM(active_seconds) s FROM episode_daily WHERE tenant_id=?',[$tenant]),'recalculation replaces rather than duplicates');
     $range='?from='.$from.'&to='.$to;
     $apps=expect(adminRequest($admin,'GET','/reports/apps'.$range.'&limit=1'),200,'app top limit');
