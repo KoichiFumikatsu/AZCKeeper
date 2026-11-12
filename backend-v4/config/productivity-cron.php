@@ -19,7 +19,8 @@ try {
     }
     // Finalize only already-current checkpoints after the late-arrival window closes.
     $db->run('UPDATE rollup_days r JOIN retention_settings s ON s.tenant_id=r.tenant_id SET r.finalized_at=UTC_TIMESTAMP(6) WHERE r.dirty=FALSE AND r.calculated_revision=r.input_revision AND r.calculation_version=? AND r.finalized_at IS NULL AND r.day<UTC_DATE()-INTERVAL (s.late_arrival_days+2) DAY'.($tenant===null?'':' AND r.tenant_id=?'),$tenant===null?[ProductivityWorker::VERSION]:[ProductivityWorker::VERSION,Util::bin($tenant)]);
-    $result=(new ProductivityWorker($db))->run($tenant,(int)($options['max-days']??5),(int)($options['budget-seconds']??20));
+    // Presupuesto por defecto 60 s (2026-11-12): un dia de Grupo AZC tarda ~25 s; con 20 s cada vuelta solo alcanzaba el dia en curso y los viejos esperaban.
+    $result=(new ProductivityWorker($db))->run($tenant,(int)($options['max-days']??5),(int)($options['budget-seconds']??60));
     CronRun::ok($db,'productivity');
     echo Util::json($result).PHP_EOL;
 } catch (Throwable $e) {

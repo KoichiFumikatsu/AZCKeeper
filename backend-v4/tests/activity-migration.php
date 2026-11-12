@@ -60,6 +60,15 @@ function activityMigrationTests(Database $db): void
     check(proc_close($process)===0 && $error==='' && json_decode($output,true,16,JSON_THROW_ON_ERROR)['days']===0,'CLI cron invocation uses checkpoints');
     $db->run('UPDATE rollup_days SET dirty=TRUE,input_revision=input_revision+1 WHERE tenant_id=? AND day=?',[$tenant,$from]);
     check($worker->run($tid,1,60)['days']===1,'explicit recalculation');
+    // Dia en curso primero (2026-11-12): lotes atrasados que vuelven a ensuciar dias viejos no deben dejar sin calcular hoy.
+    $today=$db->one('SELECT UTC_DATE() d')['d'];
+    $db->run('INSERT INTO rollup_days (tenant_id,day,dirty) VALUES (?,?,TRUE) ON DUPLICATE KEY UPDATE dirty=TRUE,input_revision=input_revision+1',[$tenant,$today]);
+    $db->run('UPDATE rollup_days SET dirty=TRUE,input_revision=input_revision+1 WHERE tenant_id=? AND day=?',[$tenant,$from]);
+    $dirty=fn (string $d): bool => (bool)$db->one('SELECT dirty FROM rollup_days WHERE tenant_id=? AND day=?',[$tenant,$d])['dirty'];
+    check($worker->run($tid,1,60)['days']===1 && !$dirty($today) && $dirty($from),'current day calculated before older pending days');
+    check($worker->run($tid,1,60)['days']===1 && !$dirty($from),'older pending day follows');
+    $db->run('UPDATE rollup_days SET dirty=TRUE,input_revision=input_revision+1 WHERE tenant_id=? AND day IN (?,?)',[$tenant,$today,$from]);
+    check($worker->run($tid,5,300)['days']===2 && !$dirty($today) && !$dirty($from),'one run covers current and older days');
     check($snapshot===$db->one('SELECT COUNT(*) n,SUM(active_seconds) s FROM episode_daily WHERE tenant_id=?',[$tenant]),'recalculation replaces rather than duplicates');
     $range='?from='.$from.'&to='.$to;
     $apps=expect(adminRequest($admin,'GET','/reports/apps'.$range.'&limit=1'),200,'app top limit');

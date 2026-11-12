@@ -32,8 +32,14 @@ final class ProductivityWorker
         $this->db->run('SET SESSION innodb_lock_wait_timeout=2');
         try {
         // Existing/imported aggregates outside raw retention must never be replaced with empty data.
+        // Orden (2026-11-12): la primera vuelta toma el dia en curso (hoy o ayer en UTC: en America el dia local sigue
+        // abierto horas despues de la medianoche UTC), el mas reciente primero; las siguientes, el dia pendiente mas viejo.
+        // Antes era siempre el mas viejo: con lotes atrasados que volvian a ensuciar dias viejos, hoy quedaba sin calcular
+        // toda la mañana. Un dia que quedo pendiente durante su calculo (llego un envio) se vuelve a tomar en la misma
+        // corrida solo cuando no hay dias mas viejos pendientes.
         while ($done<$maxDays && microtime(true)-$start<$seconds) {
-            $row=$this->db->one('SELECT r.tenant_id,r.day FROM rollup_days r JOIN retention_settings s ON s.tenant_id=r.tenant_id WHERE r.dirty=TRUE AND r.day>=UTC_DATE()-INTERVAL s.raw_days DAY AND r.day>=DATE_SUB(UTC_DATE(),INTERVAL s.aggregate_months MONTH)'.($tenant===null?'':' AND r.tenant_id=?').' ORDER BY r.day,r.tenant_id LIMIT 1',$tenant===null?[]:[Util::bin($tenant)]);
+            $order=$done===0?'r.day>=UTC_DATE()-INTERVAL 1 DAY DESC,IF(r.day>=UTC_DATE()-INTERVAL 1 DAY,r.day,NULL) DESC,r.day':'r.day';
+            $row=$this->db->one('SELECT r.tenant_id,r.day FROM rollup_days r JOIN retention_settings s ON s.tenant_id=r.tenant_id WHERE r.dirty=TRUE AND r.day>=UTC_DATE()-INTERVAL s.raw_days DAY AND r.day>=DATE_SUB(UTC_DATE(),INTERVAL s.aggregate_months MONTH)'.($tenant===null?'':' AND r.tenant_id=?')." ORDER BY $order,r.tenant_id LIMIT 1",$tenant===null?[]:[Util::bin($tenant)]);
             if (!$row) { break; }
             $lock='rollup:'.bin2hex($row['tenant_id']).':'.$row['day'];
             if (!(int)$this->db->one('SELECT GET_LOCK(?,0) acquired',[$lock])['acquired']) { break; }

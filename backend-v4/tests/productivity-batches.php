@@ -109,22 +109,25 @@ function productivityBatchTests(Database $db): void
     (new ProductivityWorker($db))->run($fx['tid'], 5, 60);
     foreach ($fx['days'] as $d) { ($fx['episode'])(1, "$d 14:00", 15, 'excel.exe'); }
     productivityMarkDirty($db, $t, $fx['days']);
-    $old2 = productivitySnapshot($db, $t, $d2); $old3 = productivitySnapshot($db, $t, $d3);
-    $probe = function (string $point, string $tenant, string $day) use ($d2): void { if ($point === 'written' && $day === $d2) { throw new RuntimeException('falla simulada'); } };
+    // Orden del calculo (2026-11-12): primero el dia en curso (ayer, $d3), luego el mas viejo ($d1), luego $d2.
+    // Falla $d1: $d3 ya quedo cerrado antes y $d2 todavia no se toco.
+    [$closed, $failed, $after] = [$d3, $d1, $d2];
+    $old2 = productivitySnapshot($db, $t, $failed); $old3 = productivitySnapshot($db, $t, $after);
+    $probe = function (string $point, string $tenant, string $day) use ($failed): void { if ($point === 'written' && $day === $failed) { throw new RuntimeException('falla simulada'); } };
     try { (new ProductivityWorker($db, $probe))->run($fx['tid'], 5, 60); check(false, 'simulated failure must propagate'); }
     catch (RuntimeException $e) { check($e->getMessage() === 'falla simulada', 'failure propagates to the cron'); }
     check($db->one('SELECT status FROM productivity_cron_status WHERE tenant_id=?', [$t])['status'] === 'failed', 'cron status records the failure');
-    $s1 = $state($d1);
+    $s1 = $state($closed);
     check((int) $s1['dirty'] === 0 && $s1['calculated_revision'] === $s1['input_revision']
-        && (int) $db->one("SELECT COUNT(*) n FROM episode_daily WHERE tenant_id=? AND day=? AND process_name='excel.exe'", [$t, $d1])['n'] === 1, 'day closed before the failure stays committed and complete');
-    $now2 = productivitySnapshot($db, $t, $d2);
+        && (int) $db->one("SELECT COUNT(*) n FROM episode_daily WHERE tenant_id=? AND day=? AND process_name='excel.exe'", [$t, $closed])['n'] === 1, 'day closed before the failure stays committed and complete');
+    $now2 = productivitySnapshot($db, $t, $failed);
     $differs = array_keys(array_filter($old2, fn ($rows, $table) => $rows !== $now2[$table], ARRAY_FILTER_USE_BOTH));
-    check($differs === [] && (int) $state($d2)['dirty'] === 1, 'failed day rolled back entirely (no half day) and stays dirty ' . json_encode([$differs, $state($d2)]));
-    check(productivitySnapshot($db, $t, $d3) === $old3 && (int) $state($d3)['dirty'] === 1, 'day after the failure untouched');
+    check($differs === [] && (int) $state($failed)['dirty'] === 1, 'failed day rolled back entirely (no half day) and stays dirty ' . json_encode([$differs, $state($failed)]));
+    check(productivitySnapshot($db, $t, $after) === $old3 && (int) $state($after)['dirty'] === 1, 'day after the failure untouched');
     check(!$db->one("SELECT 1 FROM information_schema.INNODB_TRX WHERE trx_mysql_thread_id=CONNECTION_ID()"), 'no transaction left open after the failure');
     $r = (new ProductivityWorker($db))->run($fx['tid'], 5, 60);
-    check($r['days'] === 2 && (int) $state($d2)['dirty'] === 0 && (int) $state($d3)['dirty'] === 0
-        && (int) $db->one("SELECT COUNT(*) n FROM episode_daily WHERE tenant_id=? AND day IN (?,?) AND process_name='excel.exe'", [$t, $d2, $d3])['n'] === 2, 'next run recovers the pending days');
+    check($r['days'] === 2 && (int) $state($failed)['dirty'] === 0 && (int) $state($after)['dirty'] === 0
+        && (int) $db->one("SELECT COUNT(*) n FROM episode_daily WHERE tenant_id=? AND day IN (?,?) AND process_name='excel.exe'", [$t, $failed, $after])['n'] === 2, 'next run recovers the pending days');
 
     // Ingest: los dias se marcan juntos al final del request y input_revision sube uno por episodio aceptado, como antes.
     $zone = new DateTimeZone('America/Bogota'); $now = time();
