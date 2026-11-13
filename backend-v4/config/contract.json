@@ -1,5 +1,5 @@
 {
-  "source_sha256": "08ec6951fce2e06154f1d812d692284665bc71ff4c5e4d1bd24eca063828b569",
+  "source_sha256": "c6643e239a041b1c418220fcb4d99a030714b8b232d74d879d72700f526390f3",
   "paths": {
     "/me": {
       "get": {
@@ -12152,7 +12152,8 @@
                   "required": [
                     "plan_id",
                     "name",
-                    "functions"
+                    "functions",
+                    "function_details"
                   ],
                   "properties": {
                     "plan_id": {
@@ -12180,6 +12181,26 @@
                       "type": "array",
                       "items": {
                         "type": "string"
+                      }
+                    },
+                    "function_details": {
+                      "description": "Las mismas funciones de functions, en el mismo orden, con su nombre legible del catalogo.",
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "code",
+                          "name"
+                        ],
+                        "properties": {
+                          "code": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        }
                       }
                     }
                   }
@@ -18931,6 +18952,9 @@
         "summary": "Resumen de protección del cliente",
         "description": "«Seguridad de los equipos → Resumen de protección» (docs/design/2026-10-14-superadmin-por-tareas.md G4). Qué compró el cliente (funciones de control de equipos, planes que las incluyen y personas del alcance a las que llegan), sus ajustes (cuenta de IT, modo de endurecimiento, PIN, Smart App Control) y, por equipo activo del alcance, el estado de cada control (último reporte del agente, endurecimiento, reglas compiladas, Smart App Control y cifrado) con un estado global y sus motivos. Respeta el alcance de la cuenta; las funciones no compradas salen como not_in_plan con detail not_contracted. totals cuenta los equipos tras sede y búsqueda (antes del filtro protection).",
         "security": [
+          {
+            "portalBearer": []
+          },
           {
             "adminSession": []
           }
@@ -28305,6 +28329,7 @@
       }
     },
     "Device": {
+      "description": "Por el Portal (/portal/v1) no salen allowed_commands, computer_rename, release_ring, release_pause_reason, legacy_k3 ni smart_app_control.",
       "type": "object",
       "additionalProperties": false,
       "required": [

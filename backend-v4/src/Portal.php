@@ -27,7 +27,7 @@ final class Portal
     public const LOCK_SECONDS = 900;
     /**
      * Lista blanca (metodo + plantilla del contrato). Lecturas de Inicio, Personas, ficha, ventanas, linea de tiempo,
-     * productividad, puntualidad, ausencias, equipos y horario; escrituras solo propias: registrar ausencia (solo para
+     * productividad, puntualidad, ausencias, equipos, resumen de proteccion de los equipos (2026-11-13) y horario; escrituras solo propias: registrar ausencia (solo para
      * la propia persona, aunque su rol permita mas) y cambiar la contrasena (/portal/v1/password).
      */
     public const ROUTES = [
@@ -37,7 +37,7 @@ final class Portal
         'GET /reports/people', 'GET /reports/presence', 'GET /reports/productivity', 'GET /reports/apps',
         'GET /reports/supervisor', 'GET /users/{id}/supervisor-summary',
         'GET /organization', 'GET /schedules/holidays', 'GET /schedules/holiday-calendars',
-        'GET /absences', 'POST /absences', 'GET /tenants/{id}/devices', 'GET /devices/{id}', 'GET /schedules', 'GET /tenants',
+        'GET /absences', 'POST /absences', 'GET /tenants/{id}/devices', 'GET /devices/{id}', 'GET /tenants/{id}/protection', 'GET /schedules', 'GET /tenants',
     ];
     /** Sesion propia del Portal: en el contrato con su ruta completa. */
     public const SESSION = ['POST /portal/v1/login', 'POST /portal/v1/refresh', 'POST /portal/v1/logout', 'POST /portal/v1/password'];

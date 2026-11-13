@@ -1,6 +1,6 @@
 <?php
 declare(strict_types=1);
-use Keeper\{AccessScope,Config,Database,Portal,Util,Validator};
+use Keeper\{AccessScope,Config,Database,Features,Portal,Util,Validator};
 
 // Encargo 4 (2026-10-13): puerta del Portal. /portal/v1/<ruta> = la misma operacion de /v1/<ruta> con token de persona.
 function portalRequest(string $method, string $path, mixed $body = null, ?string $token = null, array $headers = [], string $prefix = '/portal/v1'): array
@@ -77,6 +77,7 @@ function portalEffectivePlanTests(Database $db): void
         $a = expect($portal, $status, 'effective plan portal ' . $label);
         $b = expect($panel, $status, 'effective plan panel ' . $label);
         if ($status === 200) {
+            $expected['function_details'] = array_map(fn (string $f) => ['code' => $f, 'name' => Features::CATALOG[$f]['name']], $expected['functions']);
             $v->check($op['responses']['200']['content']['application/json']['schema'], json_decode($portal[3]));
             check($a === $expected && $b === $expected, 'effective plan exact DTO and channel parity: ' . $label);
         } else {
@@ -173,9 +174,23 @@ function portalTests(Database $db): void
     check(portalRequest('GET', '/users/' . Util::id($o['ag808']['id']), null, $tok)[0] === 200, 'team member visible');
     $devices = expect(portalRequest('GET', '/tenants/' . $tid . '/devices?limit=100', null, $tok), 200, 'portal devices');
     check(count($devices['data']) === 3, 'devices follow the team scope');
-    check(portalRequest('GET', '/devices/' . $devices['data'][0]['id'], null, $tok)[0] === 200, 'device detail through the portal');
+    $portalDevice = expect(portalRequest('GET', '/devices/' . $devices['data'][0]['id'], null, $tok), 200, 'device detail through the portal');
+    // Fichas de modulos §5 (2026-11-13): el Portal no recibe lo que sirve para operar el equipo (ordenes, borrado, anillo).
+    foreach (Keeper\AdminApi::PORTAL_HIDDEN_DEVICE_FIELDS as $field) {
+        check(!array_key_exists($field, $portalDevice), "portal device detail hides $field");
+        foreach ($devices['data'] as $row) { check(!array_key_exists($field, $row), "portal device list hides $field"); }
+    }
+    check(isset($portalDevice['hostname'], $portalDevice['status']), 'portal device detail keeps what the person sees');
+    check(array_key_exists('allowed_commands', expect(adminRequest($team, 'GET', '/devices/' . $devices['data'][0]['id']), 200, 'panel device detail')), 'panel device detail keeps allowed commands');
     $foreign = secondTenant($db);
     check(portalRequest('GET', '/tenants/' . Util::id($foreign['tenant_id']) . '/devices', null, $tok)[0] === 404, 'other tenant devices 404');
+    // Fichas de modulos §6 (2026-11-13): el cliente ve en el Portal el resumen de proteccion de sus equipos, con el mismo alcance.
+    $portalProtection = expect(portalRequest('GET', '/tenants/' . $tid . '/protection', null, $tok), 200, 'portal protection summary');
+    $panelProtection = expect(adminRequest($team, 'GET', '/tenants/' . $tid . '/protection'), 200, 'panel protection summary');
+    $deviceIds = fn (array $r) => (function ($x) { sort($x); return $x; })(array_column($r['data'], 'device_id'));
+    check($portalProtection['totals'] === $panelProtection['totals'] && $deviceIds($portalProtection) === $deviceIds($panelProtection), 'portal protection matches the panel scope');
+    check($portalProtection['data'] !== [], 'portal protection lists the team devices');
+    check(portalRequest('GET', '/tenants/' . Util::id($foreign['tenant_id']) . '/protection', null, $tok)[0] === 404, 'other tenant protection 404');
     check(portalRequest('GET', '/users', null, $tok, ['x-tenant-id' => Util::id($foreign['tenant_id'])])[0] === 404, 'other tenant header 404');
     $range = '?from=2026-09-10&to=2026-09-11';
     foreach (['/dashboard', '/dashboard/problems', '/reports/people' . $range, '/reports/presence' . $range, '/reports/productivity' . $range, '/reports/apps' . $range, '/absences', '/users/' . Util::id($o['coord2']['id']) . '/activity' . $range] as $path) {

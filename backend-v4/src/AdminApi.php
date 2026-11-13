@@ -59,6 +59,8 @@ final class AdminApi
      * Ordenes que el plan permite para este equipo: las funciones del plan efectivo de su dueño (PersonPlans::functions);
      * sin dueño activo (persona retirada sin reasignar el equipo), las funciones del cliente (Features).
      */
+    /** Campos de la ficha del equipo que no salen por el Portal (son para operar el equipo desde el panel). */
+    public const PORTAL_HIDDEN_DEVICE_FIELDS=['allowed_commands','computer_rename','release_ring','release_pause_reason','legacy_k3','smart_app_control'];
     private function allowedCommands(array $d): array
     {
         $key=bin2hex((string)$d['user_id']);
@@ -441,7 +443,9 @@ final class AdminApi
         $this->access->user($id);
         $plan=PersonPlans::effectivePlan($this->db,$this->tenant,$id);
         $row=$plan===null?null:$this->db->one('SELECT id,name FROM person_plans WHERE tenant_id=? AND id=?',[Util::bin(AdminAuth::PLATFORM),$plan]);
-        return self::response(['plan_id'=>$row?Util::id($row['id']):null,'name'=>$row['name']??null,'functions'=>PersonPlans::functions($this->db,$this->tenant,$id)]);
+        return self::response(['plan_id'=>$row?Util::id($row['id']):null,'name'=>$row['name']??null,'functions'=>$functions=PersonPlans::functions($this->db,$this->tenant,$id),
+            // Nombre legible de cada funcion (el Portal no muestra codigos internos).
+            'function_details'=>array_map(fn(string $f)=>['code'=>$f,'name'=>Features::CATALOG[$f]['name']??$f],$functions)]);
     }
     /** Plan propio de una persona (null = el por defecto de su cliente). */
     private function userPlan(string $id, object $b): array
@@ -801,7 +805,11 @@ final class AdminApi
         $out+=['last_seen_at'=>$r['last_seen_at']===null?null:Util::time($r['last_seen_at']),'ram_bytes'=>(int)$r['ram_bytes'],'capabilities'=>json_decode($r['capabilities']),'policy_version'=>$r['policy_version']===null?null:(int)$r['policy_version'],'version'=>(int)$r['version']];
         // Ordenes que el plan de su dueño permite: el panel deshabilita las demas sin un intento fallido.
         $out['allowed_commands']=$this->allowedCommands($r);
-        $out['computer_rename']=$this->computerRename($r); return $out;
+        $out['computer_rename']=$this->computerRename($r);
+        // Portal (2026-11-13, fichas de modulos §5): solo muestra, no actua sobre equipos. Se quitan las ordenes permitidas
+        // (incluido el borrado), el cambio de nombre, el anillo de versiones y el inventario tecnico de K3 y Smart App Control.
+        if (($this->c['channel']??null)==='portal') { foreach (self::PORTAL_HIDDEN_DEVICE_FIELDS as $k) { unset($out[$k]); } }
+        return $out;
     }
     /**
      * Cambio de nombre de Windows en curso (2026-10-17): la orden rename_computer mas reciente comparada con el hostname

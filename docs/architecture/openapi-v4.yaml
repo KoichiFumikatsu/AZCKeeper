@@ -8061,6 +8061,7 @@ paths:
                 - plan_id
                 - name
                 - functions
+                - function_details
                 properties:
                   plan_id:
                     oneOf:
@@ -8075,6 +8076,16 @@ paths:
                     type: array
                     items:
                       type: string
+                  function_details:
+                    description: Las mismas funciones de functions, en el mismo orden, con su nombre legible del catalogo.
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [code, name]
+                      properties:
+                        code: {type: string}
+                        name: {type: string}
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -12495,6 +12506,7 @@ paths:
         con un estado global y sus motivos. Respeta el alcance de la cuenta; las funciones no compradas salen como
         not_in_plan con detail not_contracted. totals cuenta los equipos tras sede y búsqueda (antes del filtro protection).
       security:
+      - portalBearer: []
       - adminSession: []
       x-tenant-boundary: ID validado contra la sesión y alcance de rol aplicado a las personas dueñas de los equipos.
       x-resources:
@@ -22498,6 +22510,7 @@ components:
           - vacaciones
           - incapacidad
     Device:
+      description: Por el Portal (/portal/v1) no salen allowed_commands, computer_rename, release_ring, release_pause_reason, legacy_k3 ni smart_app_control.
       type: object
       additionalProperties: false
       required:
