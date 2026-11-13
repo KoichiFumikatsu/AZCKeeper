@@ -906,7 +906,7 @@ async function load() {
     }
     if (page === 'intake') await intake({ tenant, content: $('content') });
     else if (operationPaths[page]) await operations({ page, tenant, today, shiftDay });
-    else if (surface === 'portal' && ['home', 'users', 'reports', 'policies'].includes(page)) {
+    else if (surface === 'portal' && ['home', 'users', 'reports', 'presence', 'policies'].includes(page)) {
       await coordinator({ page, tenant, timezone, get, allPages, today, shiftDay, query, permissions });
       // Puesta en marcha: aviso en Inicio para administradores mientras no haya primer equipo operativo (no bloquea).
       if (page === 'home') onboardingBanner({ tenant, content: $('content') });
@@ -924,7 +924,7 @@ async function load() {
       await mountRelocations(advanced);
     }
     // Las pantallas del coordinador fechan en la zona de la empresa; las demás, en la del navegador. Se dice cuál.
-    const companyZone = surface === 'portal' && ['home', 'users', 'reports', 'policies'].includes(page);
+    const companyZone = surface === 'portal' && ['home', 'users', 'reports', 'presence', 'policies'].includes(page);
     const zoneText = companyZone ? `Fechas y horas en la zona horaria de la empresa (${timezone})` : 'Fechas de eventos en la zona horaria del navegador';
     if ($('tz-note')) $('tz-note').textContent = zoneText;
     $('page-status').textContent = `Consulta finalizada a las ${new Intl.DateTimeFormat('es-CO', { timeStyle: 'medium' }).format(new Date()).replace(/\.$/, '')}. ${zoneText}.`;
@@ -948,7 +948,7 @@ async function start() {
   $('refresh').addEventListener('click', load);
   $('tenant-select').addEventListener('change', () => { sessionStorage.setItem('keeper.presentation.tenant', $('tenant-select').value); load(); });
   // En Reportes la consulta la maneja coordinator.js (estado «sin consultar», filtros dependientes); aquí no se recarga.
-  $('date-form')?.addEventListener('submit', event => { event.preventDefault(); if (!(surface === 'portal' && page === 'reports')) load(); });
+  $('date-form')?.addEventListener('submit', event => { event.preventDefault(); if (!(surface === 'portal' && ['reports', 'presence'].includes(page))) load(); });
   await load();
 }
 window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });

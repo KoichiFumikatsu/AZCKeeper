@@ -14,7 +14,7 @@ $portal = [
     'principal' => ['Principal', [['home', 'Inicio', '/'], ['supervisor', 'Supervisor', '/supervisor.php', false], ['users', 'Personas', '/usuarios.php']]],
     'actividad' => ['Actividad y productividad', [['reports', 'Productividad', '/reportes.php'], ['sites', 'Comparar sedes', '/sedes.php', false],
         ['classification', 'Clasificación de apps', '/clasificacion.php', false]]],
-    'presencia' => ['Presencia y puntualidad', [['schedules', 'Horarios', '/horarios.php', false], ['holidays', 'Festivos', '/festivos.php', false]]],
+    'presencia' => ['Presencia y puntualidad', [['presence', 'Presencia', '/presencia.php', false], ['schedules', 'Horarios', '/horarios.php', false], ['holidays', 'Festivos', '/festivos.php', false]]],
     'puertas' => ['Entradas por puerta', [['doors', 'Entradas por puerta', '/puertas.php', false]]],
     'ausencias' => ['Ausencias', [['absences', 'Ausencias', '/ausencias.php', false]]],
     'equipos' => ['Equipos e inventario', [['devices', 'Equipos', '/equipos.php'], ['intake', 'Registrar equipos nuevos', '/alta.php'],

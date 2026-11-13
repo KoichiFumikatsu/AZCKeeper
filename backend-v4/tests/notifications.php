@@ -80,12 +80,12 @@ function notificationTests(Database $db): void
     check($all['badge_count'] === 6 + $nc, 'badge = 4 pending alerts + unseen day summaries');
     if ($nc) {
         check($byType($all)['not_connected']['title'] === '6 sin conectarse hoy' && $byType($all)['not_connected']['group'] === 'today'
-            && $byType($all)['not_connected']['href'] === "/reportes.php?desde=$today&hasta=$today&pestana=presencia&estado=sin_conectarse", 'not connected: separate day summary with filtered link');
+            && $byType($all)['not_connected']['href'] === "/presencia.php?desde=$today&hasta=$today&pestana=dia&estado=sin_conectarse", 'not connected: separate day summary with filtered link');
     }
     check($byType($all)['late_arrivals']['title'] === '2 llegadas tarde hoy' && $byType($all)['absences']['title'] === '2 ausencias hoy', 'day summary, not one per person');
     check($byType($all)['late_arrivals']['group'] === 'today' && $byType($all)['dual_job']['group'] === 'alerts', 'grouped Alertas / Jornada de hoy');
     check($byType($all)['dual_job']['href'] === "/doble-empleo.php?reviewed=0&from=" . (new DateTimeImmutable($today))->modify('-29 days')->format('Y-m-d') . "&to=$tomorrow", 'dual job link filtered to pending');
-    check($byType($all)['late_arrivals']['href'] === "/reportes.php?desde=$today&hasta=$today&pestana=presencia&estado=tarde" && $byType($all)['absences']['href'] === "/ausencias.php?dia=$today"
+    check($byType($all)['late_arrivals']['href'] === "/presencia.php?desde=$today&hasta=$today&pestana=dia&estado=tarde" && $byType($all)['absences']['href'] === "/ausencias.php?dia=$today"
         && $byType($all)['suspicious_apps']['href'] === '/apps-sospechosas.php?reviewed=0', 'day links filtered');
     // La regla de llegada tarde es la de /reports/presence: mismas personas en estado «tarde».
     $presence = expect(adminRequest($platform, 'GET', '/reports/presence'), 200, 'presence today');

@@ -251,6 +251,12 @@ export async function coordinator(ctx) {
     p.append(el('p', `Del ${dayText(data.from)} al ${dayText(dayBefore(data.to))} (ambos incluidos) · Zona horaria: ${data.timezone || ctx.timezone} · Datos hasta: ${time(data.data_through)}`, 'help')); chart(p, series);
     return series;
   }
+  // Cronología de ventanas de una persona en un día (capa 1): la usan la ficha de la persona y el Registro de Productividad.
+  async function timeline(view, id, day) {
+    let offset = 0; const data = [];
+    do { const page = await get(query(`/users/${id}/timeline`, { day, offset, limit: 500 })); data.push(...rows(page)); offset = page.next_offset; } while (offset !== null);
+    pagedTable(view, 'Cronología de apps y sitios', [['Inicio', r => time(r.started_at)], ['Fin', r => time(r.ended_at)], ['App', 'process_name'], ['Sitio', r => r.site || '—']], data, 50);
+  }
   async function migration(parent, devices) {
     if (!devices.length) return;
     const first = await optional(`/devices/${devices[0].id}/migration`, false);
@@ -346,18 +352,26 @@ export async function coordinator(ctx) {
       if (current === version && alive()) draw();
     }
     Object.values(controls).forEach(c => c.onchange = () => { offset = 0; render(); }); let timer; search.oninput = () => { clearTimeout(timer); timer = setTimeout(() => { offset = 0; render(); }, 250); }; await render();
-  } else if (page === 'reports') {
-    // Revisión UX M10: fechas inclusivas (la API recibe `to` = día siguiente), pestañas por tipo de reporte, filtros
-    // dependientes armados con los datos ya cargados y un estado «sin consultar» hasta que se pulsa Consultar.
+  } else if (page === 'reports' || page === 'presence') {
+    // Módulos por capas (Koichi 2026-11-13, docs/architecture/v4-fichas-modulos.md). Productividad: Indicadores · Por día ·
+    // Registro · Configuración. Presencia y puntualidad (antes una pestaña de Productividad): Indicadores · Por día ·
+    // Configuración. Las dos pantallas comparten período, filtros en cadena y el estado «sin consultar».
+    // Revisión UX M10: fechas inclusivas (la API recibe `to` = día siguiente), filtros dependientes armados con los datos
+    // ya cargados y un estado «sin consultar» hasta que se pulsa Consultar.
+    const presenceModule = page === 'presence';
     const form = document.getElementById('date-form');
     const fromInput = document.getElementById('from'), toInput = document.getElementById('to');
     const submit = form.querySelector('button[type=submit]');
     form.querySelectorAll('.report-filters, .report-presets').forEach(n => n.remove());
     if (form.dataset.tenant !== tenant) { delete form.dataset.filters; delete form.dataset.queried; }
     form.dataset.tenant = tenant;
-    // Enlace del icono de notificaciones (?desde=…&hasta=…&pestana=presencia&estado=tarde): la primera consulta ya va filtrada.
+    // Enlaces con consulta lista (?desde=…&hasta=…&pestana=dia&estado=tarde, p. ej. el icono de notificaciones). Los
+    // enlaces viejos siguen sirviendo: resumen y aplicaciones abren Indicadores; presencia abre la pantalla de Presencia.
     const params = new URLSearchParams(location.search), isDay = v => /^\d{4}-\d{2}-\d{2}$/.test(v || '');
-    let preset = !form.dataset.queried && isDay(params.get('desde')) && isDay(params.get('hasta')) ? { tab: params.get('pestana'), status: params.get('estado') } : null;
+    if (!presenceModule && params.get('pestana') === 'presencia') { location.replace(`/presencia.php${location.search}`); return; }
+    const TAB_KEYS = presenceModule ? ['indicadores', 'dia', 'config'] : ['indicadores', 'dia', 'registro', 'config'];
+    const TAB_ALIAS = { resumen: 'indicadores', aplicaciones: 'indicadores', presencia: 'dia' };
+    let preset = !form.dataset.queried && isDay(params.get('desde')) && isDay(params.get('hasta')) ? { tab: TAB_ALIAS[params.get('pestana')] || params.get('pestana'), status: params.get('estado') } : null;
     if (preset) { fromInput.value = params.get('desde'); toInput.value = params.get('hasta'); }
     const [org, users] = await Promise.all([optional('/organization'), optional('/users')]);
     const presets = el('div', undefined, 'report-presets'); presets.setAttribute('role', 'group'); presets.setAttribute('aria-label', 'Períodos rápidos');
@@ -388,6 +402,14 @@ export async function coordinator(ctx) {
       else showState(`Resultados de la consulta de las ${executed.at}.`, '');
     }
     form.oninput = sync; form.onchange = sync;
+    const areaOf = id => org.data?.find(o => o.id === users.data?.find(u => u.id === id)?.area_id)?.name || 'Sin área disponible';
+    // Configuración del módulo: aquí no se edita nada; cada enlace lleva a la pantalla donde se cambia lo que mueve estos números.
+    function configLinks(parent, intro, items) {
+      const p = panel(parent, 'Configuración'); p.append(el('p', intro, 'help'));
+      const list = el('ul', undefined, 'module-config');
+      for (const [text, href, note] of items) { const li = el('li'); li.append(link(text, href), el('p', note, 'help')); list.append(li); }
+      p.append(list);
+    }
     async function run() {
       const from = fromInput.value, last = toInput.value;
       const days = (Date.parse(last) - Date.parse(from)) / 86400000 + 1;
@@ -395,22 +417,59 @@ export async function coordinator(ctx) {
       const version = ++runs;
       const range = { from, to: shiftDay(last, 1) }, values = selected(controls);
       executed = { key: snapshot(), at: null }; form.dataset.queried = '1';
-      const keep = tabs?.current() || (preset && ['resumen', 'aplicaciones', 'presencia'].includes(preset.tab) ? preset.tab : null);
+      const keep = tabs?.current() || (preset && TAB_KEYS.includes(preset.tab) ? preset.tab : null);
       const presenceStatus = preset?.status || ''; preset = null;
       submit.disabled = true; showState('Consultando…', '');
       results.replaceChildren();
       const described = chain.describe();
       results.append(el('p', `Período consultado: del ${dayText(from)} al ${dayText(last)} (${days} ${days === 1 ? 'día' : 'días'}, ambos incluidos) · Zona horaria: ${ctx.timezone} · ${described.length ? `Filtros: ${described.join(' · ')}` : 'Sin filtros: todo tu alcance'}`, 'report-query'));
-      tabs = tabSet(results, 'Tipo de reporte', 'report');
+      tabs = tabSet(results, presenceModule ? 'Presencia y puntualidad' : 'Productividad', 'report');
       const fresh = (kind, r, f) => api('GET', query(`/reports/${kind}`, { ...r, ...f }), { tenant });
-      const summary = tabs.add('resumen', 'Resumen'), appsTab = tabs.add('aplicaciones', 'Aplicaciones'), presenceTab = tabs.add('presencia', 'Presencia');
-      const overview = el('div'), trendTab = el('div'), rankTab = el('div'); summary.append(overview, trendTab, rankTab);
-      tabs.activate(keep || 'resumen');
-      try {
-        await Promise.all([
+      const indicators = tabs.add('indicadores', 'Indicadores'), dayTab = tabs.add('dia', 'Por día');
+      const recordTab = presenceModule ? null : tabs.add('registro', 'Registro');
+      const configTab = tabs.add('config', 'Configuración');
+      tabs.activate(keep || 'indicadores');
+      // Días del período consultado, para elegir uno en «Por día» y en «Registro» (el último por defecto).
+      const dayList = []; for (let d = from; d <= last; d = shiftDay(d, 1)) dayList.push({ id: d, name: dayText(d) });
+      const dayPicker = (bar, key) => { const pick = selector(bar, 'Día', key, dayList); pick.querySelector('option').remove(); pick.value = last; return pick; };
+      const work = [];
+      if (presenceModule) {
+        // Una sola consulta de presencia alimenta Indicadores y Por día.
+        const presence = fresh('presence', range, values).then(rows);
+        presence.catch(() => {});
+        // «Sin conectarse hoy»: sin actividad y ya pasó su hora límite de llegada (entrada + margen; la calcula la API).
+        const matches = (r, v) => v === 'sin_conectarse' ? r.status === 'sin_actividad' && !!r.arrival_deadline_at && Date.parse(r.arrival_deadline_at) <= Date.now() : r.status === v;
+        work.push(section(indicators, 'Puntualidad del período', async p => {
+          const list = await presence; const count = v => list.filter(r => matches(r, v)).length;
+          metrics(p, [['A tiempo', count('a_tiempo')], ['Temprano', count('temprano')], ['Tarde', count('tarde')], ['Sin actividad', count('sin_actividad'), `De ellas, sin conectarse y con la hora límite ya pasada: ${count('sin_conectarse')}`],
+            ['Actividad sin hora', count('actividad_sin_hora')], ['No laborable', count('no_laborable'), 'Festivos, fines de semana y ausencias aprobadas']]);
+          p.append(el('p', `Cada número cuenta días por persona del período (${list.length} en total). Los estados salen del horario de cada persona, su margen de puntualidad y su calendario de festivos.`, 'help'));
+          const from_door = list.filter(r => r.arrival_source === 'door').length;
+          if (from_door) p.append(el('p', `Llegadas tomadas de un paso por puerta (sin actividad en el computador): ${from_door}.`, 'help'));
+        }));
+        work.push(section(dayTab, 'Presencia por día y persona', async p => {
+          const list = await presence;
+          p.append(el('p', `Los estados salen del horario de cada persona y de su calendario de festivos: un festivo o una ausencia aprobada cuentan como «No laborable». Horas en la zona horaria de la empresa (${ctx.timezone}).`, 'help'));
+          // Filtro por estado (p. ej. solo «Tarde» al llegar desde el icono de notificaciones).
+          const bar = el('div', undefined, 'toolbar'); const status = selector(bar, 'Estado', 'presence-status', ['tarde', 'sin_conectarse', 'a_tiempo', 'temprano', 'sin_actividad', 'actividad_sin_hora', 'no_laborable'].map(id => ({ id, name: label(id) })));
+          if ([...status.options].some(o => o.value === presenceStatus)) status.value = presenceStatus;
+          const view = el('div'); p.append(bar, view);
+          const columns = [...presenceColumns.slice(0, 3), ['Origen de la llegada', r => r.arrival_source === 'door' ? 'Puerta' : r.arrival_source === 'computer' ? 'Computador' : '—'], ...presenceColumns.slice(3)];
+          const draw = () => { const shown = status.value ? list.filter(r => matches(r, status.value)) : list; view.replaceChildren(); pagedTable(view, status.value ? `Presencia diaria · ${label(status.value)}` : 'Presencia diaria', columns, shown, 50); csvButton(view, `presencia-${from}-${last}`, columns, shown); };
+          status.onchange = draw; draw();
+        }));
+        configLinks(configTab, 'La puntualidad depende de estas pantallas. Se cambian allá y los días se recalculan solos.', [
+          ['Horarios', '/horarios.php', 'Hora de entrada y de salida, almuerzo y días laborables de cada horario.'],
+          ['Festivos', '/festivos.php', 'Calendarios de festivos por país: un festivo cuenta como «No laborable».'],
+          ['Ausencias', '/ausencias.php', 'Vacaciones, incapacidades y permisos aprobados: tampoco cuentan como falta.'],
+          ['Entradas por puerta', '/puertas.php?tab=config', 'Qué puertas cuentan como entrada al edificio cuando no hay actividad en el computador.'],
+          ['Ajustes del cliente', '/ajustes.php', 'Margen de puntualidad: cuántos minutos después de la entrada se considera «Tarde».']]);
+      } else {
+        const overview = el('div'), trendBox = el('div'), rankBox = el('div'), appsBox = el('div'); indicators.append(overview, trendBox, rankBox, appsBox);
+        work.push(
           section(overview, 'Productividad', async p => { const data = await fresh('productivity', range, values); const list = productivity(p, data); const daily = el('details'); daily.append(el('summary', 'Ver serie diaria y exportar')); p.append(daily); pagedTable(daily, 'Serie diaria', productColumns, list); csvButton(daily, `productividad-${from}-${last}`, productColumns, list); }),
-          section(rankTab, 'Ranking individual', async p => {
-            const data = rows(await fresh('people', range, values)).map(r => ({ ...r, ...r.totals, area: org.data?.find(o => o.id === users.data?.find(u => u.id === r.user_id)?.area_id)?.name || 'Sin área disponible' }));
+          section(rankBox, 'Ranking individual', async p => {
+            const data = rows(await fresh('people', range, values)).map(r => ({ ...r, ...r.totals, area: areaOf(r.user_id) }));
             const average = field => { const measured = data.map(r => r[field]).filter(numeric); return measured.length ? measured.reduce((a, b) => a + b, 0) / measured.length : null; };
             metrics(p, [['Personas con actividad', data.filter(r => r.active_seconds > 0).length], ['Constancia promedio', percent(average('constancy_pct'))], ['Trabajo profundo promedio', hours(average('deep_work_seconds'))], ['Cambios de aplicación promedio', numeric(average('context_switches')) ? fmt.format(average('context_switches')) : 'Sin dato']]);
             const bar = el('div', undefined, 'toolbar'); const order = selector(bar, 'Ordenar por', 'ranking', [
@@ -432,7 +491,7 @@ export async function coordinator(ctx) {
             pagedTable(p, 'Ranking por área actual', [['Área', 'area'], ['Personas', 'people'], ['Tiempo en uso', a => hours(a.active)], ['Productividad', a => ratio(a.productivity)], ['Focus', a => ratio(a.score)]], ranked, 25);
             p.append(el('p', `${FORMULA_HELP} «Trabajo profundo» es el tiempo productivo en bloques de 25 minutos o más. El área corresponde a la asignación actual. Constancia solo se muestra cuando existe una medición; no se sustituye por cero.`, 'help'));
           }),
-          section(trendTab, 'Tendencia de 8 semanas', async p => {
+          section(trendBox, 'Tendencia de 8 semanas', async p => {
             const start = shiftDay(range.to, -56), middle = shiftDay(range.to, -28);
             const chunks = await Promise.all([fresh('productivity', { from: start, to: middle }, values), fresh('productivity', { from: middle, to: range.to }, values)]);
             const daily = chunks.flatMap(c => c.series), weekly = [];
@@ -444,25 +503,53 @@ export async function coordinator(ctx) {
             chart(p, weekly, 'semana');
             pagedTable(p, 'Por semana', [['Semana desde', 'day'], ['Jornada esperada', r => hours(r.workday_expected_seconds)], ['Productividad', r => ratio(r.productivity_percent)], ['Focus', r => ratio(r.focus_score)]], weekly);
           }),
-          apps(appsTab, range, values, true, fresh),
-          section(presenceTab, 'Presencia', async p => {
-            const list = rows(await fresh('presence', range, values));
-            p.append(el('p', `Los estados salen del horario de cada persona y de su calendario de festivos: un festivo o una ausencia aprobada cuentan como «No laborable». Horas en la zona horaria de la empresa (${ctx.timezone}).`, 'help'));
-            // Filtro por estado (p. ej. solo «Tarde» al llegar desde el icono de notificaciones).
-            const bar = el('div', undefined, 'toolbar'); const status = selector(bar, 'Estado', 'presence-status', ['tarde', 'sin_conectarse', 'a_tiempo', 'temprano', 'sin_actividad', 'actividad_sin_hora', 'no_laborable'].map(id => ({ id, name: label(id) })));
-            // «Sin conectarse hoy»: sin actividad y ya pasó su hora límite de llegada (entrada + margen; la calcula la API).
-            const matches = (r, v) => v === 'sin_conectarse' ? r.status === 'sin_actividad' && !!r.arrival_deadline_at && Date.parse(r.arrival_deadline_at) <= Date.now() : r.status === v;
-            if ([...status.options].some(o => o.value === presenceStatus)) status.value = presenceStatus;
-            const view = el('div'); p.append(bar, view);
-            const draw = () => { const shown = status.value ? list.filter(r => matches(r, status.value)) : list; view.replaceChildren(); pagedTable(view, status.value ? `Presencia diaria · ${label(status.value)}` : 'Presencia diaria', presenceColumns, shown); csvButton(view, `presencia-${from}-${last}`, presenceColumns, shown); };
-            status.onchange = draw; draw();
+          apps(appsBox, range, values, true, fresh),
+          // Capa 2: lo que hizo cada persona en UN día (la misma consulta del ranking, pedida para ese día).
+          section(dayTab, 'Productividad por día y persona', async p => {
+            const columns = [['Persona', memberLink], ['Área actual', 'area'], ['En uso', r => hours(r.active_seconds)], ['Encendido sin uso', r => hours(r.idle_seconds)], ['Jornada esperada', r => hours(r.workday_expected_seconds)],
+              ['Productividad', r => ratio(r.productivity_percent, false)], ['Focus', r => ratio(r.focus_score, false)], ['Trabajo profundo', r => hours(r.deep_work_seconds)], ['Cambios', 'context_switches'], ['Último evento', r => time(r.last_activity)]];
+            const load = async day => rows(await fresh('people', { from: day, to: shiftDay(day, 1) }, values)).map(r => ({ ...r, ...r.totals, area: areaOf(r.user_id) })).sort((a, b) => a.display_name.localeCompare(b.display_name, 'es'));
+            const first = await load(last);
+            const bar = el('div', undefined, 'toolbar'); const pick = dayPicker(bar, 'report-day');
+            const view = el('div'); p.append(el('p', 'Una fila por persona con lo que hizo ese día. Cambia el día para ver otro del período consultado; los filtros de arriba siguen aplicando.', 'help'), bar, view);
+            const show = (day, data) => { view.replaceChildren(); pagedTable(view, `Personas · ${dayText(day)}`, columns, data, 25); csvButton(view, `productividad-dia-${day}`, columns, data); };
+            show(last, first);
+            pick.onchange = async () => { const day = pick.value; pick.disabled = true; try { const data = await load(day); if (pick.value === day) show(day, data); } catch (e) { view.replaceChildren(); error(view, e); } finally { pick.disabled = false; } };
           }),
-        ]);
-      } finally { if (version === runs) submit.disabled = false; }
+        );
+        // Capa 1: cada ventana de una persona en un día. No se carga sola: son miles de filas por persona.
+        const record = panel(recordTab, 'Cronología de ventanas');
+        if (!users.data) record.append(el('p', 'Tu cuenta no puede listar personas: abre la ficha de la persona y usa su pestaña «Línea de tiempo».', 'notice'));
+        else {
+          record.append(el('p', 'Cada ventana que estuvo al frente, en orden, para una persona y un día. Elige los dos y pulsa «Consultar».', 'help'));
+          const bar = el('div', undefined, 'toolbar');
+          const who = selector(bar, 'Persona', 'record-user', [...users.data].sort((a, b) => a.display_name.localeCompare(b.display_name, 'es')), 'display_name');
+          who.querySelector('option').textContent = 'Elige una persona'; who.value = values.user_id || '';
+          const pick = dayPicker(bar, 'record-day');
+          const consult = el('button', 'Consultar', 'primary'); consult.type = 'button'; bar.append(consult);
+          const view = el('div'); record.append(bar, view);
+          const draw = async () => {
+            view.replaceChildren();
+            if (!who.value) { empty(view, 'Elige una persona para ver su cronología.'); return; }
+            consult.disabled = true;
+            try { await timeline(view, who.value, pick.value); view.append(link('Abrir la ficha de la persona', `/miembro.php?id=${encodeURIComponent(who.value)}&tab=linea`)); }
+            catch (e) { error(view, e); } finally { consult.disabled = false; }
+          };
+          consult.onclick = draw; if (who.value) work.push(draw());
+        }
+        configLinks(configTab, 'La productividad depende de estas pantallas. Se cambian allá y los días se recalculan solos.', [
+          ['Clasificación de apps', '/clasificacion.php', 'Qué aplicaciones y sitios cuentan como productivos, neutros o poco productivos.'],
+          ['Horarios', '/horarios.php', 'La jornada esperada de cada persona: contra ella se miden la productividad y el focus.'],
+          ['Festivos', '/festivos.php', 'Un festivo no tiene jornada esperada.'],
+          ['Ausencias', '/ausencias.php', 'Una ausencia aprobada descuenta la jornada esperada de ese día.'],
+          ['Personas', '/usuarios.php', 'Cargos que no se monitorean y el interruptor de monitoreo de cada persona.']]);
+      }
+      try { await Promise.all(work); }
+      finally { if (version === runs) submit.disabled = false; }
       if (version !== runs || !alive()) return;
-      // Sin permiso para un tipo de reporte su sección desaparece: también su pestaña.
-      for (const [key, p] of [['resumen', summary], ['aplicaciones', appsTab], ['presencia', presenceTab]]) if (!p.childElementCount) tabs.remove(key);
-      if (!tabs.keys().length) empty(results, 'Tu cuenta no tiene acceso a estos reportes.');
+      // Sin permiso para los reportes de una pestaña sus secciones desaparecen: también la pestaña (Configuración solo enlaza).
+      for (const [key, p] of [['indicadores', indicators], ['dia', dayTab]]) if (!p.querySelector('section')) tabs.remove(key);
+      if (!tabs.keys().some(k => k === 'indicadores' || k === 'dia')) { results.replaceChildren(); empty(results, 'Tu cuenta no tiene acceso a estos reportes.'); }
       else if (!tabs.current()) tabs.activate(tabs.keys()[0]);
       executed.at = new Intl.DateTimeFormat('es-CO', { timeStyle: 'short' }).format(new Date()).replace(/\.$/, '');
       sync();
@@ -539,7 +626,7 @@ export async function coordinator(ctx) {
       if (activeTab === 'linea') {
         const timeline = tab('linea', 'Línea de tiempo');
         const day = el('input'); day.type = 'date'; day.value = today(); const dayLabel = el('label', 'Día'); dayLabel.append(day); const consult = el('button', 'Consultar día'); consult.type = 'button'; const view = el('div'); timeline.append(dayLabel, consult, view);
-        const drawTimeline = async () => { if (!day.value) return; consult.disabled = true; view.replaceChildren(); try { let offset = 0; const data = []; do { const page = await get(query(`/users/${id}/timeline`, { day: day.value, offset, limit: 500 })); data.push(...rows(page)); offset = page.next_offset; } while (offset !== null); pagedTable(view, 'Cronología de apps y sitios', [['Inicio', r => time(r.started_at)], ['Fin', r => time(r.ended_at)], ['App', 'process_name'], ['Sitio', r => r.site || '—']], data, 50); } catch (e) { error(view, e); } finally { consult.disabled = false; } };
+        const drawTimeline = async () => { if (!day.value) return; consult.disabled = true; view.replaceChildren(); try { await timeline(view, id, day.value); } catch (e) { error(view, e); } finally { consult.disabled = false; } };
         consult.onclick = drawTimeline; await drawTimeline();
       }
       if (activeTab === 'controles') {

@@ -115,13 +115,13 @@ final class PanelNotifications
             $available[] = 'late_arrivals';
             if ($d['late'] > 0) { $items[] = ['type' => 'late_arrivals', 'group' => 'today', 'count' => $d['late'], 'unseen' => $fresh($d['late'], 'seen_late'),
                 'title' => $plural($d['late'], 'llegada tarde hoy', 'llegadas tarde hoy'),
-                'href' => '/reportes.php?desde=' . $d['day'] . '&hasta=' . $d['day'] . '&pestana=presencia&estado=tarde']; }
+                'href' => '/presencia.php?desde=' . $d['day'] . '&hasta=' . $d['day'] . '&pestana=dia&estado=tarde']; }
         }
         if ($d['not_connected'] !== null) {
             $available[] = 'not_connected';
             if ($d['not_connected'] > 0) { $items[] = ['type' => 'not_connected', 'group' => 'today', 'count' => $d['not_connected'], 'unseen' => $fresh($d['not_connected'], 'seen_not_connected'),
                 'title' => $d['not_connected'] . ' sin conectarse hoy',
-                'href' => '/reportes.php?desde=' . $d['day'] . '&hasta=' . $d['day'] . '&pestana=presencia&estado=sin_conectarse']; }
+                'href' => '/presencia.php?desde=' . $d['day'] . '&hasta=' . $d['day'] . '&pestana=dia&estado=sin_conectarse']; }
         }
         if ($d['absent'] !== null) {
             $available[] = 'absences';

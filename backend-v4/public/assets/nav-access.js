@@ -5,7 +5,7 @@ import { api, readSession, currentTenant, PLATFORM_TENANT } from './api.js';
 // evita mostrar lo que daria "sin permiso".
 const NEEDS = {
   supervisor: ['usuarios.ver', false], 'supervisor-person': ['usuarios.ver', false],
-  home: ['reportes.ver', false],
+  home: ['reportes.ver', false], presence: ['presencia.ver', false],
   sites: ['organizacion.ver', true], users: ['usuarios.ver', false], devices: ['equipos.ver', false], reports: ['reportes.ver', false],
   intake: ['equipos.enrolar', true], organization: ['organizacion.ver', true], schedules: ['horarios.ver', true], holidays: ['festivos.ver', true],
   absences: ['presencia.ver', false], doors: ['organizacion.ver', true], assignments: ['equipos.asignar', false], policies: ['reglas.ver', true], protection: ['equipos.ver', false], 'power-schedules': ['equipos.ver', false],
@@ -17,7 +17,7 @@ const NEEDS = {
 };
 
 // Pantallas cuya funcion contratada es distinta a la de su permiso (la API las resuelve por operacion): sin la funcion se ocultan.
-const FEATURE_OF = { doors: 'puertas', absences: 'ausencias', classification: 'clasificacion', accounts: 'autogestion_accesos', roles: 'autogestion_accesos' };
+const FEATURE_OF = { presence: 'presencia', doors: 'puertas', absences: 'ausencias', classification: 'clasificacion', accounts: 'autogestion_accesos', roles: 'autogestion_accesos' };
 
 // Puesta en marcha: solo cuentas con algún permiso de administración sobre todo el cliente (nunca por nombre de rol).
 const ONBOARDING_PERMS = ['organizacion.editar', 'usuarios.crear', 'usuarios.editar', 'horarios.editar', 'equipos.enrolar'];
