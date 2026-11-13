@@ -180,7 +180,7 @@ export async function coordinator(ctx) {
   // recibe un solo valor de cada uno). Por defecto los reportes cuentan solo a las personas activas: la etiqueta «Incluir
   // inactivos» o elegir por su nombre a una persona inactiva las trae. Solo cambia lo que se pide a la API; el alcance de
   // seguridad lo sigue aplicando ella.
-  function searchFilter(parent, org, users, saved = {}) {
+  function searchFilter(parent, chipsParent, org, users, saved = {}) {
     const fold = v => String(v ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLocaleLowerCase('es').trim();
     const KINDS = { include_inactive: 'Estado', company_id: 'Empresa interna', country: 'País', city: 'Ciudad', site_id: 'Sede', area_id: 'Área', user_id: 'Persona' };
     const units = org.data || [], sites = units.filter(o => o.kind === 'site');
@@ -196,12 +196,12 @@ export async function coordinator(ctx) {
 
     const box = el('div', undefined, 'filter-search');
     const input = el('input'); input.type = 'search'; input.id = 'filter-search'; input.autocomplete = 'off'; input.placeholder = 'Persona, área, sede, ciudad, país o «inactivos»';
-    const lbl = el('label', 'Buscar'); lbl.htmlFor = input.id;
+    const lbl = el('label', 'Buscar', 'sr-only'); lbl.htmlFor = input.id; input.setAttribute('aria-label', 'Buscar persona, área, sede, ciudad, país o inactivos');
     const list = el('ul', undefined, 'filter-suggestions'); list.id = 'filter-suggestions'; list.setAttribute('role', 'listbox'); list.setAttribute('aria-label', 'Sugerencias de filtro'); list.hidden = true;
     input.setAttribute('role', 'combobox'); input.setAttribute('aria-autocomplete', 'list'); input.setAttribute('aria-expanded', 'false'); input.setAttribute('aria-controls', list.id);
     const field = el('div', undefined, 'filter-field'); field.append(input, list);
-    const chips = el('div', undefined, 'filter-chips'); chips.setAttribute('aria-live', 'polite');
-    box.append(lbl, field, chips); parent.append(box);
+    const chips = el('div', undefined, 'filter-chips report-chips'); chips.setAttribute('aria-live', 'polite');
+    box.append(lbl, field); parent.append(box); chipsParent.append(chips);
 
     const picked = new Map();
     let matches = [], active = -1;
@@ -212,7 +212,8 @@ export async function coordinator(ctx) {
         const chip = el('button', `${KINDS[key]}: ${e.name} ✕`, 'filter-chip'); chip.type = 'button'; chip.setAttribute('aria-label', `Quitar filtro ${KINDS[key]}: ${e.name}`);
         chip.onclick = () => { picked.delete(key); drawChips(); changed(); input.focus(); }; chips.append(chip);
       }
-      chips.append(el('span', picked.has('include_inactive') || picked.has('user_id') ? '' : picked.size ? 'Solo personas activas.' : 'Sin filtros: todas las personas activas de tu alcance.', 'help'));
+      if (picked.size && !picked.has('include_inactive') && !picked.has('user_id')) chips.append(el('span', 'Solo personas activas.', 'help'));
+      chips.hidden = !picked.size;
     }
     function close() { list.hidden = true; list.replaceChildren(); matches = []; active = -1; input.setAttribute('aria-expanded', 'false'); input.removeAttribute('aria-activedescendant'); }
     function choose(e) { picked.set(e.key, e); input.value = ''; close(); drawChips(); changed(); }
@@ -385,7 +386,10 @@ export async function coordinator(ctx) {
     const form = document.getElementById('date-form');
     const fromInput = document.getElementById('from'), toInput = document.getElementById('to');
     const submit = form.querySelector('button[type=submit]');
-    form.querySelectorAll('.report-filters, .report-presets').forEach(n => n.remove());
+    // La ayuda de fechas vive en el formulario del servidor: se devuelve a él antes de rehacer los atajos que la muestran.
+    const dateHelp = document.getElementById('date-help'); if (dateHelp) form.append(dateHelp);
+    form.querySelectorAll('.report-filters, .report-presets, .report-chips').forEach(n => n.remove());
+    document.getElementById('page-status')?.classList.add('sr-only');
     if (form.dataset.tenant !== tenant) { delete form.dataset.filters; delete form.dataset.queried; }
     form.dataset.tenant = tenant;
     // Enlaces con consulta lista (?desde=…&hasta=…&pestana=dia&estado=tarde, p. ej. el icono de notificaciones). Los
@@ -403,21 +407,22 @@ export async function coordinator(ctx) {
       const b = el('button', text); b.type = 'button'; b.onclick = () => { fromInput.value = start; toInput.value = end; sync(); }; presets.append(b);
     }
     const filters = el('div', undefined, 'toolbar report-filters');
-    const chain = searchFilter(filters, org, users, JSON.parse(form.dataset.filters || '{}'));
-    form.append(presets, filters);
+    form.insertBefore(filters, submit);
+    const chain = searchFilter(filters, form, org, users, JSON.parse(form.dataset.filters || '{}'));
+    if (dateHelp) presets.append(dateHelp);
+    form.append(presets);
     dependency(host, org, 'Filtros de organización no disponibles'); dependency(host, users, 'Filtro de personas no disponible');
-    host.append(el('p', `Las pestañas y el CSV reflejan el período y los filtros consultados. Días y horas en la zona horaria de la empresa: ${ctx.timezone}.`, 'help'));
     const state = el('p', undefined, 'notice report-state'); state.setAttribute('role', 'status');
     const results = el('div', undefined, 'report-results');
     host.append(state, results);
     const snapshot = () => JSON.stringify({ from: fromInput.value, to: toInput.value, filters: chain.values() });
-    let executed = null, runs = 0, tabs = null;
+    let executed = null, runs = 0, tabs = null, stamp = null;
     function showState(text, kind) { state.textContent = text; state.className = `notice report-state${kind ? ` ${kind}` : ''}`; state.hidden = !text; }
     function sync() {
       form.dataset.filters = JSON.stringify(chain.values());
       if (!executed) showState('Sin consultar: elige el período y los filtros y pulsa «Consultar».', 'pending');
       else if (snapshot() !== executed.key) showState('Filtros modificados: pulsa «Consultar» para actualizar. Los resultados de abajo siguen siendo los de la consulta anterior.', 'stale');
-      else showState(`Resultados de la consulta de las ${executed.at}.`, '');
+      else { showState('', ''); if (stamp) stamp.textContent = executed.at ? ` · Consultado a las ${executed.at}` : ''; }
     }
     form.oninput = sync; form.onchange = sync;
     const areaOf = id => org.data?.find(o => o.id === users.data?.find(u => u.id === id)?.area_id)?.name || 'Sin área disponible';
@@ -440,7 +445,9 @@ export async function coordinator(ctx) {
       submit.disabled = true; showState('Consultando…', '');
       results.replaceChildren();
       const described = chain.describe();
-      results.append(el('p', `Período consultado: del ${dayText(from)} al ${dayText(last)} (${days} ${days === 1 ? 'día' : 'días'}, ambos incluidos) · Zona horaria: ${ctx.timezone} · ${described.length ? `Filtros: ${described.join(' · ')}` : 'Sin filtros: personas activas de todo tu alcance'}`, 'report-query'));
+      // Una sola línea resume la consulta: período, zona horaria, filtros y la hora en que se hizo.
+      const queryLine = el('p', `Del ${dayText(from)} al ${dayText(last)} (${days} ${days === 1 ? 'día' : 'días'}) · ${ctx.timezone} · ${described.length ? described.join(' · ') : 'Personas activas de todo tu alcance'}`, 'report-query');
+      stamp = el('span'); queryLine.append(stamp); results.append(queryLine);
       // Cada pestaña consulta solo la primera vez que se abre (antes todas a la vez: seis consultas pesadas juntas).
       const loaders = {}, started = new Map();
       const open = key => {
