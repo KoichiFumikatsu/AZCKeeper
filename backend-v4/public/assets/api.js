@@ -2,6 +2,11 @@ const CSRF_KEY = 'keeper.admin.csrf';
 const SESSION_KEY = 'keeper.presentation.session';
 export const PLATFORM_TENANT = '00000000-0000-4000-8000-000000000001'; // AdminAuth::PLATFORM.
 export const isUuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+// Cliente con el que trabaja una cuenta de plataforma o de grupo (Koichi 2026-11-13): se elige al iniciar sesión o en
+// «Cambiar cliente» y vale para todas las pestañas (antes se guardaba por pestaña y una nueva abría el primer cliente).
+export const CLIENT_KEY = 'keeper.presentation.tenant';
+export function chosenClient() { try { return localStorage.getItem(CLIENT_KEY); } catch { return null; } }
+export function rememberClient(id) { try { localStorage.setItem(CLIENT_KEY, id); } catch { /* sin almacenamiento */ } }
 let csrf = '';
 let tenantId = null;
 export const currentTenant = () => tenantId;
@@ -50,7 +55,8 @@ export function goToLogin() {
   try {
     sessionStorage.removeItem(CSRF_KEY);
     sessionStorage.removeItem(SESSION_KEY);
-    sessionStorage.removeItem('keeper.presentation.tenant');
+    sessionStorage.removeItem('keeper.account.name');
+    localStorage.removeItem(CLIENT_KEY);
   } catch { /* No persisted state. */ }
   location.replace('/login.php');
 }

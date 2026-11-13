@@ -1,6 +1,7 @@
 import { remoteActionsSection, commandTypes, commandStates, versionBelow, commandError, commandExpiry, remoteAvailability, renameState, renameNote, renameRestartButton, cancelState, cancelBadge, openCancelCommand } from './device-actions.js';
 import { codeNode, plainCode } from './result-codes.js';
-import { api, ApiError, PLATFORM_TENANT, isUuid, setTenant, saveSession, readSession, refreshCsrf, goToLogin, errorMessage } from './api.js';
+import { api, ApiError, PLATFORM_TENANT, isUuid, setTenant, saveSession, readSession, refreshCsrf, goToLogin, errorMessage, chosenClient, rememberClient } from './api.js';
+import { asChoices, clientChoices, clientPicker, mountAccount, followClientChange } from './account.js';
 import { applyNavAccess, loginDestination } from './nav-access.js';
 import { coordinator } from './coordinator.js';
 import './tablekit.js';
@@ -39,6 +40,22 @@ function query(path, values) {
   return url.pathname + url.search;
 }
 
+// Tras iniciar sesión: una cuenta con más de un cliente (plataforma o grupo) elige con cuál trabajar antes de entrar
+// (Koichi 2026-11-13). Con uno solo entra directo. Si la lista no se puede leer, entra con el cliente por defecto.
+async function enterPanel(session) {
+  const destination = await loginDestination(session);
+  let clients = [];
+  try { clients = await clientChoices(session); } catch { clients = []; }
+  if (clients.length < 2) { location.replace(destination); return; }
+  const box = $('login-form').parentElement;
+  [...box.querySelectorAll('form')].forEach(f => { f.hidden = true; });
+  $('form-title').textContent = 'Elige el cliente';
+  const step = node('div', undefined, 'client-step');
+  step.append(node('p', 'Tu cuenta trabaja con varios clientes. Elige con cuál entrar; lo puedes cambiar después desde el menú de tu cuenta.', 'help'));
+  box.append(step);
+  clientPicker(step, clients, chosenClient(), id => { rememberClient(id); location.replace(destination); }).focus();
+}
+
 // Contraseña temporal: la cuenta la cambia antes de usar el panel (la API rechaza todo lo demás mientras tanto).
 function passwordChange(session, current) {
   const box = $('login-form').parentElement;
@@ -61,7 +78,7 @@ function passwordChange(session, current) {
     submit.disabled = true;
     try {
       const fresh = await api('POST', '/auth/password', { body: { current_password: now.value, new_password: next.value } });
-      saveSession(fresh); location.replace(await loginDestination(fresh));
+      saveSession(fresh); await enterPanel(fresh);
     } catch (e) { showError(error, e.code === 'weak_password' ? new Error('La contraseña nueva debe ser distinta de la temporal y de tu correo.') : e.code === 'invalid_credentials' ? new Error('La contraseña temporal no es correcta.') : e); submit.disabled = false; }
   });
 }
@@ -92,7 +109,8 @@ async function login() {
       const typed = form.elements.password.value;
       form.elements.password.value = '';
       if (session.must_change_password) { $('login-status').textContent = ''; passwordChange(session, typed); return; }
-      location.replace(await loginDestination(session));
+      $('login-status').textContent = '';
+      await enterPanel(session);
     } catch (error) {
       showError($('login-error'), error);
       $('login-status').textContent = '';
@@ -852,28 +870,21 @@ async function context() {
     }
     // Sin empresas cliente (todas archivadas o ninguna creada): a Empresas, a crear la primera.
     if (surface === 'portal' && !tenants.some(t => t.id !== PLATFORM_TENANT)) { location.replace('/empresas.php?sin-empresas=1'); return false; }
-    const selected = sessionStorage.getItem('keeper.presentation.tenant');
+    const selected = chosenClient();
     tenant = tenants.some(t => t.id === selected) ? selected : (surface === 'portal' ? tenants.find(t => t.id !== PLATFORM_TENANT)?.id : PLATFORM_TENANT);
     if (!tenant || !tenants.some(t => t.id === tenant)) throw new Error('No hay una empresa accesible para esta superficie.');
-    const select = $('tenant-select'); select.replaceChildren();
-    tenants.forEach(company => { const option = node('option', company.name); option.value = company.id; select.append(option); });
-    select.value = tenant;
-    $('tenant-control').hidden = surface === 'admin' && ['home', 'tenants', 'releases'].includes(page);
   } else if (session.group?.tenants?.length > 1) {
     // Cuenta de grupo: cambia entre las empresas de su grupo donde tiene roles.
     tenants = session.group.tenants;
-    const selected = sessionStorage.getItem('keeper.presentation.tenant');
+    const selected = chosenClient();
     tenant = tenants.some(t => t.id === selected) ? selected : session.tenant_id;
-    const select = $('tenant-select'); select.replaceChildren();
-    tenants.forEach(company => { const option = node('option', company.name); option.value = company.id; select.append(option); });
-    select.value = tenant;
-    $('tenant-control').hidden = false;
   } else {
-    tenant = session.tenant_id;
-    $('tenant-control').hidden = true;
+    tenant = session.tenant_id; tenants = [];
   }
   if ($('group-group')) $('group-group').hidden = !(session.group?.tenants?.length > 1);
   setTenant(tenant);
+  // Menú de la cuenta (abajo del menú lateral): Cambiar cliente, Perfil, Configuración y Cerrar sesión.
+  mountAccount({ clients: asChoices(tenants), tenant, onSwitch: leaveOtherClient });
   applyNavAccess(); // menu segun los permisos de la cuenta en esta empresa
   mountNotifications(tenant); // icono de la barra: pendientes de revisar y jornada de hoy
   try {
@@ -891,7 +902,7 @@ async function load() {
   if (busy) return;
   busy = true;
   cache = new Map();
-  $('refresh').disabled = true; $('tenant-select').disabled = true;
+  $('refresh').disabled = true;
   $('workspace').hidden = true; $('navigation').hidden = true;
   $('content').replaceChildren(); $('content').setAttribute('aria-busy', 'true');
   showError($('page-error'), null); $('page-status').textContent = 'Consultando datos y permisos…';
@@ -931,9 +942,14 @@ async function load() {
   } catch (error) {
     showError($('page-error'), error); $('page-status').textContent = 'No se pudo completar la consulta.';
   } finally {
-    busy = false; $('refresh').disabled = false; $('tenant-select').disabled = false;
+    busy = false; $('refresh').disabled = false;
     $('content').setAttribute('aria-busy', 'false');
   }
+}
+// La ficha de un equipo pertenece a un cliente: al cambiar de cliente se vuelve a la lista de Equipos del nuevo
+// (recargar daría «no encontrado»). El resto de pantallas se recargan donde están.
+function leaveOtherClient() {
+  if (page === 'device') location.assign('/equipos.php'); else location.reload();
 }
 async function start() {
   session = readSession();
@@ -946,7 +962,7 @@ async function start() {
   });
   returnBand(); // llegó desde un paso de Puesta en marcha (?pm=N): «Volver al progreso»
   $('refresh').addEventListener('click', load);
-  $('tenant-select').addEventListener('change', () => { sessionStorage.setItem('keeper.presentation.tenant', $('tenant-select').value); load(); });
+  followClientChange(leaveOtherClient);
   // En Reportes la consulta la maneja coordinator.js (estado «sin consultar», filtros dependientes); aquí no se recarga.
   $('date-form')?.addEventListener('submit', event => { event.preventDefault(); if (!(surface === 'portal' && ['reports', 'presence'].includes(page))) load(); });
   await load();

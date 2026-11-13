@@ -18,7 +18,7 @@ $routes = [
     '/admin/logs.php'=>'admin/logs.php','/admin/salud.php'=>'admin/salud.php','/admin/ajustes.php'=>'admin/ajustes.php','/admin/festivos.php'=>'admin/festivos.php',
     '/' => 'index.php', '/index.php' => 'index.php', '/login.php' => 'login.php',
     '/equipos.php' => 'equipos.php', '/equipo.php' => 'equipo.php', '/usuarios.php' => 'usuarios.php',
-    '/miembro.php' => 'miembro.php', '/reglas.php' => 'reglas.php', '/reportes.php' => 'reportes.php', '/presencia.php' => 'presencia.php',
+    '/miembro.php' => 'miembro.php', '/reglas.php' => 'reglas.php', '/reportes.php' => 'reportes.php', '/presencia.php' => 'presencia.php', '/perfil.php' => 'perfil.php',
     '/admin/' => 'admin/index.php', '/admin/index.php' => 'admin/index.php',
     '/admin/tenants.php' => 'admin/tenants.php', '/admin/roles.php' => 'admin/roles.php',
     '/admin/releases.php' => 'admin/releases.php', '/admin/portal.php' => 'admin/portal.php',

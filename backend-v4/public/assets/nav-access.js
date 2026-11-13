@@ -1,4 +1,4 @@
-import { api, readSession, currentTenant, PLATFORM_TENANT } from './api.js';
+import { api, readSession, currentTenant, chosenClient, PLATFORM_TENANT } from './api.js';
 
 // Menu segun permisos (Koichi 2026-10-01): un modulo que la cuenta no puede abrir no se muestra. Cada pantalla pide
 // un permiso y, varias, alcance "toda la empresa" (la API exige requireFull). La API sigue validando todo: esto solo
@@ -41,7 +41,7 @@ const accessRequests = new Map();
 export function loadAccess(tenant) {
   if (tenant === undefined) {
     const session = readSession();
-    tenant = currentTenant() || (session?.is_platform_admin ? sessionStorage.getItem('keeper.presentation.tenant') || PLATFORM_TENANT : session?.tenant_id);
+    tenant = currentTenant() || (session?.is_platform_admin ? chosenClient() || PLATFORM_TENANT : session?.tenant_id);
   }
   if (!accessRequests.has(tenant)) accessRequests.set(tenant, api('GET', '/me/access', { tenant }).catch(() => { accessRequests.delete(tenant); return null; }));
   return accessRequests.get(tenant);

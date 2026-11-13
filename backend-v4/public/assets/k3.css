@@ -239,3 +239,25 @@ button[aria-busy="true"]{cursor:progress}
 button[aria-busy="true"]::before{content:"";display:inline-block;width:.85em;height:.85em;margin-right:.45em;vertical-align:-.1em;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:keeper-spin .7s linear infinite}
 @keyframes keeper-spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){button[aria-busy="true"]::before{animation:none}}
+/* Menú de la cuenta (abajo del menú lateral) y selector de cliente con buscador (2026-11-13). */
+.sidebar-bottom{padding:10px 14px}
+.account-menu{position:relative;width:100%}
+.account-menu>summary{list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:44px;padding:6px 10px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+.account-menu>summary::-webkit-details-marker{display:none}
+.account-menu>summary:after{content:'▴';font-size:12px;color:var(--muted)}
+.account-menu[open]>summary{border-color:var(--p-400)}
+.account-id{min-width:0;display:grid}
+.account-id strong{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.account-id small{font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.account-links{position:absolute;inset:auto 0 calc(100% + 6px) 0;z-index:60;display:grid;gap:2px;padding:6px;border:1px solid var(--line);border-radius:10px;background:var(--surface);box-shadow:var(--overlay)}
+.account-links a,.account-links button{display:flex;align-items:center;min-height:38px;width:100%;padding:6px 10px;border:0;border-radius:6px;background:none;color:var(--ink);font:inherit;font-size:13px;text-align:left;text-decoration:none;cursor:pointer;box-shadow:none}
+.account-links a:hover,.account-links button:hover{background:var(--p-50);color:var(--p-800)}
+.account-links #logout{border-top:1px solid var(--line);border-radius:0 0 6px 6px;margin-top:2px}
+.client-list{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:6px;max-height:50dvh;overflow:auto}
+.client-option{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-height:42px;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);font:inherit;text-align:left;cursor:pointer;box-shadow:none}
+.client-option:hover{border-color:var(--p-400);background:var(--p-50)}
+.client-option[aria-current="true"]{border-color:var(--p-500);font-weight:600}
+.client-option small{font-size:11px;color:var(--muted);font-weight:400}
+.client-step{display:grid;gap:10px}
+.client-step input,.client-dialog input{width:100%}
+.profile-password{display:grid;gap:12px;max-width:420px}

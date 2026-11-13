@@ -55,6 +55,17 @@ $link = static function (array $l, bool $probeSurface) use ($current, $h): strin
     </details>
 <?php endforeach; ?>
   </nav>
-  <div class="sidebar-bottom"><button type="button" id="logout">Cerrar sesión</button></div>
+  <?php // Menú de la cuenta (Koichi 2026-11-13): cambiar de cliente, perfil, configuración y cerrar sesión. Lo llena account.js. ?>
+  <div class="sidebar-bottom">
+    <details class="account-menu" id="account-menu">
+      <summary><span class="account-id"><strong id="account-name">Mi cuenta</strong><small id="account-client"></small></span></summary>
+      <div class="account-links">
+        <button type="button" id="switch-client" hidden>Cambiar cliente</button>
+        <a href="/perfil.php">Perfil</a>
+        <a href="/ajustes.php" id="account-settings" hidden>Configuración</a>
+        <button type="button" id="logout">Cerrar sesión</button>
+      </div>
+    </details>
+  </div>
 </aside>
 <button class="backdrop" id="menu-backdrop" type="button" aria-label="Cerrar menú" hidden></button>

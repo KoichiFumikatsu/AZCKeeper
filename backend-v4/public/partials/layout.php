@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 // Marco común del panel con el diseño aprobado (orden de K3 + estilo v4 índigo). Conserva los identificadores que usa
-// app.js (#workspace, #content, #tenant-select, #refresh, #date-form, #navigation...) para no reescribir las pantallas.
+// app.js (#workspace, #content, #refresh, #date-form, #navigation...) para no reescribir las pantallas.
 if (!isset($page, $title, $surface)) { http_response_code(404); exit; }
 define('KEEPER_PRESENTATION', true);
 header('Content-Type: text/html; charset=utf-8');
@@ -63,7 +63,6 @@ require_once __DIR__ . '/brand.php';
   <p id="page-status" class="help" role="status">Verificando acceso…</p>
   <p id="page-error" class="error-message" role="alert" hidden></p>
   <div id="workspace" hidden>
-    <div id="tenant-control" class="toolbar" hidden><label for="tenant-select">Cliente<select id="tenant-select"></select></label></div>
     <?php if (in_array($page, ['reports', 'presence'], true)): ?>
     <form id="date-form" class="toolbar report-form" data-inclusive="true" aria-describedby="date-help">
       <label for="from">Desde<input id="from" name="from" type="date" required></label>

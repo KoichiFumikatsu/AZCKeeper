@@ -1,4 +1,5 @@
-import { api, isUuid, setTenant, readSession, refreshCsrf, goToLogin, errorMessage, PLATFORM_TENANT } from './api.js';
+import { api, isUuid, setTenant, readSession, saveSession, refreshCsrf, goToLogin, errorMessage, chosenClient, rememberClient, PLATFORM_TENANT } from './api.js';
+import { asChoices, mountAccount, followClientChange } from './account.js';
 import './menu.js';
 import { mountLocation, mountLocationRule, mountSiteLocation } from './location.js';
 import { enhance } from './tablekit.js';
@@ -867,7 +868,7 @@ function showSecret(account, secret) {
 // Enlace a una pantalla de una empresa cliente: fija esa empresa en el selector antes de navegar.
 function clientLink(text, tenantId, href, className = 'link-button') {
   const a = el('a', text, className); a.href = href;
-  a.addEventListener('click', () => { try { sessionStorage.setItem('keeper.presentation.tenant', tenantId); } catch { /* sin almacenamiento */ } });
+  a.addEventListener('click', () => rememberClient(tenantId));
   return a;
 }
 // Empresas visibles para la plataforma (la duena primero). Se carga en start() solo para superadmin.
@@ -3060,7 +3061,7 @@ async function groupPage() {
   const s = surface('Por empresa');
   table(s, 'Empresas del grupo', [['Empresa', r => r.name], ['Personas', r => r.people ?? 'Sin acceso'], ['Equipos', r => r.devices ?? 'Sin acceso'], ['En línea', r => r.online ?? 'Sin acceso'],
     ['Alertas', r => r.alerts ?? 'Sin acceso'],
-    ['', r => { const b = el('button', 'Abrir', 'link-button'); b.type = 'button'; b.addEventListener('click', () => { try { sessionStorage.setItem('keeper.presentation.tenant', r.id); } catch { /* sin almacenamiento */ } location.href = '/'; }); return b; }]], rows);
+    ['', r => { const b = el('button', 'Abrir', 'link-button'); b.type = 'button'; b.addEventListener('click', () => { rememberClient(r.id); location.href = '/'; }); return b; }]], rows);
 }
 
 // ---- Puertas (entradas del sistema de acceso) -----------------------------------------------------------------------
@@ -3199,6 +3200,48 @@ async function doorsPage() {
     tabs: [['indicadores', 'Indicadores', null], ['dia', 'Por día', null], ['registro', 'Registro', null], ['config', 'Configuración', null]],
     onChange: key => { if (Object.keys(panels).length) show(key); else current = key; } }));
   await show(current);
+}
+
+// ---- Perfil de la cuenta (menú de la cuenta → Perfil; Koichi 2026-11-13) -----------------------------------------
+// Quién es la cuenta con la que se entró y cambio de contraseña voluntario (el mismo POST /auth/password del primer ingreso).
+async function profilePage() {
+  const me = await api('GET', '/me');
+  const content = $('page-content'); content.replaceChildren();
+  const who = surface('Tu cuenta');
+  const facts = el('dl', undefined, 'details');
+  for (const [name, value] of [['Nombre', me.display_name || 'Sin nombre registrado'], ['Correo', me.email],
+    ['Rol', me.platform ? 'Administración de la plataforma' : me.role?.name || 'Sin rol asignado'],
+    ['Cliente', me.tenant?.branding?.display_name || me.tenant?.name || '—']]) {
+    const row = el('div'); row.append(el('dt', name), el('dd', value)); facts.append(row);
+  }
+  who.append(facts);
+  if (me.user_id) { const a = el('a', 'Ver tu ficha de persona'); a.href = `/miembro.php?id=${encodeURIComponent(me.user_id)}`; who.append(a); }
+
+  const pass = surface('Cambiar contraseña');
+  const form = el('form'); form.noValidate = true; form.className = 'profile-password';
+  const field = (text, auto) => { const i = el('input'); i.type = 'password'; i.autocomplete = auto; i.required = true; return labeled(form, text, i); };
+  const now = field('Contraseña actual', 'current-password');
+  const next = field('Contraseña nueva (mínimo 12 caracteres)', 'new-password');
+  const again = field('Repite la contraseña nueva', 'new-password');
+  const error = el('p', undefined, 'error-text'); error.hidden = true; error.setAttribute('role', 'alert');
+  const ok = el('p', undefined, 'help'); ok.setAttribute('role', 'status');
+  const save = el('button', 'Cambiar contraseña', 'primary'); save.type = 'submit';
+  form.append(error, save, ok); pass.append(form);
+  const show = text => { error.textContent = text; error.hidden = !text; };
+  form.addEventListener('submit', async ev => {
+    ev.preventDefault(); show(''); ok.textContent = '';
+    if (!now.value) { show('Escribe tu contraseña actual.'); now.focus(); return; }
+    if (next.value.length < 12) { show('La contraseña nueva debe tener al menos 12 caracteres.'); next.focus(); return; }
+    if (next.value !== again.value) { show('Las contraseñas nuevas no coinciden.'); again.focus(); return; }
+    save.disabled = true;
+    try {
+      saveSession(await api('POST', '/auth/password', { body: { current_password: now.value, new_password: next.value } }));
+      form.reset(); ok.textContent = 'Contraseña cambiada. Las demás sesiones de esta cuenta se cerraron.';
+    } catch (e) {
+      show(e.code === 'weak_password' ? 'La contraseña nueva debe ser distinta de la actual y de tu correo.' : e.code === 'invalid_credentials' ? 'La contraseña actual no es correcta.' : errorMessage(e));
+    } finally { save.disabled = false; }
+  });
+  done();
 }
 
 // ---- Ausencias de RR. HH. -------------------------------------------------------------------------------------------
@@ -4684,35 +4727,30 @@ async function start() {
   // Una cuenta de empresa siempre trabaja en su empresa. Superadmin: Cuentas, Empresas y Planes son globales (empresa duena);
   // las pantallas de una empresa usan la elegida en el selector (por defecto la primera empresa cliente).
   const globalPage = ['tenants', 'plans', 'portal-origins'].includes(page);
+  // Clientes entre los que la cuenta puede cambiar y con cuál trabaja (menú de la cuenta, abajo del menú lateral).
+  let choices = [], working = null;
   try {
     if (session.is_platform_admin) {
       companies = sortCompanies(await allPages('/tenants', PLATFORM_TENANT));
       // Sin clientes, las pantallas de cliente caerian en la de plataforma (y se crearian personas ahi): a Clientes.
       if (!globalPage && !companies.some(c => c.id !== PLATFORM_TENANT)) { location.replace('/empresas.php?sin-empresas=1'); return; }
-      let selected = null; try { selected = sessionStorage.getItem('keeper.presentation.tenant'); } catch { /* sin almacenamiento */ }
+      const selected = chosenClient();
       tenant = globalPage ? PLATFORM_TENANT : (companies.some(c => c.id === selected) ? selected : companies.find(c => c.id !== PLATFORM_TENANT)?.id || PLATFORM_TENANT);
-      if (!globalPage) {
-        const select = $('tenant-select');
-        companies.forEach(c => select.append(new Option(c.id === PLATFORM_TENANT ? `${c.branding?.display_name || c.name} (dueña)` : (c.branding?.display_name || c.name), c.id)));
-        select.value = tenant; $('tenant-control').hidden = false;
-        select.addEventListener('change', () => { try { sessionStorage.setItem('keeper.presentation.tenant', select.value); } catch { /* sin almacenamiento */ } leaveOtherClient(); });
-      }
+      // En las pantallas globales (Clientes, Qué vendemos…) se trabaja sobre la dueña, pero el menú muestra el cliente elegido.
+      choices = asChoices(companies); working = companies.some(c => c.id === selected) ? selected : tenant;
     } else if (session.group?.tenants?.length > 1) {
       // Cuenta de grupo: selector con las empresas de su grupo (la API valida cada una).
-      let selected = null; try { selected = sessionStorage.getItem('keeper.presentation.tenant'); } catch { /* sin almacenamiento */ }
+      const selected = chosenClient();
       tenant = session.group.tenants.some(c => c.id === selected) ? selected : session.tenant_id;
-      if (page !== 'group') {
-        const select = $('tenant-select');
-        session.group.tenants.forEach(c => select.append(new Option(c.name, c.id)));
-        select.value = tenant; $('tenant-control').hidden = false;
-        select.addEventListener('change', () => { try { sessionStorage.setItem('keeper.presentation.tenant', select.value); } catch { /* sin almacenamiento */ } leaveOtherClient(); });
-      }
-    } else tenant = session.tenant_id;
+      choices = asChoices(session.group.tenants); working = tenant;
+    } else { tenant = session.tenant_id; working = tenant; }
     if ($('group-group')) $('group-group').hidden = !(session.group?.tenants?.length > 1);
   } catch (e) { fail(e); return; }
   if (!isUuid(tenant)) { fail(new Error('La sesión no tiene un cliente válido: vuelve a iniciar sesión.')); return; }
   setTenant(tenant);
   applyNavAccess(); // menu segun los permisos de la cuenta en esta empresa
+  mountAccount({ clients: choices, tenant: working, onSwitch: leaveOtherClient }); // menú de la cuenta: cambiar cliente, perfil, configuración
+  followClientChange(leaveOtherClient);
   mountNotifications(tenant); // icono de la barra: pendientes de revisar y jornada de hoy
   returnBand(); // llegó desde un paso de Puesta en marcha (?pm=N): «Volver al progreso»
   if (globalPage && session.is_platform_admin) { $('tenant-name').textContent = ownerName(); $('tenant-name').nextElementSibling.textContent = 'Administración de la plataforma'; }
@@ -4729,6 +4767,7 @@ async function start() {
     else if (page === 'sources') await sourcesPage();
     else if (page === 'group') await groupPage();
     else if (page === 'doors') await doorsPage();
+    else if (page === 'profile') await profilePage();
     else if (page === 'absences') await absencesPage();
     else if (page === 'classification') await classificationPage();
     else if (page === 'policies') await policiesPage();
