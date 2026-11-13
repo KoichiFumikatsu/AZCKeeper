@@ -304,3 +304,15 @@ body[data-page="member"] .details dd{margin-top:2px}
 .legend-key{width:22px;border-top:3px solid var(--p-700)}
 .legend-key.focus{border-top:3px dashed var(--p-400)}
 @media(max-width:420px){body[data-page="member"] .coordinator-kpis,body[data-page="member"] .details{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* Menú corto por módulo (Koichi 2026-11-13): cada módulo es una fila con su nombre; solo el de la página actual
+   muestra sus pantallas. «Principal» y los módulos de una sola pantalla van como enlaces directos. */
+#navigation details.nav-group:not(#platform-group){margin:0;border-top:0}
+#navigation .nav-flat>summary,#navigation .nav-single>summary{display:none}
+#navigation .nav-flat{padding-bottom:6px;margin-bottom:6px;border-bottom:1px solid var(--divider)}
+#navigation .nav-flat .nav-link,#navigation .nav-single .nav-link{min-height:40px;margin:1px 0;font-size:13.5px}
+#navigation .nav-module>summary.nav-heading{min-height:40px;margin:1px 0;padding:8px 8px 8px 12px;gap:8px;font-size:13.5px;line-height:1.35;letter-spacing:0;text-transform:none;font-weight:400;color:var(--muted)}
+#navigation .nav-module>summary.nav-heading:after{font-size:16px;color:var(--muted)}
+#navigation .nav-module[open]>summary.nav-heading{color:var(--ink);font-weight:600}
+#navigation .nav-module>.nav-link{min-height:36px;margin:1px 0 1px 12px;padding:6px 12px;font-size:13px}
+#navigation .nav-module[open]{padding-bottom:6px}
+#platform-group{margin-bottom:8px}

@@ -32,6 +32,11 @@ $platform = [['platform-home', 'Inicio de plataforma', '/admin/'], ['tenants', '
     ['server-health', 'Salud del servidor', '/admin/salud.php', false], ['portal-origins', 'Portal: direcciones autorizadas', '/admin/portal.php', false],
     ['sources', 'Fuentes de datos', '/fuentes.php', false], ['integrations', 'Integraciones (API)', '/integraciones.php', false]];
 if ($surface === 'admin' && $current === 'home') { $current = 'platform-home'; }
+// Menú corto (Koichi 2026-11-13): con los diez módulos abiertos a la vez el menú medía casi tres pantallas. Solo queda
+// abierto el módulo de la página actual. Un módulo con una sola pantalla es un enlace directo (nav-single) y «Principal»
+// va siempre a la vista y sin título (nav-flat). menu.js cierra los demás módulos al abrir uno.
+$activeGroup = null;
+foreach ($portal as $key => [, $links]) { foreach ($links as $l) { if ($l[0] === $current) { $activeGroup = $key; } } }
 $h = static fn (string $v): string => htmlspecialchars($v, ENT_QUOTES, 'UTF-8');
 require_once __DIR__ . '/brand.php';
 $link = static function (array $l, bool $probeSurface) use ($current, $h): string {
@@ -46,8 +51,9 @@ $link = static function (array $l, bool $probeSurface) use ($current, $h): strin
     <details class="nav-group" id="platform-group" data-group="plataforma"<?= $surface === 'admin' ? ' open' : ' hidden' ?>><summary class="nav-heading">Plataforma</summary>
 <?php foreach ($platform as $l) { echo $link($l, $surface === 'admin'); } ?>
     </details>
-<?php foreach ($portal as $key => [$heading, $links]): ?>
-    <details class="nav-group" data-group="<?= $h($key) ?>" open><summary class="nav-heading"><?= $h($heading) ?></summary>
+<?php foreach ($portal as $key => [$heading, $links]):
+    $kind = $key === 'principal' ? 'nav-flat' : (count($links) === 1 ? 'nav-single' : 'nav-module'); ?>
+    <details class="nav-group <?= $kind ?>" data-group="<?= $h($key) ?>"<?= $kind === 'nav-module' ? ' name="modulo"' : '' ?><?= ($kind !== 'nav-module' || $key === $activeGroup) ? ' open' : '' ?>><summary class="nav-heading"><?= $h($heading) ?></summary>
 <?php foreach ($links as $l) { echo $link($l, $surface === 'portal'); } ?>
 <?php if ($key === 'principal'): ?>
       <div id="group-group" hidden><?= $link(['group', 'Tablero del grupo', '/grupo.php', false], false) ?></div>
