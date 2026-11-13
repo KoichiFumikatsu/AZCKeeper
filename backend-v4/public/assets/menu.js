@@ -34,3 +34,16 @@ for (const group of document.querySelectorAll('#navigation details[data-group]:n
     try { localStorage.setItem(NAV_GROUPS, JSON.stringify(savedGroups)); } catch { /* sin almacenamiento */ }
   });
 }
+
+// La barra de desplazamiento del menú no le quita ancho a los nombres (Koichi 2026-11-13): su espacio se reserva siempre y
+// se descuenta del margen derecho, así el menú mide lo mismo con o sin barra. Antes, al abrir un módulo largo aparecía la
+// barra, el menú perdía su ancho y dos nombres de módulo se partían en dos líneas. Con barras superpuestas (Mac, celular)
+// el ancho medido es 0 y no cambia nada.
+const nav = document.getElementById('navigation');
+if (nav && globalThis.CSS?.supports?.('scrollbar-gutter', 'stable')) {
+  const style = getComputedStyle(nav), pad = parseFloat(style.paddingRight) || 0;
+  nav.style.overflowY = 'scroll';
+  const bar = nav.offsetWidth - nav.clientWidth - (parseFloat(style.borderLeftWidth) || 0) - (parseFloat(style.borderRightWidth) || 0);
+  nav.style.overflowY = '';
+  if (bar > 0 && bar < pad) { nav.style.scrollbarGutter = 'stable'; nav.style.paddingRight = `${pad - bar}px`; }
+}
