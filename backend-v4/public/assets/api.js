@@ -56,7 +56,8 @@ export function goToLogin() {
     sessionStorage.removeItem(CSRF_KEY);
     sessionStorage.removeItem(SESSION_KEY);
     sessionStorage.removeItem('keeper.account.name');
-    localStorage.removeItem(CLIENT_KEY);
+    // El cliente elegido NO se borra aquí: lo comparten las pestañas y una pestaña sin sesión (p. ej. recién abierta)
+    // también pasa por esta función; borrarlo cambiaría de cliente a las demás. El inicio de sesión vuelve a preguntarlo.
   } catch { /* No persisted state. */ }
   location.replace('/login.php');
 }
