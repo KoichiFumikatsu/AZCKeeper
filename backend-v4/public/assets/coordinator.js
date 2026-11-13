@@ -68,20 +68,40 @@ function csvButton(parent, name, columns, records) {
     const url = URL.createObjectURL(new Blob(['\ufeff', content], { type: 'text/csv;charset=utf-8' })); const a = link('', url); a.download = `${name}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   }; parent.append(button);
 }
-function chart(parent, series, unit = 'día') {
+function chart(parent, series, unit = 'día', compact = false) {
   if (!series.some(r => numeric(r.productivity_percent) || numeric(r.focus_score))) { empty(parent, 'Sin jornada en el período: no hay días laborables para dibujar la tendencia.'); return; }
   const svgEl = (tag, attrs = {}, text) => { const n = document.createElementNS('http://www.w3.org/2000/svg', tag); Object.entries(attrs).forEach(([k, v]) => n.setAttribute(k, v)); if (text !== undefined) n.textContent = text; return n; };
-  const svg = svgEl('svg', { viewBox: '0 0 760 250', role: 'img', 'aria-label': `Productividad y focus por ${unit}. Escala de 0 a 100. Los huecos indican datos ausentes.`, class: 'trend-chart' });
-  svg.append(svgEl('title', {}, `Productividad y focus por ${unit}`));
-  [0, 25, 50, 75, 100].forEach(v => { const y = 210 - v * 1.8; svg.append(svgEl('line', { x1: 42, x2: 738, y1: y, y2: y, class: 'chart-grid' }), svgEl('text', { x: 4, y: y + 5 }, String(v))); });
-  for (const [field, cls, title] of [['productivity_percent', 'productivity-line', 'Productividad'], ['focus_score', 'focus-line', 'Focus']]) {
-    let path = '', gap = true;
-    series.forEach((r, i) => { if (!numeric(r[field])) { gap = true; return; } const x = 42 + i * 696 / Math.max(1, series.length - 1), y = 210 - r[field] * 1.8; path += `${gap ? 'M' : 'L'}${x},${y} `; gap = false; const dot = svgEl('circle', { cx: x, cy: y, r: 3, class: cls }); dot.append(svgEl('title', {}, `${r.day}: ${title} ${fmt.format(r[field])}`)); svg.append(dot); });
-    svg.append(svgEl('path', { d: path, class: cls, fill: 'none', 'stroke-width': 3 }));
+  // Modo compacto (ficha de persona, Koichi 2026-11-13): más bajo y dibujado al ancho real del marco, para que no haya
+  // desplazamiento horizontal ni se encoja el texto; se redibuja si el marco cambia de ancho. El modo normal no cambia.
+  const H = compact ? 150 : 250, base = compact ? 122 : 210, k = compact ? 1.1 : 1.8;
+  const frame = el('div', undefined, compact ? 'chart-frame chart-compact' : 'chart-frame');
+  if (!compact) { frame.tabIndex = 0; frame.setAttribute('role', 'region'); frame.setAttribute('aria-label', 'Gráfico de tendencia; desplazable en pantallas pequeñas'); }
+  const draw = W => {
+    const right = W - 22, span = right - 42;
+    const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `Productividad y focus por ${unit}. Escala de 0 a 100. Los huecos indican datos ausentes.`, class: 'trend-chart' });
+    svg.append(svgEl('title', {}, `Productividad y focus por ${unit}`));
+    [0, 25, 50, 75, 100].forEach(v => { const y = base - v * k; svg.append(svgEl('line', { x1: 42, x2: right, y1: y, y2: y, class: 'chart-grid' }), svgEl('text', { x: 4, y: y + 5 }, String(v))); });
+    for (const [field, cls, title] of [['productivity_percent', 'productivity-line', 'Productividad'], ['focus_score', 'focus-line', 'Focus']]) {
+      let path = '', gap = true;
+      series.forEach((r, i) => { if (!numeric(r[field])) { gap = true; return; } const x = 42 + i * span / Math.max(1, series.length - 1), y = base - r[field] * k; path += `${gap ? 'M' : 'L'}${x},${y} `; gap = false; const dot = svgEl('circle', { cx: x, cy: y, r: 3, class: cls }); dot.append(svgEl('title', {}, `${r.day}: ${title} ${fmt.format(r[field])}`)); svg.append(dot); });
+      svg.append(svgEl('path', { d: path, class: cls, fill: 'none', 'stroke-width': 3 }));
+    }
+    svg.append(svgEl('text', { x: 42, y: H - 10 }, series[0].day));
+    if (!compact || series.length > 1) svg.append(svgEl('text', { x: right, y: H - 10, 'text-anchor': 'end' }, series.at(-1).day));
+    frame.replaceChildren(svg);
+  };
+  if (!compact) {
+    draw(760);
+    parent.append(frame, el('p', `Línea continua índigo oscuro: productividad (%) · Línea discontinua índigo claro: focus (%). Cada punto representa ${unit === 'día' ? 'un día' : 'una semana'}; los huecos son días sin jornada (festivos, fines de semana, ausencias).`, 'help'));
+    return;
   }
-  svg.append(svgEl('text', { x: 42, y: 240 }, series[0].day), svgEl('text', { x: 738, y: 240, 'text-anchor': 'end' }, series.at(-1).day));
-  const frame = el('div', undefined, 'chart-frame'); frame.tabIndex = 0; frame.setAttribute('role', 'region'); frame.setAttribute('aria-label', 'Gráfico de tendencia; desplazable en pantallas pequeñas'); frame.append(svg);
-  parent.append(frame, el('p', `Línea continua índigo oscuro: productividad (%) · Línea discontinua índigo claro: focus (%). Cada punto representa ${unit === 'día' ? 'un día' : 'una semana'}; los huecos son días sin jornada (festivos, fines de semana, ausencias).`, 'help'));
+  const legend = el('p', undefined, 'chart-legend');
+  for (const [cls, text] of [['productivity', 'Productividad (%)'], ['focus', 'Focus (%)']]) { const item = el('span', undefined, 'legend-item'), key = el('span', undefined, `legend-key ${cls}`); key.setAttribute('aria-hidden', 'true'); item.append(key, text); legend.append(item); }
+  legend.append(el('span', `Cada punto es ${unit === 'día' ? 'un día' : 'una semana'}; los huecos son días sin jornada.`));
+  parent.append(frame, legend);
+  const width = () => frame.clientWidth > 0 ? Math.max(280, Math.round(frame.clientWidth)) : 760;
+  let last = width(); draw(last);
+  if (typeof ResizeObserver === 'function') new ResizeObserver(() => { const w = width(); if (w !== last) { last = w; draw(w); } }).observe(frame);
 }
 const COUNTRY_NAMES = { CO: 'Colombia', US: 'Estados Unidos', HN: 'Honduras', MX: 'México', PE: 'Perú', EC: 'Ecuador', PA: 'Panamá', CR: 'Costa Rica', GT: 'Guatemala', SV: 'El Salvador', ES: 'España', DO: 'República Dominicana', NI: 'Nicaragua', VE: 'Venezuela', BO: 'Bolivia', CL: 'Chile', AR: 'Argentina', UY: 'Uruguay', PY: 'Paraguay', BR: 'Brasil', PR: 'Puerto Rico', CA: 'Canadá' };
 // Día ISO (AAAA-MM-DD) en texto: «1 oct 2026». Es un día calendario, no un instante: se formatea en UTC.
@@ -620,11 +640,15 @@ export async function coordinator(ctx) {
       const tab = (key, title) => { const p = panel(panels, title); p.id = `panel-${key}`; return p; };
       if (activeTab === 'indicadores' && act.data) {
         rows(act.data); const days = act.data.data, t = act.data.totals; if (!t) throw invalid(); const punctual = days.filter(d => ['a_tiempo', 'temprano', 'tarde'].includes(d.status));
-        metrics(kpis, [['Primera actividad del período', time(days.map(d => d.first_activity).filter(Boolean).sort()[0])], ['Horas activas', days.length ? hours(t.active_seconds) : 'Sin datos'], ['Productividad', ratio(t.productivity_percent), FORMULA_HELP], ['Focus', ratio(t.focus_score), 'Tiempo productivo más tiempo en apps neutras o sin clasificar ÷ jornada esperada.'], ['Puntualidad', punctual.length ? percent(punctual.filter(d => d.status !== 'tarde').length * 100 / punctual.length) : 'Sin dato', 'Sobre días laborables con actividad']]);
+        // Primera actividad en corto («13/11, 8:44 a. m.», sin año; la fecha completa queda al pasar el cursor) para que quepa en una línea de la tarjeta compacta.
+        const firstSeen = days.map(d => d.first_activity).filter(Boolean).sort()[0];
+        const firstShort = firstSeen ? el('span', new Intl.DateTimeFormat('es-CO', { timeZone: ctx.timezone, day: 'numeric', month: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(firstSeen))) : time(firstSeen);
+        if (firstSeen) firstShort.title = time(firstSeen);
+        metrics(kpis, [['Primera actividad', firstShort],['Horas activas', days.length ? hours(t.active_seconds) : 'Sin datos'], ['Productividad', ratio(t.productivity_percent), FORMULA_HELP], ['Focus', ratio(t.focus_score), 'Tiempo productivo más tiempo en apps neutras o sin clasificar ÷ jornada esperada.'], ['Puntualidad', punctual.length ? percent(punctual.filter(d => d.status !== 'tarde').length * 100 / punctual.length) : 'Sin dato', 'Sobre días laborables con actividad']]);
         const summary = tab('indicadores', 'Tiempo del período');
         tip(summary, 'Las llamadas ya forman parte del tiempo en uso. La entrada simulada está incluida en inactivo. «Sin dato» indica que el agente no midió la franja completa.', 'el tiempo del período');
         if (schedules.data) { const s = schedules.data.find(s => s.id === (u.effective_schedule_id || u.schedule_id)); details(summary, [['Horario', s ? `${s.name} · ${s.start_local}–${s.end_local} · ${s.timezone}` : 'Sin horario disponible'], ['Días', s ? s.days.map(d => ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'][d - 1]).join(', ') : 'Sin dato']]); } else dependency(summary, schedules, 'Horario');
-        simulatedNotice(summary, t.simulated_seconds); chart(summary, days);
+        simulatedNotice(summary, t.simulated_seconds); chart(summary, days, 'día', true);
         metrics(summary, [['En uso', hours(t.active_seconds)], ['Inactivo', hours(t.idle_seconds)], ['Bloqueado', hours(t.locked_seconds)], ['Entrada simulada', hours(t.simulated_seconds)], ['Constancia', percent(t.constancy_pct)]]);
         details(summary, [['Trabajo profundo (bloques de 25 min o más)', hours(t.deep_work_seconds)], ['En apps poco productivas', hours(t.distraction_seconds)], ['Cambios de contexto', t.context_switches],
           ['Horario laboral (en uso)', hours(t.work_hours_active_seconds)], ['Almuerzo (en uso)', hours(t.lunch_active_seconds)], ['Fuera de horario (en uso)', hours(t.after_hours_active_seconds)], ['En llamadas', hours(t.call_seconds)]]);
