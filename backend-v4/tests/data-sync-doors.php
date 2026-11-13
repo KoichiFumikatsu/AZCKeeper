@@ -176,6 +176,7 @@ function dataSyncDoorTests(Database $db): void
     $pass('14:00:00', null);
     $one = $presence();
     check(strtotime($one['first_activity']) === strtotime("$from 14:00:00 UTC") && $one['last_activity'] === null, 'single hybrid pass is arrival, not departure');
+    check($one['arrival_source'] === 'door', 'presence says the arrival came from the door');
     $pass('20:00:00', null);
     $two = $presence();
     check(strtotime($two['first_activity']) === strtotime("$from 14:00:00 UTC") && strtotime($two['last_activity']) === strtotime("$from 20:00:00 UTC"), 'first and last hybrid passes are arrival and departure');

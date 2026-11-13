@@ -81,6 +81,8 @@ function activityMigrationTests(Database $db): void
     check($apps['total_seconds']===43969*60 && $apps['data'][0]['sessions']===14657 && $apps['data'][0]['percent_total']===33.33,'app denominator before limit');
     $presence=expect(adminRequest($admin,'GET','/reports/presence?day='.$day),200,'roster presence');
     check(count($presence['data'])===238,'roster includes 238 assigned people');
+    // Piloto Puertas (2026-11-13): de donde salio la llegada; aqui no hay pasos por puerta.
+    check(array_filter($presence['data'],static fn($r)=>$r['first_activity']!==null)!==[] && array_filter($presence['data'],static fn($r)=>($r['first_activity']===null)!==($r['arrival_source']===null) || !in_array($r['arrival_source'],[null,'computer'],true))===[],'arrival source is computer when there is an arrival, null otherwise');
     $absent=expect(adminRequest($admin,'GET','/reports/presence?day='.$to),200,'roster without activity');
     check(count($absent['data'])===238 && count(array_filter($absent['data'],static fn($r)=>$r['status']==='sin_actividad'))===238,'no activity is not omitted');
     $series=expect(adminRequest($admin,'GET','/users/'.Util::id($u['id']).'/activity'.$range),200,'user series');

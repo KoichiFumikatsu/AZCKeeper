@@ -7,22 +7,24 @@ declare(strict_types=1);
 if (!isset($page)) { http_response_code(404); exit; }
 $surface ??= 'portal';
 $current = ['member' => 'users', 'device' => 'devices'][$page] ?? $page;
-// Orden por tareas (docs/design/2026-10-14-superadmin-por-tareas.md §2.1): cada grupo es la tarea que se busca y cada
-// enlace se llama igual que el título de su página. Aquí no se fusiona ninguna pantalla: solo orden, nombres y grupos.
+// Orden por modulo (Koichi 2026-11-13, docs/architecture/v4-fichas-modulos.md): reemplaza el orden por tareas del
+// 2026-10-14. Cada grupo es un modulo de datos de Keeper; cada enlace se llama igual que el titulo de su pagina y las
+// paginas no cambian. Ubicacion no aparece: no tiene pantalla y su funcion sigue pendiente.
 $portal = [
     'principal' => ['Principal', [['home', 'Inicio', '/'], ['supervisor', 'Supervisor', '/supervisor.php', false], ['users', 'Personas', '/usuarios.php']]],
-    'equipos' => ['Equipos', [['devices', 'Equipos', '/equipos.php'], ['intake', 'Registrar equipos nuevos', '/alta.php'], ['power-schedules', 'Apagado programado', '/apagado-programado.php'],
+    'actividad' => ['Actividad y productividad', [['reports', 'Productividad', '/reportes.php'], ['sites', 'Comparar sedes', '/sedes.php', false],
+        ['classification', 'Clasificación de apps', '/clasificacion.php', false]]],
+    'presencia' => ['Presencia y puntualidad', [['schedules', 'Horarios', '/horarios.php', false], ['holidays', 'Festivos', '/festivos.php', false]]],
+    'puertas' => ['Entradas por puerta', [['doors', 'Entradas por puerta', '/puertas.php', false]]],
+    'ausencias' => ['Ausencias', [['absences', 'Ausencias', '/ausencias.php', false]]],
+    'equipos' => ['Equipos e inventario', [['devices', 'Equipos', '/equipos.php'], ['intake', 'Registrar equipos nuevos', '/alta.php'],
         ['assignments', 'Asignación de equipos', '/asignaciones.php', false], ['coverage', 'Cobertura de instalación', '/cobertura.php'],
-        ['client-logs', 'Logs de los equipos', '/logs.php', false]]],
-    'productividad' => ['Productividad', [['reports', 'Productividad', '/reportes.php'], ['sites', 'Comparar sedes', '/sedes.php', false]]],
-    'alertas' => ['Alertas', [['dual-job', 'Doble empleo', '/doble-empleo.php'], ['suspicious-apps', 'Apps sospechosas', '/apps-sospechosas.php', false]]],
+        ['power-schedules', 'Apagado programado', '/apagado-programado.php'], ['client-logs', 'Logs de los equipos', '/logs.php', false]]],
     'seguridad' => ['Seguridad de los equipos', [['protection', 'Resumen de protección', '/proteccion.php', false], ['policies', 'Reglas de apps, sitios y USB', '/reglas.php', false]]],
-    'jornada' => ['Jornada', [['schedules', 'Horarios', '/horarios.php', false], ['holidays', 'Festivos', '/festivos.php', false],
-        ['absences', 'Ausencias', '/ausencias.php', false], ['doors', 'Puertas', '/puertas.php', false]]],
+    'cumplimiento' => ['Cumplimiento', [['dual-job', 'Doble empleo', '/doble-empleo.php'], ['suspicious-apps', 'Apps sospechosas', '/apps-sospechosas.php', false]]],
     'accesos' => ['Estructura y accesos', [['organization', 'Estructura del cliente', '/organizacion.php', false],
         ['accounts', 'Administradores', '/cuentas.php', false], ['roles', 'Roles y permisos', '/roles.php', false]]],
-    'configuracion' => ['Configuración', [['classification', 'Clasificación de apps', '/clasificacion.php', false],
-        ['panel-settings', 'Ajustes del cliente', '/ajustes.php', false], ['audit', 'Auditoría', '/auditoria.php', false],
+    'configuracion' => ['Configuración', [['panel-settings', 'Ajustes del cliente', '/ajustes.php', false], ['audit', 'Auditoría', '/auditoria.php', false],
         ['onboarding', 'Puesta en marcha', '/puesta-en-marcha.php', false]]],
 ];
 $platform = [['platform-home', 'Inicio de plataforma', '/admin/'], ['tenants', 'Clientes', '/empresas.php', false],

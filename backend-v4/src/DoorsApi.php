@@ -19,6 +19,7 @@ final class DoorsApi
             'patchDoor' => $this->save($id, $b),
             'getDoorQuarantine' => $this->quarantine(),
             'listDoorPasses' => $this->passes(),
+            'getDoorDaily' => $this->daily(),
             default => throw new ApiError(404, 'resource_not_found'),
         };
     }
@@ -48,20 +49,51 @@ final class DoorsApi
         (new DoorEvents($this->db))->rematch($this->tenant);
         return AdminApi::response($this->dto($this->db->one('SELECT * FROM doors WHERE tenant_id=? AND id=?', [$this->tenant, $id])), $this->r->method === 'POST' ? 201 : 200);
     }
-    /** Pasos de un dia local de la empresa; no expone la cedula. */
-    private function passes(): array
+    /** Dia local de la empresa pedido en ?date= (por defecto hoy): [dia, inicio UTC, fin UTC]. */
+    private function window(): array
     {
         $zone = new \DateTimeZone($this->db->one('SELECT timezone FROM tenants WHERE tenant_id=?', [$this->tenant])['timezone'] ?? 'UTC');
         $day = (string) ($_GET['date'] ?? (new \DateTimeImmutable('now', $zone))->format('Y-m-d'));
         $start = \DateTimeImmutable::createFromFormat('!Y-m-d', $day, $zone);
         if (!$start || $start->format('Y-m-d') !== $day) { throw new ApiError(422, 'validation_failed', [], 'invalid_date'); }
         $utc = new \DateTimeZone('UTC');
+        return [$day, $start->setTimezone($utc)->format('Y-m-d H:i:s'), $start->modify('+1 day')->setTimezone($utc)->format('Y-m-d H:i:s')];
+    }
+    /**
+     * Hechos del dia por persona (fichas de modulos §3, piloto 2026-11-13): primer y ultimo paso, cuantos, por que puertas y
+     * si ese dia hubo actividad en el computador. Los totales son los indicadores del modulo. La llegada que usa Presencia
+     * sale de /reports/presence (arrival_source): aqui no se repite esa regla.
+     */
+    private function daily(): array
+    {
+        [$day, $from, $to] = $this->window();
+        $rows = $this->db->run("SELECT c.user_id,u.display_name,MIN(c.occurred_at) first_at,MAX(c.occurred_at) last_at,COUNT(*) n,
+                EXISTS(SELECT 1 FROM episodes e WHERE e.tenant_id=? AND e.user_id=c.user_id AND e.started_at>=? AND e.started_at<?) computer
+            FROM check_ins c JOIN users u ON u.tenant_id=c.tenant_id AND u.id=c.user_id
+            WHERE c.tenant_id=? AND c.source='door' AND c.occurred_at>=? AND c.occurred_at<?
+            GROUP BY c.user_id,u.display_name ORDER BY first_at,u.display_name", [$this->tenant, $from, $to, $this->tenant, $from, $to])->fetchAll();
+        // Puertas por persona, aparte: un nombre de puerta puede llevar cualquier caracter (sin separadores en GROUP_CONCAT).
+        $names = [];
+        foreach ($this->db->run("SELECT DISTINCT c.user_id,d.name FROM check_ins c JOIN doors d ON d.tenant_id=c.tenant_id AND d.id=c.door_id
+            WHERE c.tenant_id=? AND c.source='door' AND c.occurred_at>=? AND c.occurred_at<? ORDER BY d.name", [$this->tenant, $from, $to])->fetchAll() as $x) {
+            $names[bin2hex($x['user_id'])][] = $x['name'];
+        }
+        $data = array_map(static fn ($r) => ['user_id' => Util::id($r['user_id']), 'display_name' => $r['display_name'], 'first_pass_at' => Util::time($r['first_at']),
+            'last_pass_at' => Util::time($r['last_at']), 'passes' => (int) $r['n'], 'doors' => $names[bin2hex($r['user_id'])] ?? [], 'computer_activity' => (bool) $r['computer']], $rows);
+        $waiting = (int) $this->db->one('SELECT COUNT(*) n FROM unmatched_check_ins WHERE tenant_id=? AND occurred_at>=? AND occurred_at<?', [$this->tenant, $from, $to])['n'];
+        return AdminApi::response(['date' => $day, 'totals' => ['people' => count($data), 'door_only' => count(array_filter($data, static fn ($p) => !$p['computer_activity'])),
+            'passes' => array_sum(array_column($data, 'passes')), 'waiting_passes' => $waiting], 'data' => $data]);
+    }
+    /** Pasos de un dia local de la empresa; no expone la cedula. */
+    private function passes(): array
+    {
+        [$day, $from, $to] = $this->window();
         $sql = "SELECT c.id,c.occurred_at,c.direction,c.user_id,u.display_name,c.door_id,d.name door_name,c.site_id,s.name site_name FROM check_ins c
             JOIN users u ON u.tenant_id=c.tenant_id AND u.id=c.user_id
             JOIN doors d ON d.tenant_id=c.tenant_id AND d.id=c.door_id
             JOIN org_units s ON s.tenant_id=c.tenant_id AND s.id=c.site_id
             WHERE c.tenant_id=? AND c.source='door' AND c.occurred_at>=? AND c.occurred_at<?";
-        $params = [$this->tenant, $start->setTimezone($utc)->format('Y-m-d H:i:s'), $start->modify('+1 day')->setTimezone($utc)->format('Y-m-d H:i:s')];
+        $params = [$this->tenant, $from, $to];
         if (isset($_GET['door_id'])) { $sql .= ' AND c.door_id=?'; $params[] = Util::bin($_GET['door_id']); }
         $rows = $this->db->run($sql . ' ORDER BY c.occurred_at DESC,c.id LIMIT ' . (self::PASSES_LIMIT + 1), $params)->fetchAll();
         $data = array_map(static fn ($p) => ['id' => Util::id($p['id']), 'occurred_at' => Util::time($p['occurred_at']), 'direction' => $p['direction'], 'user_id' => Util::id($p['user_id']), 'display_name' => $p['display_name'],

@@ -14657,6 +14657,74 @@ paths:
           type: string
           format: uuid
       x-permission: organizacion.ver
+  /doors/daily:
+    get:
+      tags:
+      - admin
+      operationId: getDoorDaily
+      summary: Entradas por puerta del día por persona
+      description: Hechos del día por persona (fichas de módulos §3) en el día local de la empresa. Primer y último paso, número de pasos, puertas
+        y si hubo actividad en el computador ese día. totals son los indicadores del módulo; waiting_passes cuenta los pasos de ese
+        día que siguen en cuarentena. La llegada que usa Presencia está en /reports/presence (arrival_source).
+      security:
+      - adminSession: []
+      x-tenant-boundary: Tenant validado contra sesión; alcance de empresa completa.
+      x-resources:
+      - Door
+      responses:
+        '200':
+          description: Entradas por puerta del día por persona
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            X-RateLimit-Scope:
+              $ref: '#/components/headers/X-RateLimit-Scope'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DoorDaily'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      parameters:
+      - $ref: '#/components/parameters/Tenant'
+      - name: date
+        in: query
+        required: false
+        description: Día local de la empresa; por defecto, hoy.
+        schema:
+          type: string
+          format: date
+      x-permission: organizacion.ver
   /ext/v1/check-ins:batch:
     servers:
     - url: /
@@ -17957,6 +18025,39 @@ components:
               last_at:
                 type: string
                 format: date-time
+    DoorDaily:
+      type: object
+      additionalProperties: false
+      required: [date, totals, data]
+      properties:
+        date:
+          type: string
+          format: date
+        totals:
+          type: object
+          additionalProperties: false
+          required: [people, door_only, passes, waiting_passes]
+          properties:
+            people: {type: integer, minimum: 0, description: Personas con al menos un paso asignado ese día.}
+            door_only: {type: integer, minimum: 0, description: De ellas, las que no tuvieron actividad en el computador ese día.}
+            passes: {type: integer, minimum: 0, description: Pasos asignados a una persona.}
+            waiting_passes: {type: integer, minimum: 0, description: Pasos de ese día en cuarentena (puerta o persona desconocida).}
+        data:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [user_id, display_name, first_pass_at, last_pass_at, passes, doors, computer_activity]
+            properties:
+              user_id: {type: string, format: uuid}
+              display_name: {type: string}
+              first_pass_at: {type: string, format: date-time}
+              last_pass_at: {type: string, format: date-time}
+              passes: {type: integer, minimum: 1}
+              doors:
+                type: array
+                items: {type: string}
+              computer_activity: {type: boolean, description: Hubo al menos una ventana registrada por el agente ese día.}
     DoorPassList:
       type: object
       additionalProperties: false
@@ -26468,7 +26569,14 @@ components:
       - scheduled_start
       - punctuality_minutes
       - arrival_deadline_at
+      - arrival_source
       properties:
+        arrival_source:
+          description: De dónde salió la llegada (first_activity) - computer (agente) o door (paso por puerta); null si no hay llegada.
+          anyOf:
+          - type: string
+            enum: [computer, door]
+          - type: 'null'
         user_id:
           type: string
           format: uuid

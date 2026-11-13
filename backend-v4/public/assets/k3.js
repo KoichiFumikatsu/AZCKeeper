@@ -56,10 +56,10 @@ function surface(title, parent = $('page-content')) {
 }
 function empty(parent, title, text) { const box = el('div', undefined, 'empty'); box.append(el('h2', title), el('p', text)); parent.append(box); }
 function badge(text, tone) { return el('span', text, `badge ${tone || ''}`.trim()); }
-function kpis(items) {
+function kpis(items, parent = $('page-content')) {
   const dl = el('dl', undefined, 'kpis');
   for (const [label, value, note] of items) { const box = el('div', undefined, 'kpi'); box.append(el('dt', label), el('dd', value)); if (note) box.append(el('small', note)); dl.append(box); }
-  $('page-content').append(dl);
+  parent.append(dl);
 }
 // Texto buscable: sin tildes, sin mayúsculas y con espacios normalizados.
 const searchFold = v => String(v ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLocaleLowerCase('es').replace(/\s+/g, ' ').trim();
@@ -3064,12 +3064,85 @@ async function groupPage() {
 }
 
 // ---- Puertas (entradas del sistema de acceso) -----------------------------------------------------------------------
+// Modulo por capas (piloto, Koichi 2026-11-13; docs/architecture/v4-fichas-modulos.md §3): una pantalla con
+// Indicadores (capa 3) · Por día (capa 2: hechos por persona) · Registro (capa 1: cada paso) · Configuración (puertas).
+// La llegada y su origen salen de /reports/presence: esta pantalla no repite la regla de Presencia.
+const PASS_KINDS = { in: 'Entrada', out: 'Salida' };
+const PRESENCE_STATUS = { a_tiempo: ['A tiempo', 'good'], tarde: ['Tarde', 'bad'], temprano: ['Temprano', 'good'], sin_actividad: ['Sin actividad', 'warn'],
+  actividad_sin_hora: ['Actividad sin hora', 'warn'], no_laborable: ['No laborable', ''] };
 async function doorsPage() {
-  const [org] = await Promise.all([allPages('/organization')]);
+  const org = await allPages('/organization');
   let doors = (await api('GET', '/doors')).data, quarantine = await optional(api('GET', '/doors/quarantine'));
   const sites = org.filter(o => o.kind === 'site' && o.active).sort((a, b) => a.name.localeCompare(b.name, 'es'));
   const n = names(org);
-  const reload = async () => { doors = (await api('GET', '/doors')).data; quarantine = await optional(api('GET', '/doors/quarantine')); render(); done(); };
+  const content = $('page-content'); content.replaceChildren();
+  const today = zoneToday();
+  const day = el('input'); day.type = 'date'; day.value = today; day.max = today;
+  const dayLabel = el('label', 'Día'); dayLabel.append(day);
+  const bar = el('div', undefined, 'toolbar'); bar.append(dayLabel); content.append(bar);
+  const time = v => v ? new Intl.DateTimeFormat('es-CO', { timeZone: tenantZone, timeStyle: 'short' }).format(new Date(v)) : '—';
+  const person = (id, name) => { const a = el('a', name); a.href = `/miembro.php?id=${encodeURIComponent(id)}&tab=resumen`; return a; };
+  const action = $('page-action'); action.textContent = 'Registrar puerta';
+  let panels = {}, current = null;
+  // Hechos del dia (capa 2) y Presencia del mismo dia: se leen una vez por dia y los usan Indicadores y Por día.
+  const byDay = new Map();
+  const facts = d => {
+    if (!byDay.has(d)) byDay.set(d, Promise.all([api('GET', `/doors/daily?date=${encodeURIComponent(d)}`), optional(api('GET', `/reports/presence?day=${encodeURIComponent(d)}`))])
+      .catch(e => { byDay.delete(d); throw e; }));
+    return byDay.get(d);
+  };
+  const failed = p => p.replaceChildren(el('p', 'No se pudieron leer las entradas de ese día. Intenta de nuevo.', 'error-text'));
+
+  async function showIndicators(p) {
+    const [daily] = await facts(day.value); const t = daily.totals;
+    p.replaceChildren();
+    kpis([['Personas que pasaron', String(t.people), 'Con al menos un paso asignado ese día'],
+      ['Llegaron solo por puerta', String(t.door_only), 'Sin actividad en el computador ese día: su llegada sale de la puerta'],
+      ['Pasos registrados', String(t.passes)],
+      ['Pasos esperando asignación', String(t.waiting_passes), 'Puerta o persona desconocida: ver Configuración']], p);
+    if (!t.people) empty(p, 'Sin pasos ese día', 'Los pasos llegan de One con la sincronización y solo aparecen los de tarjetas vinculadas a una persona.');
+  }
+
+  async function showDaily(p) {
+    const [daily, presence] = await facts(day.value);
+    p.replaceChildren();
+    const s = surface(`Entradas del ${daily.date} por persona`, p);
+    if (!daily.data.length) { empty(s, 'Sin pasos', 'No hay pasos asignados ese día.'); return; }
+    const arrival = new Map((presence?.data || []).map(r => [r.user_id, r]));
+    s.append(el('p', 'Primer y último paso por puerta, y la llegada que usó Presencia: si salió del computador, la hora de la puerta no cuenta aunque sea antes.', 'help'));
+    table(s, 'Por persona', [
+      ['Persona', x => person(x.user_id, x.display_name)],
+      ['Primer paso', x => time(x.first_pass_at)], ['Último paso', x => time(x.last_pass_at)], ['Pasos', x => String(x.passes)],
+      ['Puertas', x => x.doors.join(', ')],
+      ['Llegada en Presencia', x => time(arrival.get(x.user_id)?.first_activity)],
+      ['Origen de la llegada', x => { const src = arrival.get(x.user_id)?.arrival_source; return src ? badge(src === 'door' ? 'Puerta' : 'Computador', src === 'door' ? 'warn' : '') : '—'; }],
+      ['Estado', x => { const st = PRESENCE_STATUS[arrival.get(x.user_id)?.status]; return st ? badge(st[0], st[1]) : '—'; }],
+    ], daily.data, { search: x => [x.display_name, ...x.doors] });
+  }
+
+  async function showRecord(p) {
+    p.replaceChildren();
+    const door = el('select'); door.append(new Option('Todas', '')); doors.forEach(d => door.append(new Option(d.name, d.id)));
+    const doorLabel = el('label', 'Puerta'); doorLabel.append(door);
+    const tools = el('div', undefined, 'toolbar'); tools.append(doorLabel);
+    const out = el('div'); p.append(tools, out);
+    const load = async () => {
+      try {
+        const r = await api('GET', `/doors/passes?date=${encodeURIComponent(day.value)}${door.value ? `&door_id=${encodeURIComponent(door.value)}` : ''}`);
+        out.replaceChildren();
+        const s = surface(`Pasos del ${r.date}`, out);
+        if (!r.data.length) { empty(s, 'Sin pasos', 'No hay pasos asignados ese día. Llegan de One con la sincronización y solo aparecen los de tarjetas vinculadas.'); return; }
+        s.append(el('p', `${r.data.length} pasos de ${new Set(r.data.map(x => x.user_id)).size} personas.${r.truncated ? ' Se muestran solo los más recientes.' : ''} Llegan de One con la sincronización, no al instante.`, 'help'));
+        table(s, 'Pasos', [['Hora', x => new Intl.DateTimeFormat('es-CO', { timeZone: tenantZone, timeStyle: 'medium' }).format(new Date(x.occurred_at))],
+          ['Persona', x => person(x.user_id, x.display_name)], ['Puerta', x => x.door_name], ['Sede', x => x.site_name], ['Tipo', x => PASS_KINDS[x.direction] || 'Paso']], r.data,
+          { search: x => [x.display_name, x.door_name, x.site_name] });
+      } catch { failed(out); }
+    };
+    door.addEventListener('change', load);
+    await load();
+  }
+
+  const reloadDoors = async () => { doors = (await api('GET', '/doors')).data; quarantine = await optional(api('GET', '/doors/quarantine')); showConfig(panels.config); done(); };
   const editor = (d, presetRef) => {
     const { dialog, body, ok, show } = dialogShell(d ? `Editar ${d.name}` : 'Registrar puerta');
     body.append(el('p', 'La referencia es el identificador de la puerta en el sistema de acceso (en uhppoted, su OID, por ejemplo 0.3.1).'));
@@ -3088,64 +3161,44 @@ async function doorsPage() {
       try {
         if (d) await api('PATCH', `/doors/${d.id}`, { body: { name: nm.value.trim(), site_id: site.value, counts_for_presence: counts.checked, active: active.checked } });
         else await api('POST', '/doors', { body: { name: nm.value.trim(), source_ref: ref.value.trim(), site_id: site.value, counts_for_presence: counts.checked } });
-        dialog.close(); await reload();
+        dialog.close(); await reloadDoors();
       } catch (e) { show(e.problem?.detail === 'door_exists' ? 'Esa referencia ya está registrada.' : e.problem?.detail === 'door_has_history' ? 'La puerta ya tiene entradas: no se puede cambiar de sede (crea otra).' : e); ok.disabled = false; }
     });
     dialog.showModal();
   };
-  const render = () => {
-    $('page-content').replaceChildren();
+  function showConfig(p) {
+    p.replaceChildren();
     if (quarantine && (quarantine.unknown_doors.length || quarantine.unknown_people.length)) {
-      const q = surface('Entradas esperando');
+      const q = surface('Entradas esperando', p);
       q.append(el('p', 'Llegaron del sistema de acceso pero aún no se pueden asignar. Se guardan 30 días y se asignan solas cuando registras la puerta o cuando la persona existe en Keeper.', 'help'));
       if (quarantine.unknown_doors.length) table(q, 'Puertas sin registrar', [['Referencia', x => x.door_ref], ['Entradas', x => String(x.events)], ['Última', x => when(x.last_at)],
         ['', x => { const b = el('button', 'Registrar', 'link-button'); b.type = 'button'; b.addEventListener('click', () => editor(null, x.door_ref)); return b; }]], quarantine.unknown_doors);
       if (quarantine.unknown_people.length) table(q, 'Cédulas que no están en Keeper', [['Cédula', x => x.document_hint], ['Entradas', x => String(x.events)], ['Última', x => when(x.last_at)]], quarantine.unknown_people);
     }
-    const s = surface('Puertas registradas');
+    const s = surface('Puertas registradas', p);
     s.append(el('p', 'El sistema de acceso envía cada paso de tarjeta con la cédula de la persona. Solo las entradas al edificio cuentan para la presencia.', 'help'));
-    const passes = el('a', 'Ver quién ha pasado por las puertas'); passes.href = '/puertas-pasos.php'; s.append(passes);
     if (!doors.length) { empty(s, 'Aún no hay puertas', 'Registra las puertas de acceso, o espera a que lleguen entradas y regístralas desde "Entradas esperando".'); return; }
     table(s, 'Puertas', [['Puerta', d => d.name], ['Referencia', d => d.source_ref], ['Sede', d => n.get(d.site_id) || '—'],
       ['Presencia', d => badge(d.counts_for_presence ? 'Entrada al edificio' : 'Interna', d.counts_for_presence ? 'good' : '')],
       ['Estado', d => badge(d.active ? 'Activa' : 'Inactiva', d.active ? 'good' : '')],
       ['', d => { const b = el('button', 'Editar', 'link-button'); b.type = 'button'; b.addEventListener('click', () => editor(d)); return b; }]], doors);
-  };
-  const action = $('page-action'); action.textContent = 'Registrar puerta'; action.hidden = false; action.addEventListener('click', () => editor(null));
-  render();
-}
+  }
 
-// Pasos por puerta de un día: lo que ya quedó asignado a una persona.
-const PASS_KINDS = { in: 'Entrada', out: 'Salida' };
-async function doorPassesPage() {
-  const doors = (await api('GET', '/doors')).data;
-  const today = zoneToday();
-  const day = el('input'); day.type = 'date'; day.value = today; day.max = today;
-  const door = el('select'); door.append(new Option('Todas', '')); doors.forEach(d => door.append(new Option(d.name, d.id)));
-  const dayLabel = el('label', 'Día'); dayLabel.append(day);
-  const doorLabel = el('label', 'Puerta'); doorLabel.append(door);
-  const bar = el('div', undefined, 'toolbar'); bar.append(dayLabel, doorLabel);
-  const back = el('a', 'Volver a Puertas'); back.href = '/puertas.php';
-  const out = el('div');
-  $('page-content').replaceChildren(back, bar, out);
-  const time = v => new Intl.DateTimeFormat('es-CO', { timeZone: tenantZone, timeStyle: 'medium' }).format(new Date(v));
-  const load = async () => {
-    if (!day.value) return;
-    try {
-      const r = await api('GET', `/doors/passes?date=${encodeURIComponent(day.value)}${door.value ? `&door_id=${encodeURIComponent(door.value)}` : ''}`);
-      out.replaceChildren();
-      const s = surface(`Pasos del ${r.date}`, out);
-      if (!r.data.length) { empty(s, 'Sin pasos', 'No hay pasos asignados ese día. Llegan de One con la sincronización y solo aparecen los de tarjetas vinculadas.'); return; }
-      s.append(el('p', `${r.data.length} pasos de ${new Set(r.data.map(p => p.user_id)).size} personas.${r.truncated ? ' Se muestran solo los más recientes.' : ''} Llegan de One con la sincronización, no al instante.`, 'help'));
-      table(s, 'Pasos', [['Hora', p => time(p.occurred_at)],
-        ['Persona', p => { const a = el('a', p.display_name); a.href = `/miembro.php?id=${encodeURIComponent(p.user_id)}&tab=resumen`; return a; }],
-        ['Puerta', p => p.door_name], ['Sede', p => p.site_name], ['Tipo', p => PASS_KINDS[p.direction] || 'Paso']], r.data,
-        { search: p => [p.display_name, p.door_name, p.site_name] });
-    } catch { out.replaceChildren(el('p', 'No se pudieron leer los pasos. Intenta de nuevo.', 'error-text')); }
+  const SHOW = { indicadores: showIndicators, dia: showDaily, registro: showRecord, config: showConfig };
+  const show = async key => {
+    current = key;
+    // El día no aplica a Configuración; la acción principal (registrar puerta) solo se ofrece allí.
+    bar.hidden = key === 'config'; action.hidden = key !== 'config';
+    const p = panels[key]; if (!p) return;
+    try { await SHOW[key](p); } catch { failed(p); }
   };
-  day.addEventListener('change', load); door.addEventListener('change', load);
-  const action = $('page-action'); action.textContent = 'Actualizar'; action.hidden = false; action.addEventListener('click', load);
-  await load();
+  action.addEventListener('click', () => editor(null));
+  day.addEventListener('change', () => { if (current) show(current); });
+  const initial = new URLSearchParams(location.search).get('tab');
+  ({ panels } = tabSet(content, { id: 'doors', label: 'Entradas por puerta', initial,
+    tabs: [['indicadores', 'Indicadores', null], ['dia', 'Por día', null], ['registro', 'Registro', null], ['config', 'Configuración', null]],
+    onChange: key => { if (Object.keys(panels).length) show(key); else current = key; } }));
+  await show(current);
 }
 
 // ---- Ausencias de RR. HH. -------------------------------------------------------------------------------------------
@@ -4676,7 +4729,6 @@ async function start() {
     else if (page === 'sources') await sourcesPage();
     else if (page === 'group') await groupPage();
     else if (page === 'doors') await doorsPage();
-    else if (page === 'door-passes') await doorPassesPage();
     else if (page === 'absences') await absencesPage();
     else if (page === 'classification') await classificationPage();
     else if (page === 'policies') await policiesPage();

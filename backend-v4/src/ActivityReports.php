@@ -241,7 +241,9 @@ final class ActivityReports
         // Hora limite de llegada: entrada del horario + margen de puntualidad (el mismo que decide «tarde»).
         $deadline=$r['expected_seconds']==0 || ($r['scheduled_at_utc']??null)===null ? null
             : Util::time((new \DateTimeImmutable($r['scheduled_at_utc'],new \DateTimeZone('UTC')))->modify('+'.(max(0,(int)$r['margin_minutes'])*60).' seconds')->format('Y-m-d H:i:s'));
-        return $presence ? $out+['user_id'=>Util::id($r['user_id']),'display_name'=>$r['display_name'],'active_seconds'=>(int)$r['active_seconds'],'arrival_deadline_at'=>$deadline] : $out+$this->metrics($r)+$period+[
+        // Origen de la llegada (2026-11-13, piloto Puertas): computador (focus, resumen o episodios) o puerta; null sin llegada.
+        $source=$r['arrival_source']??null; $source=$source===null||$r['first_activity']===null?null:($source==='door'?'door':'computer');
+        return $presence ? $out+['user_id'=>Util::id($r['user_id']),'display_name'=>$r['display_name'],'active_seconds'=>(int)$r['active_seconds'],'arrival_deadline_at'=>$deadline,'arrival_source'=>$source] : $out+$this->metrics($r)+$period+[
             'expected_seconds'=>(int)$r['expected_seconds'],'first_activity_time'=>$r['first_activity_time'],
             'productivity_pct'=>$r['productivity_pct']===null?null:round((float)$r['productivity_pct'],2),'constancy_pct'=>$r['constancy_pct']===null?null:round((float)$r['constancy_pct'],2),
             'deep_work_sessions'=>(int)$r['deep_work_sessions'],'longest_focus_streak_seconds'=>(int)$r['longest_focus_streak_seconds'],

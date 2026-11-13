@@ -36,6 +36,21 @@ function doorEventTests(Database $db): void
     check(expect(adminRequest($platform, 'GET', '/doors/passes?date=' . $passDay . '&door_id=' . Util::uuid()), 200, 'passes by other door')['data'] === [], 'door filter drops the rest');
     check(expect(adminRequest($platform, 'GET', '/doors/passes?date=2001-01-01'), 200, 'passes of another day')['data'] === [], 'date filter drops other days');
     check(adminRequest($platform, 'GET', '/doors/passes?date=2026-02-31')[0] === 422, 'impossible date rejected');
+    // Piloto Puertas (2026-11-13): hechos del dia por persona y totales del modulo.
+    $daily = expect(adminRequest($platform, 'GET', '/doors/daily?date=' . $passDay), 200, 'door daily facts');
+    $zone = new DateTimeZone($db->one('SELECT timezone FROM tenants WHERE tenant_id=?', [$tenant])['timezone']);
+    $dayStart = (new DateTimeImmutable($passDay, $zone))->setTimezone(new DateTimeZone('UTC'));
+    $window = [$dayStart->format('Y-m-d H:i:s'), $dayStart->modify('+1 day')->format('Y-m-d H:i:s')];
+    $computer = (bool) $db->one('SELECT 1 x FROM episodes WHERE tenant_id=? AND user_id=? AND started_at>=? AND started_at<? LIMIT 1', [$tenant, $u['id'], ...$window]);
+    $waiting = (int) $db->one('SELECT COUNT(*) n FROM unmatched_check_ins WHERE tenant_id=? AND occurred_at>=? AND occurred_at<?', [$tenant, ...$window])['n'];
+    $row = $daily['data'][0] ?? [];
+    check($daily['date'] === $passDay && count($daily['data']) === 1 && $row['user_id'] === Util::id($u['id']) && $row['passes'] === 1 && $row['doors'] === ['Portería Palmetto']
+        && $row['first_pass_at'] === $passes['data'][0]['occurred_at'] && $row['last_pass_at'] === $row['first_pass_at'], 'daily facts per person');
+    check($row['computer_activity'] === $computer, 'daily facts say if the computer was used that day');
+    check($daily['totals'] === ['people' => 1, 'door_only' => $computer ? 0 : 1, 'passes' => 1, 'waiting_passes' => $waiting] && $waiting >= 1, 'daily totals are the module indicators');
+    check(!array_key_exists('document', $row), 'daily facts hide the document');
+    check(expect(adminRequest($platform, 'GET', '/doors/daily?date=2001-01-01'), 200, 'daily of another day') === ['date' => '2001-01-01', 'totals' => ['people' => 0, 'door_only' => 0, 'passes' => 0, 'waiting_passes' => 0], 'data' => []], 'empty day has zero indicators');
+    check(adminRequest($platform, 'GET', '/doors/daily?date=2026-02-31')[0] === 422, 'daily impossible date rejected');
     // Idempotencia y nuevas entradas.
     $r2 = $send($writer, [$event('e1', '0.3.1', '8080001'), $event('e4', '0.3.1', '8080001', 'out')]);
     check($r2[1]['duplicate'] === 1 && $r2[1]['accepted'] === 1, 'resend is duplicate; new event accepted');
