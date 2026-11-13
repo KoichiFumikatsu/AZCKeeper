@@ -262,8 +262,9 @@ button[aria-busy="true"]::before{content:"";display:inline-block;width:.85em;hei
 .client-step input,.client-dialog input{width:100%}
 .profile-password{display:grid;gap:12px;max-width:420px}
 /* Icono de información de los indicadores: la explicación se muestra al pulsarlo (2026-11-13). */
-.metric dt,.kpi dt{position:relative;display:flex;align-items:center;gap:6px}
+.metric,.kpi{position:relative}
+.metric dt,.kpi dt{display:flex;align-items:center;gap:6px}
 .info-tip{display:inline-flex}
 .info-button{flex:none;width:24px;height:24px;min-height:0;padding:0;display:inline-grid;place-items:center;border:1px solid var(--control);border-radius:50%;background:var(--surface);color:var(--muted);font:700 12px/1 var(--body);cursor:pointer;box-shadow:none}
 .info-button:hover,.info-button[aria-expanded="true"]{border-color:var(--accent);color:var(--accent);background:var(--p-50)}
-.info-bubble{position:absolute;z-index:30;top:calc(100% + 6px);left:0;right:0;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--surface);box-shadow:var(--overlay);color:var(--ink);font-size:12px;font-weight:400;line-height:1.5;letter-spacing:0;text-transform:none;white-space:normal}
+.info-bubble{position:absolute;z-index:30;top:calc(100% - 6px);left:8px;right:8px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--surface);box-shadow:var(--overlay);color:var(--ink);font-size:12px;font-weight:400;line-height:1.5;letter-spacing:0;text-transform:none;white-space:normal}
