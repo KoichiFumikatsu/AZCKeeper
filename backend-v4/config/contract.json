@@ -1,5 +1,5 @@
 {
-  "source_sha256": "466ecc3baaece09bed8b4121e984cda688fbf883782b43d17863c81be5df5a52",
+  "source_sha256": "dfb447d905f0f0df767101cefa9ed2c8e57517026aaa2cd8e4d7091a19b7af45",
   "paths": {
     "/me": {
       "get": {
@@ -6330,6 +6330,9 @@
             "$ref": "#/components/parameters/City"
           },
           {
+            "$ref": "#/components/parameters/IncludeInactive"
+          },
+          {
             "$ref": "#/components/parameters/User"
           }
         ],
@@ -8089,6 +8092,9 @@
             "$ref": "#/components/parameters/City"
           },
           {
+            "$ref": "#/components/parameters/IncludeInactive"
+          },
+          {
             "name": "from",
             "in": "query",
             "required": true,
@@ -8271,6 +8277,9 @@
           },
           {
             "$ref": "#/components/parameters/City"
+          },
+          {
+            "$ref": "#/components/parameters/IncludeInactive"
           },
           {
             "name": "day",
@@ -18016,6 +18025,9 @@
             "$ref": "#/components/parameters/City"
           },
           {
+            "$ref": "#/components/parameters/IncludeInactive"
+          },
+          {
             "name": "from",
             "in": "query",
             "required": true,
@@ -24835,6 +24847,15 @@
       "schema": {
         "type": "string",
         "pattern": "^[A-Z]{2}$"
+      }
+    },
+    "IncludeInactive": {
+      "name": "include_inactive",
+      "in": "query",
+      "required": false,
+      "description": "Por defecto los reportes cuentan solo a las personas activas hoy (users.status = active). Con true se incluyen también las inactivas. Si se pide una persona por su id (user_id o user) se incluye aunque esté inactiva.",
+      "schema": {
+        "type": "boolean"
       }
     },
     "City": {

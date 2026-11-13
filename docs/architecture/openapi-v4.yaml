@@ -4068,6 +4068,7 @@ paths:
       - $ref: '#/components/parameters/Company'
       - $ref: '#/components/parameters/Country'
       - $ref: '#/components/parameters/City'
+      - $ref: '#/components/parameters/IncludeInactive'
       - $ref: '#/components/parameters/User'
       x-permission: reportes.ver
   /releases:
@@ -5287,6 +5288,7 @@ paths:
       - $ref: '#/components/parameters/Company'
       - $ref: '#/components/parameters/Country'
       - $ref: '#/components/parameters/City'
+      - $ref: '#/components/parameters/IncludeInactive'
       - name: from
         in: query
         required: true
@@ -5406,6 +5408,7 @@ paths:
       - $ref: '#/components/parameters/Company'
       - $ref: '#/components/parameters/Country'
       - $ref: '#/components/parameters/City'
+      - $ref: '#/components/parameters/IncludeInactive'
       - name: day
         in: query
         required: false
@@ -11900,6 +11903,7 @@ paths:
       - $ref: '#/components/parameters/Company'
       - $ref: '#/components/parameters/Country'
       - $ref: '#/components/parameters/City'
+      - $ref: '#/components/parameters/IncludeInactive'
       - name: from
         in: query
         required: true
@@ -27815,7 +27819,16 @@ components:
       description: País de la sede (CO, US, HN...).
       schema:
         type: string
-        pattern: ^[A-Z]{2}$
+        pattern: ^[A-Z]{2}$
+    IncludeInactive:
+      name: include_inactive
+      in: query
+      required: false
+      description: >-
+        Por defecto los reportes cuentan solo a las personas activas hoy (users.status = active). Con true se incluyen
+        también las inactivas. Si se pide una persona por su id (user_id o user) se incluye aunque esté inactiva.
+      schema:
+        type: boolean
     City:
       name: city
       in: query

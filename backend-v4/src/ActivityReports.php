@@ -19,9 +19,20 @@ final class ActivityReports
         if ($from>=$to || (new \DateTimeImmutable($from))->diff(new \DateTimeImmutable($to))->days>31) { throw new ApiError(422,'invalid_range'); }
         return [$from,$to];
     }
+    /**
+     * Solo personas activas (decision de Koichi 2026-11-13; aplica al panel y al Portal): los reportes dejan fuera a quien
+     * hoy esta inactivo, salvo include_inactive=true o que se pida a esa persona por su id (user_id, user o una lista
+     * interna user_ids). Devuelve la condicion sobre el alias de la asignacion ($alias.tenant_id y $alias.user_id).
+     */
+    public static function activeOnly(array $filters,string $alias='a'): string
+    {
+        if (($filters['include_inactive']??'')==='true' || isset($filters['user_id']) || isset($filters['user']) || isset($filters['user_ids'])) { return ''; }
+        return " AND EXISTS (SELECT 1 FROM users au WHERE au.tenant_id=$alias.tenant_id AND au.id=$alias.user_id AND au.status='active')";
+    }
     private function filter(array $filters): array
     {
         [$sql,$args]=$this->access->usersSql('a','user_id');
+        $sql.=self::activeOnly($filters);
         foreach (['area','site','user'] as $kind) {
             if (isset($filters[$kind],$filters[$kind.'_id']) && strtolower($filters[$kind])!==strtolower($filters[$kind.'_id'])) { throw new ApiError(422,'validation_failed'); }
             $value=$filters[$kind]??$filters[$kind.'_id']??null;

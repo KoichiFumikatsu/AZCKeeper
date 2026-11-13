@@ -90,6 +90,24 @@ function activityMigrationTests(Database $db): void
     $people=expect(adminRequest($admin,'GET','/reports/people'.$range),200,'people report');
     $mine=array_values(array_filter($people['data'],static fn($r)=>$r['user_id']===Util::id($u['id'])));
     check(count($people['data'])===238 && count($mine)===1 && $mine[0]['totals']===$series['totals'],'people report equals per-person totals in one query');
+    // Solo personas activas por defecto (Koichi 2026-11-13, panel y Portal): quien hoy esta inactivo sale de los reportes,
+    // salvo include_inactive=true o que se le pida por su id.
+    $gone=array_values(array_filter($people['data'],static fn($r)=>$r['user_id']!==Util::id($u['id']) && $r['totals']['active_seconds']>0))[0]['user_id'];
+    $prodAll=expect(adminRequest($admin,'GET','/reports/productivity'.$range),200,'productivity before inactive');
+    $db->run("UPDATE users SET status='inactive' WHERE tenant_id=? AND id=?",[$tenant,Util::bin($gone)]);
+    $ids=static fn(array $r): array => array_column($r['data'],'user_id');
+    $active=expect(adminRequest($admin,'GET','/reports/people'.$range),200,'people active only');
+    check(count($active['data'])===237 && !in_array($gone,$ids($active),true),'inactive person left out of people report by default');
+    check(count(expect(adminRequest($admin,'GET','/reports/people'.$range.'&include_inactive=true'),200,'people with inactive')['data'])===238,'include_inactive brings the person back');
+    check($ids(expect(adminRequest($admin,'GET','/reports/people'.$range.'&user_id='.$gone),200,'inactive person by id'))===[$gone],'asking for an inactive person by id includes them');
+    check(count(expect(adminRequest($admin,'GET','/reports/presence?day='.$day),200,'presence active only')['data'])===237 && count(expect(adminRequest($admin,'GET','/reports/presence?day='.$day.'&include_inactive=true'),200,'presence with inactive')['data'])===238,'presence follows the same rule');
+    $sumActive=static fn(array $r): int => array_sum(array_column($r['series'],'active_seconds'));
+    $prodActive=expect(adminRequest($admin,'GET','/reports/productivity'.$range),200,'productivity active only');
+    check($sumActive($prodActive)<$sumActive($prodAll) && $sumActive(expect(adminRequest($admin,'GET','/reports/productivity'.$range.'&include_inactive=true'),200,'productivity with inactive'))===$sumActive($prodAll),'productivity counts only active people unless asked');
+    $appsActive=expect(adminRequest($admin,'GET','/reports/apps'.$range.'&limit=1'),200,'apps active only');
+    check($appsActive['total_seconds']<$apps['total_seconds'] && expect(adminRequest($admin,'GET','/reports/apps'.$range.'&limit=1&include_inactive=true'),200,'apps with inactive')['total_seconds']===$apps['total_seconds'],'apps report follows the same rule');
+    check(expect(adminRequest($admin,'GET','/users/'.$gone.'/activity'.$range),200,'inactive person activity')['totals']['active_seconds']>0,'the record of an inactive person still shows their activity');
+    $db->run("UPDATE users SET status='active' WHERE tenant_id=? AND id=?",[$tenant,Util::bin($gone)]);
     check($mine[0]['last_activity']===max(array_filter(array_column($series['data'],'last_activity'))),'people report last activity');
     expect(adminRequest($admin,'GET','/users/'.Util::id($u['id']).'/policies'),200,'effective policies compiled');
     foreach (['/reports/apps'.$range,'/reports/presence?day='.$day,'/users/'.Util::id($u['id']).'/activity'.$range,'/users/'.Util::id($u['id']).'/policies'] as $path) {

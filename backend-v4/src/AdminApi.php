@@ -1109,6 +1109,7 @@ final class AdminApi
         if (isset($_GET['country'])) { $filters.=' AND EXISTS (SELECT 1 FROM org_units cs WHERE cs.tenant_id=a.tenant_id AND cs.id=a.site_id AND cs.country_code=?)'; $fargs[]=$_GET['country']; }
         if (isset($_GET['city'])) { $this->access->requireFilter('city',trim($_GET['city'])); $filters.=' AND EXISTS (SELECT 1 FROM org_units cy WHERE cy.tenant_id=a.tenant_id AND cy.id=a.site_id AND cy.city=?)'; $fargs[]=trim($_GET['city']); }
         // Una fila por (dia, persona) del calendario, con los dias laborables sin actividad en cero (ProductivityFormula).
+        $filters.=ActivityReports::activeOnly($_GET);
         ProductivityFormula::facts($this->db,$this->tenant,$from,$to," AND $scope$filters",[...$args,...$fargs]);
         try { $rows=$this->db->run('SELECT x.day,'.ProductivityFormula::sums().' FROM workday_facts x GROUP BY x.day ORDER BY x.day')->fetchAll(); }
         finally { $this->db->run('DROP TEMPORARY TABLE IF EXISTS workday_facts'); }
