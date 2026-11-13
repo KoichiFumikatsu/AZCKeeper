@@ -422,7 +422,7 @@ export async function coordinator(ctx) {
       form.dataset.filters = JSON.stringify(chain.values());
       if (!executed) showState('Sin consultar: elige el período y los filtros y pulsa «Consultar».', 'pending');
       else if (snapshot() !== executed.key) showState('Filtros modificados: pulsa «Consultar» para actualizar. Los resultados de abajo siguen siendo los de la consulta anterior.', 'stale');
-      else { showState('', ''); if (stamp) stamp.textContent = executed.at ? ` · Consultado a las ${executed.at}` : ''; }
+      else { showState('', ''); if (stamp) stamp.textContent = executed.at ? ` · Consultado a las ${executed.at}.` : ''; }
     }
     form.oninput = sync; form.onchange = sync;
     const areaOf = id => org.data?.find(o => o.id === users.data?.find(u => u.id === id)?.area_id)?.name || 'Sin área disponible';

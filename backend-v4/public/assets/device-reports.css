@@ -24,7 +24,7 @@
 
 /* Cabecera compacta de los reportes (2026-11-13): fechas, buscador y Consultar en una fila; atajos y ayuda de fechas en otra. */
 .report-form{align-items:end;gap:8px 12px;margin:8px 0}
-.report-form>label{flex:0 1 170px;min-width:140px}
+.report-form>label,.report-form>label:first-child{flex:0 1 170px;min-width:140px}
 .report-form>.report-filters{flex:1 1 260px;margin:0}
 .report-form>.report-chips{flex:1 1 100%}
 .report-form>.report-presets{flex:1 1 100%;display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px}
