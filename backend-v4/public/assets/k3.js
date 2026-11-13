@@ -1,5 +1,6 @@
 import { api, isUuid, setTenant, readSession, saveSession, refreshCsrf, goToLogin, errorMessage, chosenClient, rememberClient, PLATFORM_TENANT } from './api.js';
 import { asChoices, mountAccount, followClientChange } from './account.js';
+import { infoTip } from './info-tip.js';
 import './menu.js';
 import { mountLocation, mountLocationRule, mountSiteLocation } from './location.js';
 import { enhance } from './tablekit.js';
@@ -59,7 +60,8 @@ function empty(parent, title, text) { const box = el('div', undefined, 'empty');
 function badge(text, tone) { return el('span', text, `badge ${tone || ''}`.trim()); }
 function kpis(items, parent = $('page-content')) {
   const dl = el('dl', undefined, 'kpis');
-  for (const [label, value, note] of items) { const box = el('div', undefined, 'kpi'); box.append(el('dt', label), el('dd', value)); if (note) box.append(el('small', note)); dl.append(box); }
+  // La explicación de cada indicador va detrás de un icono «i» junto a su título (no como texto en la tarjeta).
+  for (const [label, value, note] of items) { const box = el('div', undefined, 'kpi'); const t = el('dt', label); if (note) t.append(infoTip(note, label)); box.append(t, el('dd', value)); dl.append(box); }
   parent.append(dl);
 }
 // Texto buscable: sin tildes, sin mayúsculas y con espacios normalizados.

@@ -1,6 +1,7 @@
 import { api, ApiError, errorMessage, isUuid } from './api.js';
 import { deviceUpdates } from './fleet.js';
 import { remoteActionsSection, commandTypes, commandStates } from './device-actions.js';
+import { infoTip } from './info-tip.js';
 
 const el = (tag, text, cls) => {
   const n = document.createElement(tag);
@@ -38,7 +39,8 @@ function details(parent, fields) {
 }
 function metrics(parent, fields) {
   const d = el('dl', undefined, 'kpi-grid coordinator-kpis');
-  fields.forEach(([name, value, note]) => { const r = el('div', undefined, 'metric'); const v = el('dd'); v.append(value); r.append(el('dt', name), v); if (note) r.append(el('p', note, 'help')); d.append(r); }); parent.append(d);
+  // La explicación de cada indicador va detrás de un icono «i» junto a su título (no como párrafo en la tarjeta).
+  fields.forEach(([name, value, note]) => { const r = el('div', undefined, 'metric'); const t = el('dt', name); if (note) t.append(infoTip(note, name)); const v = el('dd'); v.append(value); r.append(t, v); d.append(r); }); parent.append(d);
 }
 function cellValue(row, field) { return typeof field === 'function' ? field(row) : row[field]; }
 function pagedTable(parent, title, columns, records, size = Infinity) {
