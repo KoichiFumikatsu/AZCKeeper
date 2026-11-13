@@ -36,3 +36,16 @@
 
 @media(max-width:1000px){.device-facts{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:760px){.device-facts{grid-template-columns:1fr}}
+/* Buscador único de los reportes: campo con sugerencias y etiquetas de lo elegido (2026-11-13). */
+.filter-search{flex:1 1 100%;display:grid;gap:6px}
+.filter-field{position:relative}
+.filter-field input{width:100%}
+.filter-suggestions{position:absolute;z-index:20;inset:calc(100% + 4px) 0 auto 0;margin:0;padding:4px;list-style:none;border:1px solid var(--line);border-radius:10px;background:var(--surface);box-shadow:var(--overlay);max-height:320px;overflow:auto}
+.filter-suggestions li{padding:8px 10px;border-radius:6px;cursor:pointer;font-size:14px}
+.filter-suggestions li[aria-selected="true"],.filter-suggestions li:hover{background:var(--p-50);color:var(--p-800)}
+.filter-suggestions li.filter-none{cursor:default;color:var(--muted)}
+.filter-suggestions li.filter-none:hover{background:none;color:var(--muted)}
+.filter-chips{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-height:32px}
+.filter-chips .help{margin:0}
+.filter-chip{min-height:32px;padding:4px 10px;border:1px solid var(--p-200);border-radius:999px;background:var(--p-50);color:var(--p-800);font-size:13px;font-weight:600}
+.filter-chip:hover{background:var(--p-100)}

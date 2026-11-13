@@ -87,11 +87,12 @@ const COUNTRY_NAMES = { CO: 'Colombia', US: 'Estados Unidos', HN: 'Honduras', MX
 // Día ISO (AAAA-MM-DD) en texto: «1 oct 2026». Es un día calendario, no un instante: se formatea en UTC.
 const dayText = day => new Intl.DateTimeFormat('es-CO', { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(`${day}T00:00:00Z`));
 const dayBefore = day => { const d = new Date(`${day}T00:00:00Z`); d.setUTCDate(d.getUTCDate() - 1); return d.toISOString().slice(0, 10); };
-// Pestañas accesibles (flechas, Inicio/Fin). add() devuelve el panel; remove() quita la pestaña y su panel.
-function tabSet(parent, name, prefix) {
+// Pestañas accesibles (flechas, Inicio/Fin). add() devuelve el panel; remove() quita la pestaña y su panel;
+// onActivate(clave) avisa cada vez que se muestra una.
+function tabSet(parent, name, prefix, onActivate = null) {
   const list = el('div', undefined, 'tabs'); list.setAttribute('role', 'tablist'); list.setAttribute('aria-label', name);
   const panels = el('div'); parent.append(list, panels);
-  const activate = key => [...list.children].forEach(b => { const on = b.dataset.key === key; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; document.getElementById(b.getAttribute('aria-controls')).hidden = !on; });
+  const activate = key => { [...list.children].forEach(b => { const on = b.dataset.key === key; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; document.getElementById(b.getAttribute('aria-controls')).hidden = !on; }); onActivate?.(key); };
   list.onkeydown = e => { const buttons = [...list.children]; const i = buttons.indexOf(document.activeElement); let next; if (e.key === 'ArrowRight') next = (i + 1) % buttons.length; if (e.key === 'ArrowLeft') next = (i + buttons.length - 1) % buttons.length; if (e.key === 'Home') next = 0; if (e.key === 'End') next = buttons.length - 1; if (next !== undefined) { e.preventDefault(); buttons[next].click(); buttons[next].focus(); } };
   return {
     list,
@@ -174,53 +175,75 @@ export async function coordinator(ctx) {
     for (const kind of kinds) out[`${kind}_id`] = selector(parent, label(kind), kind, org.data.filter(o => o.kind === kind));
     return out;
   }
-  // Filtros de Reportes en cadena: empresa → país → ciudad → sede → área → persona. Cada lista se acota con los datos ya
-  // cargados (sedes del país/ciudad; sedes, áreas y personas vistas en las personas de la empresa elegida). Si una
-  // relación no se puede verificar (sin lista de personas) no se acota: mejor de más que esconder una sede compartida.
-  // Solo cambia lo que se ofrece en pantalla; el alcance de seguridad lo sigue aplicando la API.
-  function reportFilters(parent, org, users) {
-    const controls = {};
-    const units = org.data || [], people = users.data || null;
-    const sites = units.filter(o => o.kind === 'site'), areas = units.filter(o => o.kind === 'area');
-    const companies = units.filter(o => o.kind === 'company' && o.active);
-    const records = {};
-    if (companies.length) { records.company_id = companies; controls.company_id = selector(parent, 'Empresa interna', 'company', companies); }
-    const countries = [...new Set(sites.filter(o => o.country_code).map(o => o.country_code))].sort();
-    if (countries.length) { records.country = countries.map(c => ({ id: c, name: COUNTRY_NAMES[c] || c })); controls.country = selector(parent, 'País', 'country', records.country); }
-    const cities = [...new Set(sites.filter(o => o.city).map(o => o.city))].sort((a, b) => a.localeCompare(b, 'es'));
-    if (cities.length) { records.city = cities.map(c => ({ id: c, name: c })); controls.city = selector(parent, 'Ciudad', 'city', records.city); }
-    if (org.data) {
-      records.site_id = sites; controls.site_id = selector(parent, 'Sede', 'site', sites);
-      records.area_id = areas; controls.area_id = selector(parent, 'Área', 'area', areas);
+  // Filtro único de los reportes (Koichi 2026-11-13): un buscador en lugar de seis selectores. Lo que se escribe sugiere
+  // personas, áreas, sedes, ciudades, países y empresas internas; lo elegido queda como etiqueta, una por tipo (la API
+  // recibe un solo valor de cada uno). Por defecto los reportes cuentan solo a las personas activas: la etiqueta «Incluir
+  // inactivos» o elegir por su nombre a una persona inactiva las trae. Solo cambia lo que se pide a la API; el alcance de
+  // seguridad lo sigue aplicando ella.
+  function searchFilter(parent, org, users, saved = {}) {
+    const fold = v => String(v ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLocaleLowerCase('es').trim();
+    const KINDS = { include_inactive: 'Estado', company_id: 'Empresa interna', country: 'País', city: 'Ciudad', site_id: 'Sede', area_id: 'Área', user_id: 'Persona' };
+    const units = org.data || [], sites = units.filter(o => o.kind === 'site');
+    const byName = (a, b) => a.name.localeCompare(b.name, 'es');
+    const entries = [{ key: 'include_inactive', id: 'true', name: 'Incluir inactivos', words: 'inactivos inactivas inactivo retirados retirado' }];
+    units.filter(o => o.kind === 'company' && o.active).sort(byName).forEach(o => entries.push({ key: 'company_id', id: o.id, name: o.name }));
+    [...new Set(sites.filter(o => o.country_code).map(o => o.country_code))].sort().forEach(c => entries.push({ key: 'country', id: c, name: COUNTRY_NAMES[c] || c }));
+    [...new Set(sites.filter(o => o.city).map(o => o.city))].sort((a, b) => a.localeCompare(b, 'es')).forEach(c => entries.push({ key: 'city', id: c, name: c }));
+    [...sites].sort(byName).forEach(o => entries.push({ key: 'site_id', id: o.id, name: o.name }));
+    units.filter(o => o.kind === 'area').sort(byName).forEach(o => entries.push({ key: 'area_id', id: o.id, name: o.name }));
+    [...(users.data || [])].sort((a, b) => a.display_name.localeCompare(b.display_name, 'es')).forEach(u => entries.push({ key: 'user_id', id: u.id, name: u.display_name, note: u.status === 'active' ? '' : ' (inactiva)', words: u.status === 'active' ? '' : 'inactiva inactivo' }));
+    for (const e of entries) { e.text = `${KINDS[e.key]} · ${e.name}${e.note || ''}`; e.find = fold(`${KINDS[e.key]} ${e.name} ${e.words || ''}`); }
+
+    const box = el('div', undefined, 'filter-search');
+    const input = el('input'); input.type = 'search'; input.id = 'filter-search'; input.autocomplete = 'off'; input.placeholder = 'Persona, área, sede, ciudad, país o «inactivos»';
+    const lbl = el('label', 'Buscar'); lbl.htmlFor = input.id;
+    const list = el('ul', undefined, 'filter-suggestions'); list.id = 'filter-suggestions'; list.setAttribute('role', 'listbox'); list.setAttribute('aria-label', 'Sugerencias de filtro'); list.hidden = true;
+    input.setAttribute('role', 'combobox'); input.setAttribute('aria-autocomplete', 'list'); input.setAttribute('aria-expanded', 'false'); input.setAttribute('aria-controls', list.id);
+    const field = el('div', undefined, 'filter-field'); field.append(input, list);
+    const chips = el('div', undefined, 'filter-chips'); chips.setAttribute('aria-live', 'polite');
+    box.append(lbl, field, chips); parent.append(box);
+
+    const picked = new Map();
+    let matches = [], active = -1;
+    const changed = () => parent.dispatchEvent(new Event('change', { bubbles: true }));
+    function drawChips() {
+      chips.replaceChildren();
+      for (const [key, e] of picked) {
+        const chip = el('button', `${KINDS[key]}: ${e.name} ✕`, 'filter-chip'); chip.type = 'button'; chip.setAttribute('aria-label', `Quitar filtro ${KINDS[key]}: ${e.name}`);
+        chip.onclick = () => { picked.delete(key); drawChips(); changed(); input.focus(); }; chips.append(chip);
+      }
+      chips.append(el('span', picked.has('include_inactive') || picked.has('user_id') ? '' : picked.size ? 'Solo personas activas.' : 'Sin filtros: todas las personas activas de tu alcance.', 'help'));
     }
-    if (people) { records.user_id = people; controls.user_id = selector(parent, 'Persona', 'user', people, 'display_name'); }
-    const v = key => controls[key]?.value || '';
-    const siteOf = id => sites.find(s => s.id === id);
-    function fill(key, allowed, textField = 'name') {
-      const select = controls[key]; if (!select) return;
-      const keep = select.value;
-      const list = records[key].filter(allowed);
-      select.replaceChildren(Object.assign(el('option', 'Todos'), { value: '' }), ...list.map(r => Object.assign(el('option', r[textField]), { value: r.id })));
-      select.value = list.some(r => r.id === keep) ? keep : '';
+    function close() { list.hidden = true; list.replaceChildren(); matches = []; active = -1; input.setAttribute('aria-expanded', 'false'); input.removeAttribute('aria-activedescendant'); }
+    function choose(e) { picked.set(e.key, e); input.value = ''; close(); drawChips(); changed(); }
+    function mark(i) {
+      active = i; [...list.children].forEach((li, n) => li.setAttribute('aria-selected', String(n === i)));
+      if (i >= 0) input.setAttribute('aria-activedescendant', list.children[i].id); else input.removeAttribute('aria-activedescendant');
     }
-    function narrow() {
-      const company = v('company_id');
-      fill('city', c => !v('country') || sites.some(s => s.city === c.id && s.country_code === v('country')));
-      // Sedes de la empresa: las que tienen a la empresa como unidad superior o en las que trabaja alguien de ella.
-      const companySites = company && people ? new Set([...sites.filter(s => s.parent_id === company).map(s => s.id), ...people.filter(u => u.company_id === company).map(u => u.site_id)]) : null;
-      fill('site_id', s => (!v('country') || s.country_code === v('country')) && (!v('city') || s.city === v('city')) && (!companySites || companySites.has(s.id)));
-      const placed = u => (!company || u.company_id === company) && (!v('site_id') || u.site_id === v('site_id'))
-        && (!v('country') || siteOf(u.site_id)?.country_code === v('country')) && (!v('city') || siteOf(u.site_id)?.city === v('city'));
-      const upstream = company || v('site_id') || v('country') || v('city');
-      const areaIds = people && upstream ? new Set(people.filter(placed).map(u => u.area_id)) : null;
-      fill('area_id', a => !areaIds || areaIds.has(a.id));
-      fill('user_id', u => placed(u) && (!v('area_id') || u.area_id === v('area_id')), 'display_name');
+    function suggest() {
+      const words = fold(input.value).split(/\s+/).filter(Boolean);
+      if (!words.length) { close(); return; }
+      list.replaceChildren();
+      // Hasta 8 sugerencias a la vez: escribir más letras acota la lista.
+      matches = entries.filter(e => words.every(w => e.find.includes(w))).slice(0, 8);
+      if (!matches.length) { const none = el('li', 'Sin coincidencias', 'filter-none'); none.setAttribute('role', 'option'); none.setAttribute('aria-disabled', 'true'); list.append(none); }
+      matches.forEach((e, i) => { const li = el('li', e.text); li.id = `filter-option-${i}`; li.setAttribute('role', 'option'); li.onmousedown = ev => { ev.preventDefault(); choose(e); }; list.append(li); });
+      list.hidden = false; input.setAttribute('aria-expanded', 'true'); mark(matches.length ? 0 : -1);
     }
-    function describe() {
-      const names = { company_id: 'Empresa interna', country: 'País', city: 'Ciudad', site_id: 'Sede', area_id: 'Área', user_id: 'Persona' };
-      return Object.entries(controls).filter(([, c]) => c.value).map(([k, c]) => `${names[k]}: ${c.selectedOptions[0]?.textContent || c.value}`);
-    }
-    return { controls, narrow, describe };
+    input.oninput = suggest;
+    input.onkeydown = ev => {
+      if (ev.key === 'ArrowDown' && matches.length) { ev.preventDefault(); mark((active + 1) % matches.length); }
+      else if (ev.key === 'ArrowUp' && matches.length) { ev.preventDefault(); mark((active + matches.length - 1) % matches.length); }
+      else if (ev.key === 'Enter' && !list.hidden) { ev.preventDefault(); if (matches[active]) choose(matches[active]); }
+      else if (ev.key === 'Escape' && !list.hidden) { ev.preventDefault(); close(); }
+    };
+    input.onblur = () => setTimeout(close, 150);
+    for (const [key, id] of Object.entries(saved)) { const e = entries.find(x => x.key === key && x.id === id); if (e) picked.set(key, e); }
+    drawChips();
+    return {
+      values: () => Object.fromEntries([...picked].map(([key, e]) => [key, e.id])),
+      describe: () => [...picked].map(([key, e]) => `${KINDS[key]}: ${e.name}`),
+    };
   }
   function selected(controls) { return Object.fromEntries(Object.entries(controls).filter(([, v]) => v.value).map(([k, v]) => [k, v.value])); }
   const productColumns = [['Día', 'day'], ['En uso', r => hours(r.active_seconds)], ['Encendido sin uso', r => hours(r.idle_seconds)], ['Bloqueado (h)', r => numeric(r.locked_seconds) ? fmt.format(r.locked_seconds / 3600) : 'Sin dato'], ['Jornada esperada', r => hours(r.workday_expected_seconds)], ['Productividad', r => ratio(r.productivity_percent, false)], ['Focus', r => ratio(r.focus_score, false)], ['Distracción', r => ratio(r.distraction_percent, false)], ['Entrada simulada (h)', r => numeric(r.simulated_seconds) ? fmt.format(r.simulated_seconds / 3600) : 'Sin dato']];
@@ -380,23 +403,18 @@ export async function coordinator(ctx) {
       const b = el('button', text); b.type = 'button'; b.onclick = () => { fromInput.value = start; toInput.value = end; sync(); }; presets.append(b);
     }
     const filters = el('div', undefined, 'toolbar report-filters');
-    const chain = reportFilters(filters, org, users);
-    const controls = chain.controls;
-    const previous = JSON.parse(form.dataset.filters || '{}');
-    for (const [k, c] of Object.entries(controls)) { chain.narrow(); c.value = previous[k] || ''; }
-    chain.narrow();
+    const chain = searchFilter(filters, org, users, JSON.parse(form.dataset.filters || '{}'));
     form.append(presets, filters);
     dependency(host, org, 'Filtros de organización no disponibles'); dependency(host, users, 'Filtro de personas no disponible');
     host.append(el('p', `Las pestañas y el CSV reflejan el período y los filtros consultados. Días y horas en la zona horaria de la empresa: ${ctx.timezone}.`, 'help'));
     const state = el('p', undefined, 'notice report-state'); state.setAttribute('role', 'status');
     const results = el('div', undefined, 'report-results');
     host.append(state, results);
-    const snapshot = () => JSON.stringify({ from: fromInput.value, to: toInput.value, filters: selected(controls) });
+    const snapshot = () => JSON.stringify({ from: fromInput.value, to: toInput.value, filters: chain.values() });
     let executed = null, runs = 0, tabs = null;
     function showState(text, kind) { state.textContent = text; state.className = `notice report-state${kind ? ` ${kind}` : ''}`; state.hidden = !text; }
     function sync() {
-      chain.narrow();
-      form.dataset.filters = JSON.stringify(selected(controls));
+      form.dataset.filters = JSON.stringify(chain.values());
       if (!executed) showState('Sin consultar: elige el período y los filtros y pulsa «Consultar».', 'pending');
       else if (snapshot() !== executed.key) showState('Filtros modificados: pulsa «Consultar» para actualizar. Los resultados de abajo siguen siendo los de la consulta anterior.', 'stale');
       else showState(`Resultados de la consulta de las ${executed.at}.`, '');
@@ -415,40 +433,47 @@ export async function coordinator(ctx) {
       const days = (Date.parse(last) - Date.parse(from)) / 86400000 + 1;
       if (!from || !last || !(days >= 1 && days <= 31)) { showState('Elige un período de 1 a 31 días: «Desde» no puede ser posterior a «Hasta» y las dos fechas se incluyen.', 'invalid'); return; }
       const version = ++runs;
-      const range = { from, to: shiftDay(last, 1) }, values = selected(controls);
+      const range = { from, to: shiftDay(last, 1) }, values = chain.values();
       executed = { key: snapshot(), at: null }; form.dataset.queried = '1';
       const keep = tabs?.current() || (preset && TAB_KEYS.includes(preset.tab) ? preset.tab : null);
       const presenceStatus = preset?.status || ''; preset = null;
       submit.disabled = true; showState('Consultando…', '');
       results.replaceChildren();
       const described = chain.describe();
-      results.append(el('p', `Período consultado: del ${dayText(from)} al ${dayText(last)} (${days} ${days === 1 ? 'día' : 'días'}, ambos incluidos) · Zona horaria: ${ctx.timezone} · ${described.length ? `Filtros: ${described.join(' · ')}` : 'Sin filtros: todo tu alcance'}`, 'report-query'));
-      tabs = tabSet(results, presenceModule ? 'Presencia y puntualidad' : 'Productividad', 'report');
+      results.append(el('p', `Período consultado: del ${dayText(from)} al ${dayText(last)} (${days} ${days === 1 ? 'día' : 'días'}, ambos incluidos) · Zona horaria: ${ctx.timezone} · ${described.length ? `Filtros: ${described.join(' · ')}` : 'Sin filtros: personas activas de todo tu alcance'}`, 'report-query'));
+      // Cada pestaña consulta solo la primera vez que se abre (antes todas a la vez: seis consultas pesadas juntas).
+      const loaders = {}, started = new Map();
+      const open = key => {
+        if (!started.has(key)) started.set(key, Promise.resolve((loaders[key] || (() => {}))()).then(() => {
+          const shown = document.getElementById(`report-panel-${key}`);
+          // Sin permiso para un reporte su sección desaparece: la pestaña lo dice en vez de quedar en blanco.
+          if (shown && ['indicadores', 'dia'].includes(key) && !shown.querySelector('section')) empty(shown, 'Tu cuenta no tiene acceso a este reporte.');
+        }));
+        return started.get(key);
+      };
+      tabs = tabSet(results, presenceModule ? 'Presencia y puntualidad' : 'Productividad', 'report', key => { open(key); });
       const fresh = (kind, r, f) => api('GET', query(`/reports/${kind}`, { ...r, ...f }), { tenant });
       const indicators = tabs.add('indicadores', 'Indicadores'), dayTab = tabs.add('dia', 'Por día');
       const recordTab = presenceModule ? null : tabs.add('registro', 'Registro');
       const configTab = tabs.add('config', 'Configuración');
-      tabs.activate(keep || 'indicadores');
       // Días del período consultado, para elegir uno en «Por día» y en «Registro» (el último por defecto).
       const dayList = []; for (let d = from; d <= last; d = shiftDay(d, 1)) dayList.push({ id: d, name: dayText(d) });
       const dayPicker = (bar, key) => { const pick = selector(bar, 'Día', key, dayList); pick.querySelector('option').remove(); pick.value = last; return pick; };
-      const work = [];
       if (presenceModule) {
         // Una sola consulta de presencia alimenta Indicadores y Por día.
-        const presence = fresh('presence', range, values).then(rows);
-        presence.catch(() => {});
+        let presenceRows = null; const presence = () => presenceRows ??= fresh('presence', range, values).then(rows);
         // «Sin conectarse hoy»: sin actividad y ya pasó su hora límite de llegada (entrada + margen; la calcula la API).
         const matches = (r, v) => v === 'sin_conectarse' ? r.status === 'sin_actividad' && !!r.arrival_deadline_at && Date.parse(r.arrival_deadline_at) <= Date.now() : r.status === v;
-        work.push(section(indicators, 'Puntualidad del período', async p => {
-          const list = await presence; const count = v => list.filter(r => matches(r, v)).length;
+        loaders.indicadores = () => section(indicators, 'Puntualidad del período', async p => {
+          const list = await presence(); const count = v => list.filter(r => matches(r, v)).length;
           metrics(p, [['A tiempo', count('a_tiempo')], ['Temprano', count('temprano')], ['Tarde', count('tarde')], ['Sin actividad', count('sin_actividad'), `De ellas, sin conectarse y con la hora límite ya pasada: ${count('sin_conectarse')}`],
             ['Actividad sin hora', count('actividad_sin_hora')], ['No laborable', count('no_laborable'), 'Festivos, fines de semana y ausencias aprobadas']]);
           p.append(el('p', `Cada número cuenta días por persona del período (${list.length} en total). Los estados salen del horario de cada persona, su margen de puntualidad y su calendario de festivos.`, 'help'));
           const from_door = list.filter(r => r.arrival_source === 'door').length;
           if (from_door) p.append(el('p', `Llegadas tomadas de un paso por puerta (sin actividad en el computador): ${from_door}.`, 'help'));
-        }));
-        work.push(section(dayTab, 'Presencia por día y persona', async p => {
-          const list = await presence;
+        });
+        loaders.dia = () => section(dayTab, 'Presencia por día y persona', async p => {
+          const list = await presence();
           p.append(el('p', `Los estados salen del horario de cada persona y de su calendario de festivos: un festivo o una ausencia aprobada cuentan como «No laborable». Horas en la zona horaria de la empresa (${ctx.timezone}).`, 'help'));
           // Filtro por estado (p. ej. solo «Tarde» al llegar desde el icono de notificaciones).
           const bar = el('div', undefined, 'toolbar'); const status = selector(bar, 'Estado', 'presence-status', ['tarde', 'sin_conectarse', 'a_tiempo', 'temprano', 'sin_actividad', 'actividad_sin_hora', 'no_laborable'].map(id => ({ id, name: label(id) })));
@@ -457,7 +482,7 @@ export async function coordinator(ctx) {
           const columns = [...presenceColumns.slice(0, 3), ['Origen de la llegada', r => r.arrival_source === 'door' ? 'Puerta' : r.arrival_source === 'computer' ? 'Computador' : '—'], ...presenceColumns.slice(3)];
           const draw = () => { const shown = status.value ? list.filter(r => matches(r, status.value)) : list; view.replaceChildren(); pagedTable(view, status.value ? `Presencia diaria · ${label(status.value)}` : 'Presencia diaria', columns, shown, 50); csvButton(view, `presencia-${from}-${last}`, columns, shown); };
           status.onchange = draw; draw();
-        }));
+        });
         configLinks(configTab, 'La puntualidad depende de estas pantallas. Se cambian allá y los días se recalculan solos.', [
           ['Horarios', '/horarios.php', 'Hora de entrada y de salida, almuerzo y días laborables de cada horario.'],
           ['Festivos', '/festivos.php', 'Calendarios de festivos por país: un festivo cuenta como «No laborable».'],
@@ -466,9 +491,8 @@ export async function coordinator(ctx) {
           ['Ajustes del cliente', '/ajustes.php', 'Margen de puntualidad: cuántos minutos después de la entrada se considera «Tarde».']]);
       } else {
         const overview = el('div'), trendBox = el('div'), rankBox = el('div'), appsBox = el('div'); indicators.append(overview, trendBox, rankBox, appsBox);
-        work.push(
-          section(overview, 'Productividad', async p => { const data = await fresh('productivity', range, values); const list = productivity(p, data); const daily = el('details'); daily.append(el('summary', 'Ver serie diaria y exportar')); p.append(daily); pagedTable(daily, 'Serie diaria', productColumns, list); csvButton(daily, `productividad-${from}-${last}`, productColumns, list); }),
-          section(rankBox, 'Ranking individual', async p => {
+        const overviewSection = () => section(overview, 'Productividad', async p => { const data = await fresh('productivity', range, values); const list = productivity(p, data); const daily = el('details'); daily.append(el('summary', 'Ver serie diaria y exportar')); p.append(daily); pagedTable(daily, 'Serie diaria', productColumns, list); csvButton(daily, `productividad-${from}-${last}`, productColumns, list); });
+        const rankSection = () => section(rankBox, 'Ranking individual', async p => {
             const data = rows(await fresh('people', range, values)).map(r => ({ ...r, ...r.totals, area: areaOf(r.user_id) }));
             const average = field => { const measured = data.map(r => r[field]).filter(numeric); return measured.length ? measured.reduce((a, b) => a + b, 0) / measured.length : null; };
             metrics(p, [['Personas con actividad', data.filter(r => r.active_seconds > 0).length], ['Constancia promedio', percent(average('constancy_pct'))], ['Trabajo profundo promedio', hours(average('deep_work_seconds'))], ['Cambios de aplicación promedio', numeric(average('context_switches')) ? fmt.format(average('context_switches')) : 'Sin dato']]);
@@ -490,8 +514,8 @@ export async function coordinator(ctx) {
             const ranked = [...areas.values()].map(a => { const j = jornada(a.rows); return { ...a, productivity: j.productivity_percent, score: j.focus_score }; }).sort((a, b) => (b.productivity ?? -1) - (a.productivity ?? -1));
             pagedTable(p, 'Ranking por área actual', [['Área', 'area'], ['Personas', 'people'], ['Tiempo en uso', a => hours(a.active)], ['Productividad', a => ratio(a.productivity)], ['Focus', a => ratio(a.score)]], ranked, 25);
             p.append(el('p', `${FORMULA_HELP} «Trabajo profundo» es el tiempo productivo en bloques de 25 minutos o más. El área corresponde a la asignación actual. Constancia solo se muestra cuando existe una medición; no se sustituye por cero.`, 'help'));
-          }),
-          section(trendBox, 'Tendencia de 8 semanas', async p => {
+          });
+        const trendSection = () => section(trendBox, 'Tendencia de 8 semanas', async p => {
             const start = shiftDay(range.to, -56), middle = shiftDay(range.to, -28);
             const chunks = await Promise.all([fresh('productivity', { from: start, to: middle }, values), fresh('productivity', { from: middle, to: range.to }, values)]);
             const daily = chunks.flatMap(c => c.series), weekly = [];
@@ -502,10 +526,11 @@ export async function coordinator(ctx) {
             p.append(el('p', `Ocho períodos de siete días hasta ${dayText(last)}. Cada punto suma los tiempos y la jornada esperada de esa semana (no promedia sus días); los huecos son semanas sin jornada.`, 'help'));
             chart(p, weekly, 'semana');
             pagedTable(p, 'Por semana', [['Semana desde', 'day'], ['Jornada esperada', r => hours(r.workday_expected_seconds)], ['Productividad', r => ratio(r.productivity_percent)], ['Focus', r => ratio(r.focus_score)]], weekly);
-          }),
-          apps(appsBox, range, values, true, fresh),
-          // Capa 2: lo que hizo cada persona en UN día (la misma consulta del ranking, pedida para ese día).
-          section(dayTab, 'Productividad por día y persona', async p => {
+          });
+        // Indicadores pide de a dos consultas como máximo: productividad y ranking, después la tendencia y al final las aplicaciones.
+        loaders.indicadores = async () => { await Promise.all([overviewSection(), rankSection()]); await trendSection(); await apps(appsBox, range, values, true, fresh); };
+        // Capa 2: lo que hizo cada persona en UN día (la misma consulta del ranking, pedida para ese día).
+        loaders.dia = () => section(dayTab, 'Productividad por día y persona', async p => {
             const columns = [['Persona', memberLink], ['Área actual', 'area'], ['En uso', r => hours(r.active_seconds)], ['Encendido sin uso', r => hours(r.idle_seconds)], ['Jornada esperada', r => hours(r.workday_expected_seconds)],
               ['Productividad', r => ratio(r.productivity_percent, false)], ['Focus', r => ratio(r.focus_score, false)], ['Trabajo profundo', r => hours(r.deep_work_seconds)], ['Cambios', 'context_switches'], ['Último evento', r => time(r.last_activity)]];
             const load = async day => rows(await fresh('people', { from: day, to: shiftDay(day, 1) }, values)).map(r => ({ ...r, ...r.totals, area: areaOf(r.user_id) })).sort((a, b) => a.display_name.localeCompare(b.display_name, 'es'));
@@ -515,15 +540,16 @@ export async function coordinator(ctx) {
             const show = (day, data) => { view.replaceChildren(); pagedTable(view, `Personas · ${dayText(day)}`, columns, data, 25); csvButton(view, `productividad-dia-${day}`, columns, data); };
             show(last, first);
             pick.onchange = async () => { const day = pick.value; pick.disabled = true; try { const data = await load(day); if (pick.value === day) show(day, data); } catch (e) { view.replaceChildren(); error(view, e); } finally { pick.disabled = false; } };
-          }),
-        );
+          });
         // Capa 1: cada ventana de una persona en un día. No se carga sola: son miles de filas por persona.
         const record = panel(recordTab, 'Cronología de ventanas');
         if (!users.data) record.append(el('p', 'Tu cuenta no puede listar personas: abre la ficha de la persona y usa su pestaña «Línea de tiempo».', 'notice'));
         else {
           record.append(el('p', 'Cada ventana que estuvo al frente, en orden, para una persona y un día. Elige los dos y pulsa «Consultar».', 'help'));
           const bar = el('div', undefined, 'toolbar');
-          const who = selector(bar, 'Persona', 'record-user', [...users.data].sort((a, b) => a.display_name.localeCompare(b.display_name, 'es')), 'display_name');
+          // Mismas personas que cuentan los reportes: activas, salvo «Incluir inactivos» o la persona elegida en el buscador.
+          const listed = users.data.filter(u => u.status === 'active' || values.include_inactive || u.id === values.user_id).map(u => ({ id: u.id, display_name: u.status === 'active' ? u.display_name : `${u.display_name} (inactiva)` }));
+          const who = selector(bar, 'Persona', 'record-user', listed.sort((a, b) => a.display_name.localeCompare(b.display_name, 'es')), 'display_name');
           who.querySelector('option').textContent = 'Elige una persona'; who.value = values.user_id || '';
           const pick = dayPicker(bar, 'record-day');
           const consult = el('button', 'Consultar', 'primary'); consult.type = 'button'; bar.append(consult);
@@ -535,7 +561,7 @@ export async function coordinator(ctx) {
             try { await timeline(view, who.value, pick.value); view.append(link('Abrir la ficha de la persona', `/miembro.php?id=${encodeURIComponent(who.value)}&tab=linea`)); }
             catch (e) { error(view, e); } finally { consult.disabled = false; }
           };
-          consult.onclick = draw; if (who.value) work.push(draw());
+          consult.onclick = draw; loaders.registro = async () => { if (who.value) await draw(); };
         }
         configLinks(configTab, 'La productividad depende de estas pantallas. Se cambian allá y los días se recalculan solos.', [
           ['Clasificación de apps', '/clasificacion.php', 'Qué aplicaciones y sitios cuentan como productivos, neutros o poco productivos.'],
@@ -544,13 +570,10 @@ export async function coordinator(ctx) {
           ['Ausencias', '/ausencias.php', 'Una ausencia aprobada descuenta la jornada esperada de ese día.'],
           ['Personas', '/usuarios.php', 'Cargos que no se monitorean y el interruptor de monitoreo de cada persona.']]);
       }
-      try { await Promise.all(work); }
+      // Se muestra (y consulta) solo la pestaña elegida; las demás consultan cuando se abren.
+      try { tabs.activate(keep || 'indicadores'); await open(tabs.current()); }
       finally { if (version === runs) submit.disabled = false; }
       if (version !== runs || !alive()) return;
-      // Sin permiso para los reportes de una pestaña sus secciones desaparecen: también la pestaña (Configuración solo enlaza).
-      for (const [key, p] of [['indicadores', indicators], ['dia', dayTab]]) if (!p.querySelector('section')) tabs.remove(key);
-      if (!tabs.keys().some(k => k === 'indicadores' || k === 'dia')) { results.replaceChildren(); empty(results, 'Tu cuenta no tiene acceso a estos reportes.'); }
-      else if (!tabs.current()) tabs.activate(tabs.keys()[0]);
       executed.at = new Intl.DateTimeFormat('es-CO', { timeStyle: 'short' }).format(new Date()).replace(/\.$/, '');
       sync();
     }
