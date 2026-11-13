@@ -2354,6 +2354,8 @@ async function personPage() {
 
 function personProfile(ctx, u, { tab = 'datos', created = null, draft = null } = {}) {
   const content = $('page-content'); content.replaceChildren(); personHeader(ctx, u);
+  // Cabecera compacta: la hora de actualización queda solo para lectores de pantalla (cada pestaña consulta lo suyo).
+  $('page-status')?.classList.add('sr-only');
   // Un solo período para toda la ficha: lo comparten Indicadores y Por día (coordinator.js lo lee y lo actualiza).
   const period = { value: null, changed: from => { for (const k of ['indicadores', 'dia']) if (k !== from && views[k]) views[k].drawn = false; } };
   if (created) {

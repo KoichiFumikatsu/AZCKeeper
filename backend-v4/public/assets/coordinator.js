@@ -118,11 +118,15 @@ export function connectionState(devices) {
   const age = seen.length ? Date.now() - Math.max(...seen) : Infinity;
   return age <= 300000 ? 'online' : age <= 900000 ? 'away' : 'offline';
 }
-export function periodControls(parent, today, shiftDay, initial = null) {
+export function periodControls(parent, today, shiftDay, initial = null, compact = false) {
   const preset = el('select'); preset.setAttribute('aria-label', 'Período');
   for (const [value, text] of [['today', 'Hoy'], ['week', '7 días'], ['month', 'Mes'], ['custom', 'Rango']]) { const o = el('option', text); o.value = value; preset.append(o); }
   const from = el('input'), to = el('input'); from.type = to.type = 'date'; from.required = to.required = true;
-  const start = el('label', 'Desde'), end = el('label', 'Hasta (incluida)'); start.append(from); end.append(to); parent.append(preset, start, end);
+  // compact (ficha de la persona): todo en una fila. «Desde» y «Hasta (incluida)» siguen siendo el nombre de cada campo
+  // para lectores de pantalla y como ayuda al pasar el cursor; a la vista solo queda una «a» entre las dos fechas.
+  const start = el('label', compact ? undefined : 'Desde'), end = el('label', compact ? undefined : 'Hasta (incluida)');
+  if (compact) { const word = el('span', 'a', 'period-word'); word.setAttribute('aria-hidden', 'true'); start.append(el('span', 'Desde', 'sr-only')); end.append(word, el('span', 'Hasta (incluida)', 'sr-only')); from.title = 'Desde'; to.title = 'Hasta (día incluido)'; }
+  start.append(from); end.append(to); parent.append(preset, start, end);
   const apply = () => { to.value = today(); from.value = preset.value === 'month' ? today().slice(0, 8) + '01' : preset.value === 'week' ? shiftDay(today(), -6) : today(); };
   preset.onchange = () => { to.setCustomValidity(''); if (preset.value !== 'custom') apply(); };
   from.oninput = to.oninput = () => to.setCustomValidity(''); from.onchange = to.onchange = () => { to.setCustomValidity(''); preset.value = 'custom'; }; apply();
@@ -596,7 +600,7 @@ export async function coordinator(ctx) {
     const u = ctx.user || await get(`/users/${id}`);
     const activeTab = ctx.subtab || 'indicadores';
     const usesPeriod = ['indicadores', 'dia'].includes(activeTab);
-    const rangeBar = el('form', undefined, 'toolbar'); const period = periodControls(rangeBar, today, shiftDay, ctx.period?.value);
+    const rangeBar = el('form', undefined, 'toolbar person-period'); const period = periodControls(rangeBar, today, shiftDay, ctx.period?.value, true);
     const submit = el('button', 'Consultar', 'primary'); submit.type = 'submit'; rangeBar.append(submit); if (usesPeriod) host.append(rangeBar);
     const kpis = el('div'); host.append(kpis);
     const panels = el('div'); host.append(panels); let cycle = 0;

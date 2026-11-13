@@ -274,3 +274,14 @@ h2>.info-tip .info-bubble{top:calc(100% + 4px);left:0;right:auto;width:min(520px
 /* Lista de equipos: el cambio en lote de actualizaciones va plegado. */
 .fleet-bulk{margin:8px 0;padding:8px 12px;border:1px solid var(--line);border-radius:8px}
 .fleet-bulk>summary{cursor:pointer;font-weight:600}
+/* Ficha de la persona, cabecera compacta (Koichi 2026-11-13): el período en una sola fila de un renglón (selector, fecha
+   «a» fecha y Consultar), la hora de actualización solo para lectores de pantalla y menos aire entre el título, las
+   pestañas y los indicadores, para que los datos no queden tan abajo. */
+body[data-page="member"] .page-head{margin-bottom:12px}
+.person-tabs{margin-block:12px 10px;padding-bottom:8px}
+form.person-period{align-items:center;gap:8px;margin:0}
+form.person-period>select{flex:0 1 110px;width:auto;min-width:96px}
+form.person-period>label{flex:0 1 auto;min-width:0;display:flex;flex-direction:row;align-items:center;gap:8px;margin:0}
+form.person-period>label>input{flex:0 1 150px;width:auto;min-width:0}
+.period-word{color:var(--muted);font-size:13px}
+.coordinator:has(>.person-period){gap:14px}
