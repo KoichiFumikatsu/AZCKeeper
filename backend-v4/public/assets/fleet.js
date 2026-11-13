@@ -1,5 +1,6 @@
 import { api, errorMessage, PLATFORM_TENANT } from './api.js';
 import { renameNote } from './device-actions.js';
+import { infoTip } from './info-tip.js';
 
 const el = (tag, text, cls) => { const n = document.createElement(tag); if (text !== undefined) n.textContent = text; if (cls) n.className = cls; return n; };
 export const ringLabel = ring => ({ stable: 'Automáticas', pruebas: 'Primero (pruebas)', pausado: 'Pausadas' }[ring] || ring);
@@ -40,11 +41,27 @@ function ringForm(parent, selected, tenant, applied) {
 export async function fleet({ root, tenant, allPages, platform }) {
   const [devices, people] = await Promise.all([allPages(`/tenants/${tenant}/devices`), allPages('/users').catch(e => { if (e.status === 403) return null; throw e; })]);
   const names = new Map((people || []).map(p => [p.id, p.display_name]));
-  const kpis = el('dl', undefined, 'kpi-grid'); root.append(kpis);
-  const paused = el('p', undefined, 'notice'); paused.setAttribute('role', 'alert'); root.append(paused);
-  const versions = section(root, 'Versiones instaladas'); versions.classList.add('fleet-versions');
-  const list = section(root, 'Equipos');
-  list.append(el('p', 'Activos: reportaron durante los últimos 30 días. Obsoletos: más de 30 días sin señal o sin registro. Las versiones cuentan solo equipos activos recientes.', 'help'));
+  // Dos pestañas (Koichi 2026-11-13): Equipos (la lista, que es a lo que se viene) e Indicadores (totales, versiones
+  // instaladas y pausas). ?tab=indicadores abre la segunda.
+  const tabs = el('div', undefined, 'tabs'); tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', 'Equipos'); root.append(tabs);
+  const views = {};
+  for (const [key, text] of [['equipos', 'Equipos'], ['indicadores', 'Indicadores']]) {
+    const b = el('button', text); b.type = 'button'; b.id = `fleet-tab-${key}`; b.dataset.key = key; b.setAttribute('role', 'tab'); b.setAttribute('aria-controls', `fleet-panel-${key}`);
+    const p = el('div', undefined, 'tab-panel'); p.id = `fleet-panel-${key}`; p.setAttribute('role', 'tabpanel'); p.setAttribute('aria-labelledby', b.id); p.tabIndex = 0;
+    tabs.append(b); root.append(p); views[key] = { button: b, panel: p }; b.onclick = () => go(key);
+  }
+  const go = key => {
+    for (const [k, v] of Object.entries(views)) { const on = k === key; v.button.setAttribute('aria-selected', String(on)); v.button.tabIndex = on ? 0 : -1; v.panel.hidden = !on; }
+    const url = new URL(location.href); if (key === 'equipos') url.searchParams.delete('tab'); else url.searchParams.set('tab', key);
+    history.replaceState(null, '', url.pathname + url.search);
+  };
+  tabs.onkeydown = e => { const list = [...tabs.children]; const i = list.indexOf(document.activeElement); const to = e.key === 'ArrowRight' ? (i + 1) % list.length : e.key === 'ArrowLeft' ? (i + list.length - 1) % list.length : -1; if (to >= 0) { e.preventDefault(); list[to].click(); list[to].focus(); } };
+  go(new URLSearchParams(location.search).get('tab') === 'indicadores' ? 'indicadores' : 'equipos');
+  const kpis = el('dl', undefined, 'kpi-grid'); views.indicadores.panel.append(kpis);
+  const paused = el('p', undefined, 'notice'); paused.setAttribute('role', 'alert'); views.indicadores.panel.append(paused);
+  const versions = section(views.indicadores.panel, 'Versiones instaladas'); versions.classList.add('fleet-versions');
+  const list = section(views.equipos.panel, 'Equipos');
+  list.querySelector('h2').append(infoTip('Activos: reportaron durante los últimos 30 días. Obsoletos: más de 30 días sin señal o sin registro. Las versiones cuentan solo equipos activos recientes.', 'el estado de los equipos'));
   const bar = el('div', undefined, 'toolbar');
   const search = field(bar, 'Buscar equipo o persona', el('input')); search.type = 'search';
   const status = field(bar, 'Estado', select([['', 'Todos'], ['Activos', 'Activos'], ['Obsoletos', 'Obsoletos'], ['Dados de baja', 'Dados de baja']]));
@@ -54,7 +71,8 @@ export async function fleet({ root, tenant, allPages, platform }) {
     const pick = el('button', 'Seleccionar filtrados'); pick.type = 'button'; bar.append(pick);
     pick.onclick = () => { matches.forEach(d => chosen.add(d.id)); draw(); };
     const clear = el('button', 'Quitar selección'); clear.type = 'button'; bar.append(clear); clear.onclick = () => { chosen.clear(); draw(); };
-    const bulk = section(list, 'Actualizar equipos seleccionados');
+    // El cambio en lote queda plegado: solo ocupa espacio cuando se va a usar.
+    const bulk = el('details', undefined, 'fleet-bulk'); bulk.append(el('summary', 'Cambiar las actualizaciones de los equipos seleccionados')); list.append(bulk);
     bulk.append(el('p', 'Pausar impide recibir versiones, incluida una versión necesaria para mudarse a producción. Cada equipo se guarda y audita por separado.', 'help'));
     ringForm(bulk, () => devices.filter(d => chosen.has(d.id)), tenant, draw);
   }

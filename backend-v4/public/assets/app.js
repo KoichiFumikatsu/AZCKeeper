@@ -472,21 +472,25 @@ async function device() {
     api('GET', `/admin/devices/${d.id}/hardening`).catch(error => { if ([403, 404].includes(error.status)) return null; throw error; }),
     log.load(),
   ]);
-  // Pestañas de la ficha: «Equipo» (todo lo de siempre) y «Reglas» (lo que le aplica hoy y cambiarlo, policy-rules.js).
-  const panel = deviceTabs(d);
+  // Ficha por pestañas (Koichi 2026-11-13): cada sección en su módulo en vez de una sola pestaña larga.
+  const tabs = deviceTabs(d);
   const header = deviceSummary(d, owner, org, hardening, log);
-  panel.append(header.section);
-  await mountLocation(panel, { type: 'device', id: d.id });
-  deviceUpdates(panel, d, tenant, session.is_platform_admin);
+  tabs.panel('equipo').append(header.section);
   const remote = await remoteActionsSection(d, log);
-  if (remote) panel.append(remote);
-  panel.append(renameSection(d, log, () => header.rename()));
+  if (remote) tabs.panel('equipo').append(remote);
+  await mountLocation(tabs.panel('ubicacion'), { type: 'device', id: d.id });
+  if (!tabs.panel('ubicacion').childElementCount) tabs.remove('ubicacion'); // sin la función o sin el permiso de ubicación
+  deviceUpdates(tabs.panel('configuracion'), d, tenant, session.is_platform_admin);
+  tabs.panel('configuracion').append(renameSection(d, log, () => header.rename()));
   const hardeningBox = await hardeningSection(d, hardening, status => header.hardening(status), log);
-  if (hardeningBox) panel.append(hardeningBox);
-  panel.append(await controlsSection(d));
-  panel.append(await historySection(d, log));
+  if (hardeningBox) tabs.panel('seguridad').append(hardeningBox);
+  tabs.panel('seguridad').append(await controlsSection(d));
+  tabs.panel('registro').append(await historySection(d, log));
 }
-const DEVICE_TABS = [['equipo', 'Equipo'], ['reglas', 'Reglas']];
+// Resumen (quién, estado y acciones remotas) · Seguridad (endurecimiento, controles y reglas) · Ubicación · Registro
+// (órdenes y registro del agente) · Configuración (actualizaciones y nombre). ?tab=reglas sigue abriendo las reglas.
+const DEVICE_TABS = [['equipo', 'Resumen'], ['seguridad', 'Seguridad'], ['ubicacion', 'Ubicación'], ['registro', 'Registro'], ['configuracion', 'Configuración']];
+const DEVICE_TAB_ALIASES = { reglas: 'seguridad', resumen: 'equipo', historial: 'registro' };
 function deviceTabs(d) {
   const bar = node('div', undefined, 'tabs device-tabs'); bar.setAttribute('role', 'tablist'); bar.setAttribute('aria-label', 'Ficha del equipo');
   $('content').append(bar);
@@ -494,14 +498,20 @@ function deviceTabs(d) {
   for (const [key, text] of DEVICE_TABS) {
     const b = node('button', text); b.type = 'button'; b.id = `device-tab-${key}`; b.dataset.key = key; b.setAttribute('role', 'tab'); b.setAttribute('aria-controls', `device-panel-${key}`);
     const p = node('div'); p.id = `device-panel-${key}`; p.setAttribute('role', 'tabpanel'); p.setAttribute('aria-labelledby', b.id); p.tabIndex = 0; p.hidden = true;
-    bar.append(b); $('content').append(p); views[key] = { button: b, panel: p, drawn: key === 'equipo' };
+    const body = node('div'); p.append(body);
+    bar.append(b); $('content').append(p); views[key] = { button: b, panel: p, body };
     b.addEventListener('click', () => go(key));
   }
+  // Las reglas del equipo se leen al abrir Seguridad por primera vez y quedan debajo de los controles.
+  const rules = node('div'); views.seguridad.panel.append(rules); let rulesDrawn = false;
+  let current = null;
   const go = key => {
+    if (!views[key]) key = 'equipo';
+    current = key;
     for (const [k, v] of Object.entries(views)) { const on = k === key; v.button.setAttribute('aria-selected', String(on)); v.button.tabIndex = on ? 0 : -1; v.panel.hidden = !on; }
-    if (!views[key].drawn) {
-      views[key].drawn = true;
-      rulesTab(views[key].panel, { type: 'device', id: d.id, name: d.hostname }).catch(error => appendError(views[key].panel, error));
+    if (key === 'seguridad' && !rulesDrawn) {
+      rulesDrawn = true;
+      rulesTab(rules, { type: 'device', id: d.id, name: d.hostname }).catch(error => appendError(rules, error));
     }
     const url = new URL(location.href); if (key === 'equipo') url.searchParams.delete('tab'); else url.searchParams.set('tab', key);
     history.replaceState(null, '', url.pathname + url.search);
@@ -512,8 +522,11 @@ function deviceTabs(d) {
     if (next !== undefined) { e.preventDefault(); list[next].click(); list[next].focus(); }
   });
   const asked = new URLSearchParams(location.search).get('tab');
-  go(DEVICE_TABS.some(([k]) => k === asked) ? asked : 'equipo');
-  return views.equipo.panel;
+  go(DEVICE_TAB_ALIASES[asked] || asked || 'equipo');
+  return {
+    panel: key => views[key].body,
+    remove(key) { const v = views[key]; if (!v) return; v.button.remove(); v.panel.remove(); delete views[key]; if (current === key) go('equipo'); },
+  };
 }
 // Encabezado de la ficha: quién lo usa, dónde, con qué agente, si está en línea, endurecido o bloqueado.
 function deviceSummary(d, owner, org, hardening, log) {

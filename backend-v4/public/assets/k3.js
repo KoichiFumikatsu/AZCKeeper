@@ -7,7 +7,7 @@ import { enhance } from './tablekit.js';
 import { applyNavAccess, loadAccess, allowed, canSeeOnboarding } from './nav-access.js';
 import { scopeSummary, sameAccess, scopeConditions, scopeChips, SCOPE_RULE, TEAM_LABEL } from './access-scope.js';
 import { wireDialog, confirmBox, noticeBox, feedback } from './dialogs.js';
-import { coordinator, connectionLabel, connectionState, periodControls } from './coordinator.js';
+import { coordinator } from './coordinator.js';
 import { canConfigureHardening, loadHardeningAccess, loadHardeningSettings, hardeningSummary, openHardeningSettings, withReauth, canceled } from './hardening-settings.js';
 import { LOG_COMPONENTS } from './log-components.js';
 import { codeNode } from './result-codes.js';
@@ -1756,17 +1756,6 @@ async function patient(fn) {
 }
 async function people() {
   const [users, org, schedules, domains, sources, calendarPage] = await Promise.all([allPages('/users'), allPages('/organization'), optional(allPages('/schedules')), optional(api('GET', '/data-domains')), optional(api('GET', '/data-sources')), optional(api('GET', '/schedules/holiday-calendars?limit=100'))]);
-  const day = zoneToday(), range = `from=${day}&to=${shiftDay(day, 1)}`;
-  let [activity, presence, devices] = await Promise.allSettled([api('GET', `/reports/people?${range}`), api('GET', `/reports/presence?${range}`), allPages(`/tenants/${tenant}/devices`)]);
-  let metricsByPerson = new Map((activity.value?.data || []).map(r => [r.user_id, r.totals]));
-  let lastByPerson = new Map((activity.value?.data || []).map(r => [r.user_id, r.last_activity]));
-  const periodForm = el('form', undefined, 'toolbar'); const period = periodControls(periodForm, zoneToday, shiftDay);
-  const consultPeriod = el('button', 'Consultar período', 'primary'); consultPeriod.type = 'submit'; periodForm.append(consultPeriod);
-  periodForm.onsubmit = async e => { e.preventDefault(); const r = period.range(); if (!r) return; consultPeriod.disabled = true; try { activity = { status: 'fulfilled', value: await api('GET', `/reports/people?${new URLSearchParams(r)}`) }; metricsByPerson = new Map(activity.value.data.map(r => [r.user_id, r.totals])); lastByPerson = new Map(activity.value.data.map(r => [r.user_id, r.last_activity])); render(); } catch (e) { fail(e); } finally { consultPeriod.disabled = false; } };
-  const firstByPerson = new Map((presence.value?.data || []).map(r => [r.user_id, r.first_activity]));
-  const state = u => devices.status === 'fulfilled' ? connectionLabel(connectionState(devices.value.filter(d => d.user_id === u.id))) : 'Sin dato';
-  const hours = v => typeof v === 'number' ? `${new Intl.NumberFormat('es-CO', { maximumFractionDigits: 1 }).format(v / 3600)} h` : 'Sin dato';
-  const score = v => typeof v === 'number' ? `${new Intl.NumberFormat('es-CO', { maximumFractionDigits: 1 }).format(v)} %` : v === null ? 'Sin jornada' : 'Sin dato';
   let list = users; const n = names(org);
   const personUrl = u => `/miembro.php?id=${encodeURIComponent(u.id)}&tab=datos`;
   const calendars = (calendarPage?.data || []).filter(c => c.active);
@@ -1795,15 +1784,16 @@ async function people() {
   const selected = new Set();
   const render = () => {
     $('page-content').replaceChildren();
-    kpis([['Personas', String(list.length)], ...['En línea', 'Ausente', 'Desconectado'].map(label => [label, devices.status === 'fulfilled' ? String(list.filter(u => u.status === 'active' && state(u) === label).length) : 'Sin dato'])]);
-    const s = surface('Tu personal activo');
+    const content = $('page-content');
+    const active = list.filter(u => u.status === 'active');
+    kpis([['Personas activas', String(active.length)], ['Inactivas', String(list.length - active.length), 'Retiradas o suspendidas. No cuentan en los reportes. La lista muestra las activas: para verlas, cambia el filtro Estado.'],
+      ['Con acceso al panel', String(active.filter(u => u.panel_login_enabled).length)]]);
+    // La lista es el directorio: quién es cada persona y dónde trabaja. Su conexión está en Equipos, su llegada en
+    // Presencia y su tiempo en Productividad (auditoría de pantallas 2026-11-13).
+    const ts = tabSet(content, { id: 'personas', label: 'Personas', tabs: [['lista', 'Personas'], ...(excluded === null ? [] : [['configuracion', 'Configuración']])] });
+    const s = surface('Personas', ts.panels.lista);
     s.classList.add('people-list');
-    s.append(periodForm);
-    s.append(el('p', `Primer ingreso de hoy (${day}); última vez en uso, tiempo trabajado, productividad y focus del período elegido (sobre la jornada esperada: horario menos almuerzo, festivos y ausencias; «Sin jornada» si no hubo días laborables) · ${tenantZone}. Conexión: en línea hasta 5 minutos, ausente hasta 15; después, desconectado. Los datos laborales, acceso y plan están en la ficha.`, 'help'));
-    for (const [result, name] of [[activity, 'Tiempo y productividad'], [presence, 'Primer ingreso'], [devices, 'Conexión']]) {
-      if (result.status === 'rejected') s.append(el('p', `${name}: ${errorMessage(result.reason)}`, 'error-message'));
-    }
-    renderExclusions();
+    renderExclusions(ts.panels.configuracion);
     // Origen y plan por defecto (F7): el plan solo se nombra si la cuenta puede verlo; nunca se infiere «sin plan» de un 403.
     s.append(el('p', `Origen de las personas: ${owner ? `${owner} (se corrigen allá)` : 'Keeper (se crean y editan aquí)'}${avail ? ` · Plan por defecto del cliente: ${planName(avail.default_plan_id) || 'sin plan'}` : ''}.`, 'help people-origin'));
     if (owner) s.append(el('p', `Las personas las gestiona ${owner}: las altas, cambios y retiros se hacen allá y llegan solos. Solo las que no vienen de ${owner} se editan aquí.`, 'notice'));
@@ -1841,21 +1831,18 @@ async function people() {
       edit.addEventListener('click', () => batchEditor(list.filter(u => selected.has(u.id))).catch(fail));
     }
     table(s, 'Personas', [
-      ['Nombre', u => { const a = el('a', u.display_name); a.href = `/miembro.php?id=${encodeURIComponent(u.id)}&tab=resumen`; const d = el('div'); d.append(a); if (u.email) d.append(el('small', u.email)); return d; }],
+      ['Nombre', u => { const a = el('a', u.display_name); a.href = `/miembro.php?id=${encodeURIComponent(u.id)}`; const d = el('div'); d.append(a); if (u.email) d.append(el('small', u.email)); return d; }],
       ['Acciones', u => { const d = el('div', undefined, 'actions no-margin'); const v = el('a', 'Ver', 'link-button'); v.href = `/miembro.php?id=${encodeURIComponent(u.id)}`; d.append(v); if (batchFields.data) { const b = el('a', 'Editar', 'link-button'); b.href = personUrl(u); d.append(b); } return d; }],
-      ['Conexión', u => badge(state(u), state(u) === 'En línea' ? 'good' : '')],
-      ['Primer ingreso', u => firstByPerson.get(u.id) ? new Intl.DateTimeFormat('es-CO', { timeZone: tenantZone, timeStyle: 'short' }).format(new Date(firstByPerson.get(u.id))) : 'Sin registro'],
-      ['Última vez en uso', u => when(lastByPerson.get(u.id))],
-      ['Tiempo trabajado', u => hours(metricsByPerson.get(u.id)?.active_seconds)],
-      ['Productividad', u => score(metricsByPerson.get(u.id)?.productivity_percent)], ['Focus', u => score(metricsByPerson.get(u.id)?.focus_score)]],
-      list, { filters: [['Conexión', state], ['Empresa', u => n.get(u.company_id) || 'Sin empresa'], ['País', u => countryName(siteCountry(u))], ['Ciudad', u => org.find(o => o.id === u.site_id)?.city || '—'], ['Sede', u => n.get(u.site_id) || '—'], ['Área', u => n.get(u.area_id) || '—'], ['Cargo', u => n.get(u.position_id) || '—'], ['Estado', u => u.status === 'active' ? 'Activa' : 'Inactiva']],
-        search: u => [u.display_name, u.email, u.document, n.get(u.position_id), n.get(u.company_id)], selection });
+      ['Cargo', u => n.get(u.position_id) || '—'], ['Área', u => n.get(u.area_id) || '—'], ['Sede', u => n.get(u.site_id) || '—'],
+      ['Estado', u => badge(u.status === 'active' ? 'Activa' : 'Inactiva', u.status === 'active' ? 'good' : '')]],
+      list, { filters: [['Empresa', u => n.get(u.company_id) || 'Sin empresa'], ['País', u => countryName(siteCountry(u))], ['Ciudad', u => org.find(o => o.id === u.site_id)?.city || '—'], ['Sede', u => n.get(u.site_id) || '—'], ['Área', u => n.get(u.area_id) || '—'], ['Cargo', u => n.get(u.position_id) || '—'], ['Estado', u => u.status === 'active' ? 'Activa' : 'Inactiva', 'Activa']],
+        search: u => [u.display_name, u.email, u.document, n.get(u.position_id), n.get(u.company_id)], selection, stateKey: 'Personas (directorio)' });
   };
   // Cargos que no se monitorean (directivos y dueños): sus equipos nunca se aprueban solos en el alta.
   let excluded = (await optional(api('GET', '/monitoring-exclusions')))?.position_ids || null;
-  const renderExclusions = () => {
+  const renderExclusions = parent => {
     if (excluded === null) return;
-    const s = surface('Cargos que no se monitorean');
+    const s = surface('Cargos que no se monitorean', parent);
     s.append(el('p', 'Directivos y dueños. Una persona con estos cargos no se monitorea, salvo que en su ficha se marque "Siempre monitorear".', 'help'));
     const boxes = checks(s, units('position').map(o => [o.id, o.name]), excluded);
     const save = el('button', 'Guardar cargos'); save.type = 'button'; s.append(save);
@@ -2155,8 +2142,10 @@ async function people() {
 
 // ---- Ficha única de la persona (revisión UX G1 · PER-4) y alta por bloques (M3 · PER-2/3) ---------------------------
 // Las pestañas antiguas se traducen a la navegación actual; cada formulario conserva su guardado independiente.
-const PERSON_TABS = [['resumen', 'Resumen'], ['ventanas', 'Ventanas'], ['linea', 'Línea de tiempo'], ['controles', 'Equipo y controles'], ['presencia', 'Presencia'], ['politicas', 'Reglas'], ['datos', 'Datos y acceso']];
-const PERSON_ALIASES = { acceso: 'datos', equipos: 'controles', actividad: 'resumen' };
+// Pestañas por capas (Koichi 2026-11-13): Indicadores · Por día · Registro, y aparte su Equipo, sus Reglas y sus Datos.
+// Los enlaces viejos (?tab=resumen, ventanas, linea, controles, presencia…) se traducen a la pestaña nueva.
+const PERSON_TABS = [['indicadores', 'Indicadores'], ['dia', 'Por día'], ['registro', 'Registro'], ['equipo', 'Equipo'], ['politicas', 'Reglas'], ['datos', 'Datos y acceso']];
+const PERSON_ALIASES = { acceso: 'datos', equipos: 'equipo', controles: 'equipo', ubicacion: 'equipo', actividad: 'indicadores', resumen: 'indicadores', ventanas: 'indicadores', linea: 'registro', presencia: 'dia', reglas: 'politicas' };
 const UNIT_EMPTY = { company: 'Aún no hay empresas internas (es opcional).', site: 'Aún no hay sedes: crea la primera para asignarla a personas.', area: 'Aún no hay áreas: crea la primera para asignarla a personas.', position: 'Aún no hay cargos: crea el primero para asignarlo a personas.' };
 const clock = () => new Intl.DateTimeFormat('es-CO', { timeStyle: 'short' }).format(new Date()).replace(/\.$/, '');
 // Guardado fallido de una persona, en español (conflictos, validaciones y §7 de v4-clientes-funciones-accesos.md).
@@ -2359,13 +2348,14 @@ async function personPage() {
   }
   const requested = params.get('tab') || location.hash.slice(1);
   const key = PERSON_ALIASES[requested] || requested;
-  const tab = PERSON_TABS.some(([k]) => k === key) ? key : (ctx.has('reportes.ver') ? 'resumen' : 'datos');
+  const tab = PERSON_TABS.some(([k]) => k === key) ? key : (ctx.has('reportes.ver') ? 'indicadores' : 'datos');
   personProfile(ctx, u, { tab });
 }
 
 function personProfile(ctx, u, { tab = 'datos', created = null, draft = null } = {}) {
   const content = $('page-content'); content.replaceChildren(); personHeader(ctx, u);
-  mountLocation(content, { type: 'user', id: u.id });
+  // Un solo período para toda la ficha: lo comparten Indicadores y Por día (coordinator.js lo lee y lo actualiza).
+  const period = { value: null, changed: from => { for (const k of ['indicadores', 'dia']) if (k !== from && views[k]) views[k].drawn = false; } };
   if (created) {
     const n = el('div', undefined, 'notice'); n.setAttribute('role', created.pending.length ? 'alert' : 'status');
     if (created.pending.length) {
@@ -2397,7 +2387,12 @@ function personProfile(ctx, u, { tab = 'datos', created = null, draft = null } =
     } else if (key === 'politicas') {
       // Pestaña «Reglas»: lo que le aplica hoy y los botones para bloquear o permitir (policy-rules.js).
       rulesTab(v.panel, { type: 'user', id: u.id, name: u.display_name }).catch(e => { const p = el('p', errorMessage(e), 'error-text'); p.setAttribute('role', 'alert'); v.panel.append(p); });
-    } else activityPanel(v.panel, u, key, ctx.canIntake);
+    } else if (key === 'equipo') {
+      // Sus equipos y, debajo, la ubicación del equipo (antes se dibujaba fuera de las pestañas).
+      const list = el('div'), where = el('div'); v.panel.append(list, where);
+      activityPanel(list, u, key, ctx.canIntake, period);
+      mountLocation(where, { type: 'user', id: u.id }).catch(() => { /* la ubicación es opcional */ });
+    } else activityPanel(v.panel, u, key, ctx.canIntake, period);
     draft = null;
   };
   const go = async (key, { force = false } = {}) => {
@@ -2567,9 +2562,9 @@ function accessPanel(panel, ctx, getUser, onSaved, draft) {
   return () => accessDirty() || planDirty();
 }
 
-function activityPanel(panel, u, subtab, canIntake) {
+function activityPanel(panel, u, subtab, canIntake, period = null) {
   const get = path => api('GET', path);
-  coordinator({ page: 'member', tenant, timezone: tenantZone, get, allPages: path => allPages(path), today: zoneToday, shiftDay, query: withQuery, permissions: new Map(), root: panel, user: u, subtab, canIntake })
+  coordinator({ page: 'member', tenant, timezone: tenantZone, get, allPages: path => allPages(path), today: zoneToday, shiftDay, query: withQuery, permissions: new Map(), root: panel, user: u, subtab, canIntake, period })
     .catch(e => { const p = el('p', errorMessage(e), 'error-text'); p.setAttribute('role', 'alert'); panel.append(p); });
 }
 
@@ -3084,7 +3079,7 @@ async function doorsPage() {
   const dayLabel = el('label', 'Día'); dayLabel.append(day);
   const bar = el('div', undefined, 'toolbar'); bar.append(dayLabel); content.append(bar);
   const time = v => v ? new Intl.DateTimeFormat('es-CO', { timeZone: tenantZone, timeStyle: 'short' }).format(new Date(v)) : '—';
-  const person = (id, name) => { const a = el('a', name); a.href = `/miembro.php?id=${encodeURIComponent(id)}&tab=resumen`; return a; };
+  const person = (id, name) => { const a = el('a', name); a.href = `/miembro.php?id=${encodeURIComponent(id)}`; return a; };
   const action = $('page-action'); action.textContent = 'Registrar puerta';
   let panels = {}, current = null;
   // Hechos del dia (capa 2) y Presencia del mismo dia: se leen una vez por dia y los usan Indicadores y Por día.

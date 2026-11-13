@@ -1,6 +1,4 @@
 import { api, ApiError, errorMessage, isUuid } from './api.js';
-import { deviceUpdates } from './fleet.js';
-import { remoteActionsSection, commandTypes, commandStates } from './device-actions.js';
 import { infoTip } from './info-tip.js';
 
 const el = (tag, text, cls) => {
@@ -120,7 +118,7 @@ export function connectionState(devices) {
   const age = seen.length ? Date.now() - Math.max(...seen) : Infinity;
   return age <= 300000 ? 'online' : age <= 900000 ? 'away' : 'offline';
 }
-export function periodControls(parent, today, shiftDay) {
+export function periodControls(parent, today, shiftDay, initial = null) {
   const preset = el('select'); preset.setAttribute('aria-label', 'Período');
   for (const [value, text] of [['today', 'Hoy'], ['week', '7 días'], ['month', 'Mes'], ['custom', 'Rango']]) { const o = el('option', text); o.value = value; preset.append(o); }
   const from = el('input'), to = el('input'); from.type = to.type = 'date'; from.required = to.required = true;
@@ -128,7 +126,9 @@ export function periodControls(parent, today, shiftDay) {
   const apply = () => { to.value = today(); from.value = preset.value === 'month' ? today().slice(0, 8) + '01' : preset.value === 'week' ? shiftDay(today(), -6) : today(); };
   preset.onchange = () => { to.setCustomValidity(''); if (preset.value !== 'custom') apply(); };
   from.oninput = to.oninput = () => to.setCustomValidity(''); from.onchange = to.onchange = () => { to.setCustomValidity(''); preset.value = 'custom'; }; apply();
-  return { range: () => {
+  // Período ya elegido en otra pestaña de la misma ficha: se retoma en vez de volver a «Hoy».
+  if (initial?.from && initial?.to) { preset.value = initial.preset || 'custom'; from.value = initial.from; to.value = initial.to; }
+  return { state: () => ({ preset: preset.value, from: from.value, to: to.value }), range: () => {
     to.setCustomValidity('');
     if (!from.value || !to.value || from.value > to.value || (Date.parse(to.value) - Date.parse(from.value)) / 86400000 >= 31) { to.setCustomValidity('Elige un período de 1 a 31 días.'); to.reportValidity(); return null; }
     return { from: from.value, to: shiftDay(to.value, 1) };
@@ -567,7 +567,7 @@ export async function coordinator(ctx) {
             view.replaceChildren();
             if (!who.value) { empty(view, 'Elige una persona para ver su cronología.'); return; }
             consult.disabled = true;
-            try { await timeline(view, who.value, pick.value); view.append(link('Abrir la ficha de la persona', `/miembro.php?id=${encodeURIComponent(who.value)}&tab=linea`)); }
+            try { await timeline(view, who.value, pick.value); view.append(link('Abrir la ficha de la persona', `/miembro.php?id=${encodeURIComponent(who.value)}&tab=registro`)); }
             catch (e) { error(view, e); } finally { consult.disabled = false; }
           };
           consult.onclick = draw; loaders.registro = async () => { if (who.value) await draw(); };
@@ -589,60 +589,42 @@ export async function coordinator(ctx) {
     form.onsubmit = event => { event.preventDefault(); if (alive()) run(); };
     await run();
   } else if (page === 'member') {
-    // La ficha mantiene una sola navegación; aquí se carga únicamente la vista elegida.
+    // Ficha de la persona por capas (Koichi 2026-11-13). Indicadores y Por día comparten un solo período (ctx.period lo
+    // guarda entre pestañas); Registro es la cronología de un día; Equipo resume sus equipos y enlaza a la ficha de cada
+    // uno: las acciones remotas, actualizaciones, controles y órdenes viven solo en la ficha del equipo.
     const id = ctx.user?.id || new URLSearchParams(location.search).get('id'); if (!isUuid(id)) throw new Error('Selecciona una persona desde Personas.');
     const u = ctx.user || await get(`/users/${id}`);
-    const activeTab = ctx.subtab || 'resumen';
-    const rangeBar = el('form', undefined, 'toolbar'); const period = periodControls(rangeBar, today, shiftDay);
-    const submit = el('button', 'Consultar', 'primary'); submit.type = 'submit'; rangeBar.append(submit); if (['resumen', 'ventanas', 'presencia'].includes(activeTab)) host.append(rangeBar);
+    const activeTab = ctx.subtab || 'indicadores';
+    const usesPeriod = ['indicadores', 'dia'].includes(activeTab);
+    const rangeBar = el('form', undefined, 'toolbar'); const period = periodControls(rangeBar, today, shiftDay, ctx.period?.value);
+    const submit = el('button', 'Consultar', 'primary'); submit.type = 'submit'; rangeBar.append(submit); if (usesPeriod) host.append(rangeBar);
     const kpis = el('div'); host.append(kpis);
     const panels = el('div'); host.append(panels); let cycle = 0;
+    const tip = (section, text, about) => section.querySelector('h2')?.append(infoTip(text, about));
     async function renderMember() {
       const range = period.range(); if (!range) return; const version = ++cycle;
       submit.disabled = true; kpis.replaceChildren(); panels.replaceChildren();
-      const [act, devices, schedules, month] = await Promise.all([
-        ['resumen', 'presencia'].includes(activeTab) ? optional(query(`/users/${id}/activity`, range), false) : {},
-        ['resumen', 'controles'].includes(activeTab) ? optional(query(devicesPath, { user_id: id })) : {},
-        activeTab === 'resumen' ? optional('/schedules') : {},
-        activeTab === 'resumen' ? optional(query(`/users/${id}/activity`, { from: today().slice(0, 8) + '01', to: shiftDay(today(), 1) }), false) : {},
+      const [act, devices, schedules] = await Promise.all([
+        usesPeriod ? optional(query(`/users/${id}/activity`, range), false) : {},
+        activeTab === 'equipo' ? optional(query(devicesPath, { user_id: id })) : {},
+        activeTab === 'indicadores' ? optional('/schedules') : {},
       ]);
       if (!alive() || cycle !== version) return;
       const canActivity = ![401, 403].includes(act.error?.status);
-      if (activeTab === 'resumen' && act.data) {
+      if (usesPeriod && !canActivity) kpis.append(el('p', 'Tu cuenta no puede consultar la actividad de esta persona (requiere el permiso de ver reportes).', 'notice'));
+      else if (usesPeriod && !act.data) error(kpis, act.error);
+      const tab = (key, title) => { const p = panel(panels, title); p.id = `panel-${key}`; return p; };
+      if (activeTab === 'indicadores' && act.data) {
         rows(act.data); const days = act.data.data, t = act.data.totals; if (!t) throw invalid(); const punctual = days.filter(d => ['a_tiempo', 'temprano', 'tarde'].includes(d.status));
         metrics(kpis, [['Primera actividad del período', time(days.map(d => d.first_activity).filter(Boolean).sort()[0])], ['Horas activas', days.length ? hours(t.active_seconds) : 'Sin datos'], ['Productividad', ratio(t.productivity_percent), FORMULA_HELP], ['Focus', ratio(t.focus_score), 'Tiempo productivo más tiempo en apps neutras o sin clasificar ÷ jornada esperada.'], ['Puntualidad', punctual.length ? percent(punctual.filter(d => d.status !== 'tarde').length * 100 / punctual.length) : 'Sin dato', 'Sobre días laborables con actividad']]);
-      } else if (activeTab === 'resumen' && canActivity) error(kpis, act.error);
-      else if (!canActivity) kpis.append(el('p', 'Tu cuenta no puede consultar la actividad de esta persona (requiere el permiso de ver reportes).', 'notice'));
-      function tab(key, title) {
-        const p = panel(panels, title); p.id = `panel-${key}`; return p;
-      }
-      if (activeTab === 'resumen') {
-        const summary = tab('resumen', 'Resumen');
-        if (devices.data) details(summary, [['Conexión', connectionLabel(connectionState(devices.data))], ['Equipos activos', devices.data.filter(d => d.status === 'active').map(d => `${d.hostname} · v${d.agent_version} · Visto: ${time(d.last_seen_at)}`).join(', ') || 'Sin equipo activo']]); else dependency(summary, devices, 'Equipos');
+        const summary = tab('indicadores', 'Tiempo del período');
+        tip(summary, 'Las llamadas ya forman parte del tiempo en uso. La entrada simulada está incluida en inactivo. «Sin dato» indica que el agente no midió la franja completa.', 'el tiempo del período');
         if (schedules.data) { const s = schedules.data.find(s => s.id === (u.effective_schedule_id || u.schedule_id)); details(summary, [['Horario', s ? `${s.name} · ${s.start_local}–${s.end_local} · ${s.timezone}` : 'Sin horario disponible'], ['Días', s ? s.days.map(d => ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'][d - 1]).join(', ') : 'Sin dato']]); } else dependency(summary, schedules, 'Horario');
-        if (act.data) { simulatedNotice(summary, act.data.totals.simulated_seconds); chart(summary, act.data.data); details(summary, [['Trabajo profundo (bloques de 25 min o más)', hours(act.data.totals.deep_work_seconds)], ['En apps poco productivas', hours(act.data.totals.distraction_seconds)], ['Cambios de contexto', act.data.totals.context_switches]]); }
-        if (act.data) {
-          const t = act.data.totals;
-          metrics(summary, [['En uso', hours(t.active_seconds)], ['Inactivo', hours(t.idle_seconds)], ['Bloqueado', hours(t.locked_seconds)], ['Entrada simulada', hours(t.simulated_seconds)], ['Constancia', percent(t.constancy_pct)]]);
-          const split = panel(summary, 'Desglose de tiempo del período');
-          details(split, [['Horario laboral (en uso)', hours(t.work_hours_active_seconds)], ['Almuerzo (en uso)', hours(t.lunch_active_seconds)], ['Fuera de horario (en uso)', hours(t.after_hours_active_seconds)], ['En llamadas', hours(t.call_seconds)]]);
-          split.append(el('p', 'Las llamadas ya forman parte del tiempo en uso. La entrada simulada está incluida en inactivo. «Sin dato» indica que el agente no midió la franja completa.', 'help'));
-        }
-        if (month.data) {
-          const t = month.data.totals, days = month.data.data.filter(d => d.active_seconds > 0).length;
-          const monthly = panel(summary, 'Resumen del mes');
-          metrics(monthly, [['Total en uso', hours(t.active_seconds)], ['En horario laboral', hours(t.work_hours_active_seconds)], ['Promedio por día con actividad', days ? hours(t.active_seconds / days) : 'Sin dato']]);
-        } else dependency(summary, month, 'Resumen del mes');
-        if (canActivity) await apps(summary, range, { user_id: id });
-        if (act.data) {
-          const daily = panel(summary, 'Actividad diaria');
-          const columns = [...productColumns, ['Horario laboral', r => hours(r.work_hours_active_seconds)], ['Almuerzo', r => hours(r.lunch_active_seconds)], ['Fuera de horario', r => hours(r.after_hours_active_seconds)], ['Llamadas', r => hours(r.call_seconds)], ['Primer ingreso', r => time(r.first_activity)], ['Último evento', r => time(r.last_activity)]];
-          pagedTable(daily, 'Actividad diaria', columns, act.data.data);
-          csvButton(daily, `actividad-${id}-${range.from}`, columns, act.data.data);
-          daily.append(el('p', 'Las llamadas son parte del tiempo activo; no se suman de nuevo.', 'help'));
-        }
-      }
-      if (activeTab === 'ventanas') {
+        simulatedNotice(summary, t.simulated_seconds); chart(summary, days);
+        metrics(summary, [['En uso', hours(t.active_seconds)], ['Inactivo', hours(t.idle_seconds)], ['Bloqueado', hours(t.locked_seconds)], ['Entrada simulada', hours(t.simulated_seconds)], ['Constancia', percent(t.constancy_pct)]]);
+        details(summary, [['Trabajo profundo (bloques de 25 min o más)', hours(t.deep_work_seconds)], ['En apps poco productivas', hours(t.distraction_seconds)], ['Cambios de contexto', t.context_switches],
+          ['Horario laboral (en uso)', hours(t.work_hours_active_seconds)], ['Almuerzo (en uso)', hours(t.lunch_active_seconds)], ['Fuera de horario (en uso)', hours(t.after_hours_active_seconds)], ['En llamadas', hours(t.call_seconds)]]);
+        await apps(summary, range, { user_id: id });
         const windows = tab('ventanas', 'Ventanas visitadas');
         await section(windows, 'Aplicaciones y sitios', async p => {
           const data = rows(await get(query(`/users/${id}/windows`, range)));
@@ -655,39 +637,46 @@ export async function coordinator(ctx) {
           select.onchange = draw; direction.onclick = () => { asc = !asc; direction.textContent = asc ? 'Ascendente' : 'Descendente'; draw(); }; draw();
         });
       }
-      if (activeTab === 'linea') {
-        const timeline = tab('linea', 'Línea de tiempo');
-        const day = el('input'); day.type = 'date'; day.value = today(); const dayLabel = el('label', 'Día'); dayLabel.append(day); const consult = el('button', 'Consultar día'); consult.type = 'button'; const view = el('div'); timeline.append(dayLabel, consult, view);
+      if (activeTab === 'dia' && act.data) {
+        rows(act.data);
+        const daily = tab('dia', 'Actividad diaria');
+        tip(daily, 'Una fila por día del período. Las llamadas son parte del tiempo activo; no se suman de nuevo.', 'la actividad diaria');
+        const columns = [...productColumns, ['Horario laboral', r => hours(r.work_hours_active_seconds)], ['Almuerzo', r => hours(r.lunch_active_seconds)], ['Fuera de horario', r => hours(r.after_hours_active_seconds)], ['Llamadas', r => hours(r.call_seconds)], ['Primer ingreso', r => time(r.first_activity)], ['Último evento', r => time(r.last_activity)]];
+        pagedTable(daily, 'Actividad diaria', columns, act.data.data);
+        csvButton(daily, `actividad-${id}-${range.from}`, columns, act.data.data);
+        const presence = tab('presencia', 'Llegada y salida');
+        tip(presence, 'Primera y última actividad observadas en el computador; no son registros de login ni marcaciones manuales.', 'la llegada y la salida');
+        details(presence, [['Días sin actividad', act.data.data.filter(d => d.status === 'sin_actividad').length]]);
+        pagedTable(presence, 'Llegada y salida por día', presenceColumns.slice(1), act.data.data);
+      }
+      if (activeTab === 'registro') {
+        const box = tab('linea', 'Línea de tiempo');
+        const day = el('input'); day.type = 'date'; day.value = today(); const dayLabel = el('label', 'Día'); dayLabel.append(day); const consult = el('button', 'Consultar día'); consult.type = 'button'; const view = el('div'); box.append(dayLabel, consult, view);
         const drawTimeline = async () => { if (!day.value) return; consult.disabled = true; view.replaceChildren(); try { await timeline(view, id, day.value); } catch (e) { error(view, e); } finally { consult.disabled = false; } };
         consult.onclick = drawTimeline; await drawTimeline();
       }
-      if (activeTab === 'controles') {
-        const equipment = tab('controles', 'Equipo y controles');
+      if (activeTab === 'equipo') {
+        const equipment = tab('equipo', 'Equipos de la persona');
         if (devices.error) error(equipment, devices.error);
         else if (!devices.data.length) {
           empty(equipment, 'Esta persona no tiene equipos asignados.');
           if (ctx.canIntake) equipment.append(link('Registrar equipos', '/alta.php'));
+        } else {
+          tip(equipment, 'Las acciones remotas, las actualizaciones, los controles y el historial de órdenes están en la ficha de cada equipo: ábrela desde su nombre.', 'los equipos de la persona');
+          details(equipment, [['Conexión', connectionLabel(connectionState(devices.data))]]);
+          pagedTable(equipment, 'Equipos asignados', [['Equipo', r => link(r.hostname, `/equipo.php?id=${encodeURIComponent(r.id)}`)], ['Estado', r => label(r.status)], ['Conexión', r => connectionLabel(connectionState([r]))],
+            ['Versión', r => r.agent_version ? `v${r.agent_version}` : 'Sin versión'], ['Última conexión', r => time(r.last_seen_at)], ['Sistema', r => r.os_edition || 'Sin dato']], devices.data);
         }
-        const access = await api('GET', '/me/access');
-        for (const d of devices.data || []) {
-          const p = panel(equipment, d.hostname); details(p, [['Versión', d.agent_version], ['Última conexión', time(d.last_seen_at)], ['K3 abierto', d.legacy_k3?.running === true ? 'Sí' : d.legacy_k3?.running === false ? 'No' : 'Sin dato'], ['Smart App Control', { off: 'Desactivado', on: 'Activado', evaluation: 'En evaluación', unknown: 'Sin dato' }[d.smart_app_control] || 'Sin dato']]);
-          p.append(link('Ver ficha del equipo', `/equipo.php?id=${encodeURIComponent(d.id)}`));
-          details(p, [['Estado', label(d.status)], ['Conexión', connectionLabel(connectionState([d]))], ['Sistema', d.os_edition || 'Sin dato']]);
-          await deviceUpdates(p, d, tenant, access.platform);
-          const history = el('section'); history.className = 'command-history';
-          const log = { load: async () => { history.replaceChildren(el('h3', 'Historial de órdenes')); try { const commands = rows(await api('GET', `/devices/${d.id}/commands?limit=20`)); if (commands.length) pagedTable(history, 'Historial del equipo', [['Orden', r => commandTypes[r.type] || r.type], ['Estado', r => commandStates[r.status]?.[0] || r.status], ['Fecha', r => time(r.created_at)]], commands); else history.append(el('p', 'No hay órdenes registradas.', 'help')); } catch (e) { error(history, e); } } };
-          const remote = await remoteActionsSection(d, log); if (remote) p.append(remote);
-          p.append(history); if (remote) await log.load();
-          try { const security = await api('GET', `/devices/${d.id}/security`); details(p, security.controls.map(c => [c.control_id, { applied: 'Aplicado', failed: 'Fallido', unsupported: 'No compatible', unknown: 'Sin dato' }[c.state] || c.state])); } catch (e) { if (![403, 404].includes(e.status)) error(p, e); }
-        }
-      }
-      if (activeTab === 'presencia' && canActivity) {
-        const presence = tab('presencia', 'Presencia');
-        if (act.data) { details(presence, [['Días sin actividad', act.data.data.filter(d => d.status === 'sin_actividad').length]]); pagedTable(presence, 'Check-ins observados a partir de la actividad', presenceColumns.slice(1), act.data.data); presence.append(el('p', 'Primera y última actividad observadas; no son registros de login ni marcaciones manuales.', 'help')); } else error(presence, act.error);
       }
       submit.disabled = false;
     }
-    rangeBar.onsubmit = e => { e.preventDefault(); renderMember().catch(e => { error(kpis, e); submit.disabled = false; }); }; await renderMember();
+    rangeBar.onsubmit = e => {
+      e.preventDefault();
+      // El período elegido vale para toda la ficha: la otra pestaña que lo usa se vuelve a consultar al abrirla.
+      if (ctx.period && period.range()) { ctx.period.value = period.state(); ctx.period.changed?.(activeTab); }
+      renderMember().catch(e => { error(kpis, e); submit.disabled = false; });
+    };
+    await renderMember();
   } else if (page === 'policies') {
     const [policies, org, users, devices] = await Promise.all([allPages('/policies'), optional('/organization'), optional('/users'), optional(devicesPath)]);
     const p = panel(host, 'Políticas y alcance'); dependency(p, org, 'Organización'); dependency(p, users, 'Personas'); dependency(p, devices, 'Equipos');
