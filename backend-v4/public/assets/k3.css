@@ -287,8 +287,13 @@ form.person-period>label>input{flex:0 1 150px;width:auto;min-width:0}
 .coordinator:has(>.person-period){gap:14px}
 /* Ficha de persona compacta (Koichi 2026-11-13): tarjetas, datos y gráfico más densos. Las tarjetas y los datos se
    reparten solos en columnas según el ancho (también en celular, donde antes quedaban en una sola columna). */
-body[data-page="member"] .coordinator-kpis{grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin:0}
-body[data-page="member"] .work-surface .coordinator-kpis{margin:12px 0}
+/* Cinco tarjetas en una fila (Koichi 2026-11-14). El mínimo de cada columna depende del ancho del propio bloque: desde
+   722 px (672 px el bloque de «Tiempo del período», que tiene textos más cortos) el mínimo es el de una tarjeta y caben
+   las cinco; por debajo el mínimo pasa a ser un tercio del ancho y quedan 3 + 2; en celular, 2 por fila. Así nunca
+   queda una tarjeta sola (4 + 1). (722px - 100%)*999 es el interruptor: negativo cuando el bloque es más ancho. */
+body[data-page="member"] .coordinator-kpis{grid-template-columns:repeat(auto-fit,minmax(max(138px,min(calc((100% - 17px)/3),calc((722px - 100%)*999))),1fr));gap:8px;margin:0}
+body[data-page="member"] .work-surface .coordinator-kpis{grid-template-columns:repeat(auto-fit,minmax(max(128px,min(calc((100% - 17px)/3),calc((672px - 100%)*999))),1fr));margin:12px 0}
+.metric-date{margin-right:6px;font-size:12px;font-weight:500;letter-spacing:0;color:var(--muted)}
 body[data-page="member"] .metric{padding:9px 12px;border-radius:10px}
 body[data-page="member"] .metric dt{min-height:24px;line-height:1.3}
 body[data-page="member"] .metric dd{margin:1px 0 0;font-size:18px}
@@ -303,7 +308,7 @@ body[data-page="member"] .details dd{margin-top:2px}
 .legend-item{display:inline-flex;align-items:center;gap:6px;color:var(--ink)}
 .legend-key{width:22px;border-top:3px solid var(--p-700)}
 .legend-key.focus{border-top:3px dashed var(--p-400)}
-@media(max-width:420px){body[data-page="member"] .coordinator-kpis,body[data-page="member"] .details{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:420px){body[data-page="member"] .coordinator-kpis,body[data-page="member"] .work-surface .coordinator-kpis,body[data-page="member"] .details{grid-template-columns:repeat(2,minmax(0,1fr))}}
 /* Menú corto por módulo (Koichi 2026-11-13): cada módulo es una fila con su nombre; solo el de la página actual
    muestra sus pantallas. «Principal» y los módulos de una sola pantalla van como enlaces directos. */
 #navigation details.nav-group:not(#platform-group){margin:0;border-top:0}
