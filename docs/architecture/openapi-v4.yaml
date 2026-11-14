@@ -5286,6 +5286,7 @@ paths:
       parameters:
       - $ref: '#/components/parameters/Tenant'
       - $ref: '#/components/parameters/Company'
+      - $ref: '#/components/parameters/Firm'
       - $ref: '#/components/parameters/Country'
       - $ref: '#/components/parameters/City'
       - $ref: '#/components/parameters/IncludeInactive'
@@ -27818,6 +27819,15 @@ components:
       in: query
       required: false
       description: Empresa del grupo (sin filtro = todo el grupo).
+      schema:
+        type: string
+        format: uuid
+    Firm:
+      name: firm_id
+      in: query
+      required: false
+      description: Firma (unidad de tipo firm). Cuenta solo a las personas cuya asignación del periodo es de esa firma,
+        siempre dentro del alcance de la cuenta (nunca lo amplía). Una firma que no es del cliente responde 404.
       schema:
         type: string
         format: uuid

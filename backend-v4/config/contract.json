@@ -1,5 +1,5 @@
 {
-  "source_sha256": "e1369f7a01c826c588ce78453bec18ac3d22111504dd73fa36baf88e437d3bad",
+  "source_sha256": "01be6192e6072595cce079fd76a17727bda95242a7367f78048714c0692a92c2",
   "paths": {
     "/me": {
       "get": {
@@ -8084,6 +8084,9 @@
           },
           {
             "$ref": "#/components/parameters/Company"
+          },
+          {
+            "$ref": "#/components/parameters/Firm"
           },
           {
             "$ref": "#/components/parameters/Country"
@@ -24861,6 +24864,16 @@
       "in": "query",
       "required": false,
       "description": "Empresa del grupo (sin filtro = todo el grupo).",
+      "schema": {
+        "type": "string",
+        "format": "uuid"
+      }
+    },
+    "Firm": {
+      "name": "firm_id",
+      "in": "query",
+      "required": false,
+      "description": "Firma (unidad de tipo firm). Cuenta solo a las personas cuya asignación del periodo es de esa firma, siempre dentro del alcance de la cuenta (nunca lo amplía). Una firma que no es del cliente responde 404.",
       "schema": {
         "type": "string",
         "format": "uuid"

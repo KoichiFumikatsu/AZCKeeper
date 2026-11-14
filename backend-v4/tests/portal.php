@@ -236,10 +236,76 @@ function portalProcessedDataTests(Database $db): void
     echo 'PASS portal processed data (' . ($GLOBALS['checks'] - $before) . ' assertions; ' . $pairs . " paired requests)\n";
 }
 
+// Filtro por firma (2026-11-14): el Portal muestra a cada firma su equipo y /reports/apps es un agregado que no se puede
+// filtrar despues. firm_id acota a las personas de esa firma, dentro del alcance de la cuenta, igual por las dos puertas.
+function portalFirmFilterTests(Database $db): void
+{
+    $before = $GLOBALS['checks'];
+    $o = accessOrg($db); $t = $o['tenant'];
+    $foreign = secondTenant($db);
+    accessResetPreloginQuota();
+    $accounts = ['all' => accessAccount($db, $o, 'zafra', ['reportes.ver'], AccessScope::all()), 'team' => accessAccount($db, $o, 'coord2', ['reportes.ver'], new AccessScope('team'))];
+    $tokens = [];
+    foreach (['all' => 'zafra', 'team' => 'coord2'] as $who => $person) {
+        $db->run('UPDATE users SET portal_login_enabled=TRUE WHERE tenant_id=? AND id=?', [$t, $o[$person]['id']]);
+        $tokens[$who] = expect(portalLogin($accounts[$who]['email'], $accounts[$who]['password']), 200, 'firm filter login ' . $who)['access_token'];
+    }
+    // Firma A (la de accessOrg): ag808 (equipo de coord2) y juan (fuera). Firma B: jur808 (equipo de coord2) y zafra (fuera).
+    $firmA = $o['base']['firm_id']; $firmB = Util::bin(Util::uuid());
+    $db->run("INSERT INTO org_units (tenant_id,id,kind,name) VALUES (?,?,'firm','Firma B')", [$t, $firmB]);
+    foreach (['jur808', 'zafra'] as $key) {
+        $db->run('UPDATE users SET firm_id=? WHERE tenant_id=? AND id=?', [$firmB, $t, $o[$key]['id']]);
+        $db->run('UPDATE user_assignments SET firm_id=? WHERE tenant_id=? AND user_id=?', [$firmB, $t, $o[$key]['id']]);
+    }
+    // Un uso de 6 minutos (5 activos, 1 inactivo) de una aplicacion propia por persona, hace tres horas: ya paso a cualquier hora del dia.
+    $start = time() - 3 * 3600;
+    foreach (['ag808' => 'firma-a-equipo.exe', 'juan' => 'firma-a-fuera.exe', 'jur808' => 'firma-b-equipo.exe', 'zafra' => 'firma-b-fuera.exe'] as $key => $process) {
+        $device = $db->one('SELECT id FROM devices WHERE tenant_id=? AND user_id=?', [$t, $o[$key]['id']])['id']; $da = Util::bin(Util::uuid());
+        $db->run("INSERT INTO device_assignments (tenant_id,id,device_id,user_id,starts_at,reason) VALUES (?,?,?,?,UTC_TIMESTAMP(6)-INTERVAL 3 DAY,'test')", [$t, $da, $device, $o[$key]['id']]);
+        $db->run('INSERT INTO episodes (tenant_id,device_id,event_id,user_id,device_assignment_id,user_assignment_id,event_date,started_at,ended_at,process_name,active_seconds,idle_seconds,body_hash) VALUES (?,?,?,?,?,?,?,?,?,?,300,60,?)',
+            [$t, $device, Util::bin(Util::uuid()), $o[$key]['id'], $da, $db->one('SELECT id FROM user_assignments WHERE tenant_id=? AND user_id=?', [$t, $o[$key]['id']])['id'],
+                gmdate('Y-m-d', $start), gmdate('Y-m-d H:i:s', $start), gmdate('Y-m-d H:i:s', $start + 360), $process, random_bytes(32)]);
+    }
+    $today = new DateTimeImmutable('today', new DateTimeZone($db->one('SELECT timezone FROM tenants WHERE tenant_id=?', [$t])['timezone']));
+    $apps = '/reports/apps?from=' . $today->modify('-2 days')->format('Y-m-d') . '&to=' . $today->modify('+1 day')->format('Y-m-d');
+    // Las dos puertas con la misma cuenta: mismo estado; con 200 la misma respuesta, con error el mismo codigo.
+    $both = function (string $who, string $query, int $status, string $label) use ($accounts, $tokens, $apps): array {
+        $portal = expect(portalRequest('GET', $apps . $query, null, $tokens[$who]), $status, 'portal ' . $label);
+        $panel = expect(adminRequest($accounts[$who], 'GET', $apps . $query), $status, 'panel ' . $label);
+        check($status === 200 ? $portal === $panel : $portal['code'] === $panel['code'], 'portal answers like the panel: ' . $label);
+        return $portal;
+    };
+    $names = function (array $report): array { $list = array_column($report['data'], 'process_name'); sort($list); return $list; };
+    $a = '&firm_id=' . Util::id($firmA); $b = '&firm_id=' . Util::id($firmB);
+
+    // Toda la empresa: sin firm_id sale todo, como antes; cada firma deja fuera lo que solo uso la otra.
+    $whole = $both('all', '', 200, 'apps without firm');
+    check($names($whole) === ['firma-a-equipo.exe', 'firma-a-fuera.exe', 'firma-b-equipo.exe', 'firma-b-fuera.exe'] && $whole['total_seconds'] === 1440, 'without firm_id the report counts every firm, as before');
+    $onlyA = $both('all', $a, 200, 'apps of firm A'); $onlyB = $both('all', $b, 200, 'apps of firm B');
+    check($names($onlyA) === ['firma-a-equipo.exe', 'firma-a-fuera.exe'] && $onlyA['total_seconds'] === 720, 'firm A leaves out the apps used only in firm B');
+    check($names($onlyB) === ['firma-b-equipo.exe', 'firma-b-fuera.exe'] && $onlyB['total_seconds'] === 720, 'firm B leaves out the apps used only in firm A');
+    check(array_sum(array_column($onlyB['data'], 'percent_total')) == 100, 'percentages are over the filtered firm');
+    // Con otro filtro se cruzan: la firma B no tiene a nadie de «Agentes de servicio» con uso (jur808 y zafra son de Jurídica).
+    check($both('all', $b . '&area_id=' . Util::id($o['agentes']), 200, 'firm and area')['data'] === [], 'firm_id intersects with the other filters');
+
+    // Alcance de equipo (coord2, ag808 y jur808): la firma solo acota dentro del alcance, nunca lo amplia.
+    check($names($both('team', '', 200, 'team apps without firm')) === ['firma-a-equipo.exe', 'firma-b-equipo.exe'], 'team scope without firm_id');
+    check($names($both('team', $a, 200, 'team apps of firm A')) === ['firma-a-equipo.exe'], 'team scope with firm A never shows people outside the team');
+    check($names($both('team', $b, 200, 'team apps of firm B')) === ['firma-b-equipo.exe'], 'team scope with firm B never shows people outside the team');
+
+    // Una firma que no es de este cliente no existe (404): la de otro cliente, una inventada o una unidad que no es firma.
+    foreach (['firm of another tenant' => $foreign['firm_id'], 'unknown firm' => Util::bin(Util::uuid()), 'unit that is not a firm' => $o['juridica']] as $label => $id) {
+        foreach (['all', 'team'] as $who) { check($both($who, '&firm_id=' . Util::id($id), 404, "$label ($who)")['code'] === 'resource_not_found', "firm_id 404 in both doors: $label ($who)"); }
+    }
+    check($both('all', '&firm_id=no-es-uuid', 422, 'malformed firm')['code'] === 'validation_failed', 'firm_id must be a uuid');
+    echo 'PASS portal firm filter (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
+}
+
 function portalTests(Database $db): void
 {
     portalEffectivePlanTests($db);
     portalProcessedDataTests($db);
+    portalFirmFilterTests($db);
     $before = $GLOBALS['checks'];
     $o = accessOrg($db); $tid = Util::id($o['tenant']);
     $perms = ['usuarios.ver', 'usuarios.editar', 'equipos.ver', 'presencia.ver', 'reportes.ver', 'horarios.ver', 'reglas.ver'];

@@ -50,6 +50,13 @@ final class ActivityReports
             $this->access->requireFilter('company',$id);
             $sql.=' AND a.company_id=?'; $args[]=$id;
         }
+        // Firma (2026-11-14, Portal por firma): debe ser una firma del cliente (404 si no, como area y sede) y solo acota
+        // dentro del alcance de arriba. El alcance no tiene firmas (AccessScope), asi que aqui no hay scope_denied.
+        if (isset($filters['firm_id'])) {
+            $id=Util::bin($filters['firm_id']);
+            if (!$this->db->one("SELECT id FROM org_units WHERE tenant_id=? AND id=? AND kind='firm'",[$this->c['tenant_id'],$id])) { throw new ApiError(404,'resource_not_found'); }
+            $sql.=' AND a.firm_id=?'; $args[]=$id;
+        }
         if (isset($filters['country'])) { $sql.=' AND EXISTS (SELECT 1 FROM org_units cs WHERE cs.tenant_id=a.tenant_id AND cs.id=a.site_id AND cs.country_code=?)'; $args[]=$filters['country']; }
         if (isset($filters['city'])) { $this->access->requireFilter('city',trim($filters['city'])); $sql.=' AND EXISTS (SELECT 1 FROM org_units cy WHERE cy.tenant_id=a.tenant_id AND cy.id=a.site_id AND cy.city=?)'; $args[]=trim($filters['city']); }
         if (isset($filters['user_ids'])) {
