@@ -1,5 +1,5 @@
 {
-  "source_sha256": "dfb447d905f0f0df767101cefa9ed2c8e57517026aaa2cd8e4d7091a19b7af45",
+  "source_sha256": "e1369f7a01c826c588ce78453bec18ac3d22111504dd73fa36baf88e437d3bad",
   "paths": {
     "/me": {
       "get": {
@@ -9313,6 +9313,9 @@
         "description": "Señales para revisión humana, no conclusiones de doble empleo. Tenant y alcance del usuario obligatorios; filtro ajeno devuelve 404. from incluido, to excluido, máximo 366 días; por defecto últimos 30 días UTC. Catálogo: patrones literales sin comodines, comparación sin distinguir mayúsculas sobre proceso o título. Paginación offset, sin snapshot.",
         "security": [
           {
+            "portalBearer": []
+          },
+          {
             "adminSession": []
           }
         ],
@@ -9455,6 +9458,9 @@
         "summary": "listSuspiciousDetections",
         "description": "Señales para revisión humana, no conclusiones de doble empleo. Tenant y alcance del usuario obligatorios; filtro ajeno devuelve 404. from incluido, to excluido, máximo 366 días; por defecto últimos 30 días UTC. Catálogo: patrones literales sin comodines, comparación sin distinguir mayúsculas sobre proceso o título. Paginación offset, sin snapshot.",
         "security": [
+          {
+            "portalBearer": []
+          },
           {
             "adminSession": []
           }
@@ -9667,6 +9673,9 @@
         "description": "Tenant y alcance RBAC obligatorios. Identificador ajeno devuelve 404. Catálogos y ajustes requieren alcance tenant.",
         "security": [
           {
+            "portalBearer": []
+          },
+          {
             "adminSession": []
           }
         ],
@@ -9762,6 +9771,9 @@
         "summary": "listInstallCoverage",
         "description": "Tenant y alcance RBAC obligatorios. Identificador ajeno devuelve 404. Catálogos y ajustes requieren alcance tenant.",
         "security": [
+          {
+            "portalBearer": []
+          },
           {
             "adminSession": []
           }
@@ -11180,6 +11192,9 @@
         "summary": "Ultimo reporte de controles del equipo",
         "description": "Estado de cada control (web, USB, instalacion, descargas, update, sesion, etc.) segun el ultimo SecurityReport que envio el agente. Es estado declarado por el agente, no attestation. 404 si el equipo aun no ha enviado ningun reporte.",
         "security": [
+          {
+            "portalBearer": []
+          },
           {
             "adminSession": []
           }
@@ -21852,6 +21867,9 @@
         "description": "Puertas del sistema de acceso asociadas a sedes.",
         "security": [
           {
+            "portalBearer": []
+          },
+          {
             "adminSession": []
           }
         ],
@@ -22249,6 +22267,9 @@
         "description": "Pasos ya asignados a una persona en el día local de la empresa, del más reciente al más antiguo; como máximo 2000.",
         "security": [
           {
+            "portalBearer": []
+          },
+          {
             "adminSession": []
           }
         ],
@@ -22360,6 +22381,9 @@
         "summary": "Entradas por puerta del día por persona",
         "description": "Hechos del día por persona (fichas de módulos §3) en el día local de la empresa. Primer y último paso, número de pasos, puertas y si hubo actividad en el computador ese día. totals son los indicadores del módulo; waiting_passes cuenta los pasos de ese día que siguen en cuarentena. La llegada que usa Presencia está en /reports/presence (arrival_source).",
         "security": [
+          {
+            "portalBearer": []
+          },
           {
             "adminSession": []
           }
@@ -23444,6 +23468,9 @@
         "summary": "Clasificación de aplicaciones",
         "description": "Base de la plataforma, clasificación de la empresa, excepciones por área o cargo y uso de los últimos 30 días.",
         "security": [
+          {
+            "portalBearer": []
+          },
           {
             "adminSession": []
           }

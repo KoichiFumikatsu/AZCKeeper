@@ -29,6 +29,10 @@ final class Portal
      * Lista blanca (metodo + plantilla del contrato). Lecturas de Inicio, Personas, ficha, ventanas, linea de tiempo,
      * productividad, puntualidad, ausencias, equipos, resumen de proteccion de los equipos (2026-11-13) y horario; escrituras solo propias: registrar ausencia (solo para
      * la propia persona, aunque su rol permita mas) y cambiar la contrasena (/portal/v1/password).
+     * Decision del dueno 2026-11-14: el Portal muestra todos los datos procesados que Keeper ya calcula. Se abren, solo
+     * lectura y con el mismo permiso, funcion y alcance que en el panel: puertas (lista, hechos del dia y pasos),
+     * cumplimiento (doble empleo, apps sospechosas y catalogo de senales), cobertura de instalacion, ultimo reporte de
+     * controles de un equipo y clasificacion de aplicaciones. Ubicacion sigue cerrada (funcion pendiente en Features).
      */
     public const ROUTES = [
         'GET /me', 'GET /me/access', 'GET /dashboard', 'GET /dashboard/problems',
@@ -38,6 +42,9 @@ final class Portal
         'GET /reports/supervisor', 'GET /users/{id}/supervisor-summary',
         'GET /organization', 'GET /schedules/holidays', 'GET /schedules/holiday-calendars',
         'GET /absences', 'POST /absences', 'GET /tenants/{id}/devices', 'GET /devices/{id}', 'GET /tenants/{id}/protection', 'GET /schedules', 'GET /tenants',
+        'GET /doors', 'GET /doors/daily', 'GET /doors/passes',
+        'GET /reports/dual-job-alerts', 'GET /reports/suspicious-apps', 'GET /reports/compliance-signals',
+        'GET /devices/install-coverage', 'GET /devices/{id}/security', 'GET /app-classification',
     ];
     /** Sesion propia del Portal: en el contrato con su ruta completa. */
     public const SESSION = ['POST /portal/v1/login', 'POST /portal/v1/refresh', 'POST /portal/v1/logout', 'POST /portal/v1/password'];

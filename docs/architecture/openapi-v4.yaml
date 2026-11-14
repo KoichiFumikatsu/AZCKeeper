@@ -6081,6 +6081,7 @@ paths:
         patrones literales sin comodines, comparación sin distinguir mayúsculas sobre proceso o título. Paginación
         offset, sin snapshot.'
       security:
+      - portalBearer: []
       - adminSession: []
       x-tenant-boundary: Tenant validado contra sesión y alcance de rol.
       x-resources:
@@ -6175,6 +6176,7 @@ paths:
         30 días UTC. Catálogo: patrones literales sin comodines, comparación sin distinguir mayúsculas sobre proceso
         o título. Paginación offset, sin snapshot.'
       security:
+      - portalBearer: []
       - adminSession: []
       x-tenant-boundary: Tenant validado contra sesión y alcance de rol.
       x-resources:
@@ -6310,6 +6312,7 @@ paths:
       description: Tenant y alcance RBAC obligatorios. Identificador ajeno devuelve 404. Catálogos y ajustes requieren
         alcance tenant.
       security:
+      - portalBearer: []
       - adminSession: []
       x-tenant-boundary: Tenant validado contra sesión y alcance de rol.
       x-resources:
@@ -6372,6 +6375,7 @@ paths:
       description: Tenant y alcance RBAC obligatorios. Identificador ajeno devuelve 404. Catálogos y ajustes requieren
         alcance tenant.
       security:
+      - portalBearer: []
       - adminSession: []
       x-tenant-boundary: Tenant validado contra sesión y alcance de rol.
       x-resources:
@@ -7279,6 +7283,7 @@ paths:
         SecurityReport que envio el agente. Es estado declarado por el agente, no attestation. 404 si el equipo
         aun no ha enviado ningun reporte.
       security:
+      - portalBearer: []
       - adminSession: []
       x-tenant-boundary: Tenant validado contra sesión y alcance de rol.
       x-resources:
@@ -14344,6 +14349,7 @@ paths:
       summary: Puertas
       description: Puertas del sistema de acceso asociadas a sedes.
       security:
+      - portalBearer: []
       - adminSession: []
       x-tenant-boundary: Tenant validado contra sesión; alcance de empresa completa.
       x-resources:
@@ -14597,6 +14603,7 @@ paths:
       description: Pasos ya asignados a una persona en el día local de la empresa, del más
         reciente al más antiguo; como máximo 2000.
       security:
+      - portalBearer: []
       - adminSession: []
       x-tenant-boundary: Tenant validado contra sesión; alcance de empresa completa.
       x-resources:
@@ -14671,6 +14678,7 @@ paths:
         y si hubo actividad en el computador ese día. totals son los indicadores del módulo; waiting_passes cuenta los pasos de ese
         día que siguen en cuarentena. La llegada que usa Presencia está en /reports/presence (arrival_source).
       security:
+      - portalBearer: []
       - adminSession: []
       x-tenant-boundary: Tenant validado contra sesión; alcance de empresa completa.
       x-resources:
@@ -15354,6 +15362,7 @@ paths:
       description: Base de la plataforma, clasificación de la empresa, excepciones por área o cargo y uso de los últimos 30
         días.
       security:
+      - portalBearer: []
       - adminSession: []
       x-tenant-boundary: Tenant validado contra sesión; alcance de empresa completa.
       x-resources:

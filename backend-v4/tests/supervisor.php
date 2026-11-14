@@ -190,7 +190,8 @@ function supervisorPortalTests(Database $db): void
         check(!isset(portalRequest('GET',$path,null,$token,['origin'=>'https://untrusted.example.test'])[2]['access-control-allow-origin']),'untrusted origin gets no CORS');
         check(!isset(adminRequest($a,'GET',$path,null,['origin'=>$origin])[2]['access-control-allow-origin']),'panel has no CORS');
     }
-    foreach (['/reports/dual-job-alerts','/data-sources','/sync-runs','/app-classification','/person-plans','/person-plans/available','/policies','/users/'.$uid.'/rules'] as $path) {
+    // 2026-11-14: cumplimiento y clasificacion de apps ya salen por el Portal (tests/portal.php); aqui quedan las que siguen cerradas.
+    foreach (['/data-sources','/sync-runs','/person-plans','/person-plans/available','/policies','/users/'.$uid.'/rules'] as $path) {
         expect(portalRequest('GET',$path,null,$ps['access_token'],$header),404,'unlisted route remains hidden');
     }
     echo "PASS supervisor Portal routes, scopes, schedules, protection, cursors and CORS\n";

@@ -123,9 +123,123 @@ function portalEffectivePlanTests(Database $db): void
     echo 'PASS portal effective plan (' . ($GLOBALS['checks'] - $before) . ' assertions; ' . $cases . " paired cases)\n";
 }
 
+// Datos procesados (2026-11-14): puertas, cumplimiento, cobertura, controles de un equipo y clasificacion de apps salen
+// tambien por /portal/v1, con el mismo permiso, funcion y alcance del panel y sin reglas propias del Portal.
+function portalProcessedDataTests(Database $db): void
+{
+    $before = $GLOBALS['checks'];
+    $o = accessOrg($db); $t = $o['tenant'];
+    $foreign = secondTenant($db); $foreignTid = Util::id($foreign['tenant_id']);
+    accessResetPreloginQuota();
+    $perms = ['organizacion.ver', 'cumplimiento.ver', 'cobertura.ver', 'equipos.ver', 'reportes.ver'];
+    $accounts = ['all' => accessAccount($db, $o, 'zafra', $perms, AccessScope::all()), 'team' => accessAccount($db, $o, 'coord2', $perms, new AccessScope('team')),
+        'denied' => accessAccount($db, $o, 'juan', ['usuarios.ver'], AccessScope::all())];
+    $tokens = [];
+    foreach (['all' => 'zafra', 'team' => 'coord2', 'denied' => 'juan'] as $who => $person) {
+        $db->run('UPDATE users SET portal_login_enabled=TRUE WHERE tenant_id=? AND id=?', [$t, $o[$person]['id']]);
+        $tokens[$who] = expect(portalLogin($accounts[$who]['email'], $accounts[$who]['password']), 200, 'processed data login ' . $who)['access_token'];
+    }
+
+    // Cada dato para una persona del equipo de coord2 (ag808) y para una de fuera (zafra).
+    $device = fn (string $key) => $db->one('SELECT id FROM devices WHERE tenant_id=? AND user_id=?', [$t, $o[$key]['id']])['id'];
+    $door = Util::bin(Util::uuid());
+    $db->run("INSERT INTO doors (tenant_id,id,site_id,name,source_ref) VALUES (?,?,?,'Puerta Portal','portal-door')", [$t, $door, $o['med']]);
+    $passAt = gmdate('Y-m-d H:i:s', time() - 3600);
+    $passDay = (new DateTimeImmutable($passAt . ' UTC'))->setTimezone(new DateTimeZone($db->one('SELECT timezone FROM tenants WHERE tenant_id=?', [$t])['timezone']))->format('Y-m-d');
+    $today = gmdate('Y-m-d'); $range = '?from=' . $today . '&to=' . gmdate('Y-m-d', time() + 86400);
+    $app = Util::bin(Util::uuid());
+    $db->run("INSERT INTO suspicious_apps (tenant_id,id,app_pattern,category,description,active) VALUES (?,?,'anydesk','remote_desktop','',TRUE)", [$t, $app]);
+    $controls = Util::json([['control_id' => 'WebEnforcer', 'state' => 'applied', 'observed_at' => Util::now()], ['control_id' => 'UsbEnforcer', 'state' => 'failed', 'observed_at' => Util::now(), 'error_code' => 'driver_blocked']]);
+    $report = 'INSERT INTO security_reports (tenant_id,device_id,event_id,observed_at,report_hash,controls) VALUES (?,?,?,UTC_TIMESTAMP(6)-INTERVAL 1 HOUR,?,?)';
+    $ids = [];
+    foreach (['ag808', 'zafra'] as $key) {
+        $new = array_map(fn () => Util::bin(Util::uuid()), ['pass' => 1, 'alert' => 1, 'detection' => 1, 'report' => 1]);
+        $db->run("INSERT INTO check_ins (tenant_id,id,event_id,source_identity,user_id,door_id,site_id,source,direction,occurred_at,body_hash) VALUES (?,?,?,'test:portal',?,?,?,'door','in',?,?)",
+            [$t, $new['pass'], $new['pass'], $o[$key]['id'], $door, $o['med'], $passAt, random_bytes(32)]);
+        $db->run("INSERT INTO dual_job_alerts (tenant_id,id,user_id,day,alert_type,severity,evidence,source) VALUES (?,?,?,?,'remote_desktop','high','{}','worker')", [$t, $new['alert'], $o[$key]['id'], $today]);
+        $db->run('INSERT INTO suspicious_app_detections (tenant_id,id,user_id,user_assignment_id,device_id,app_id,day,process_name,active_seconds,first_activity,last_activity) VALUES (?,?,?,?,?,?,?,?,600,?,?)',
+            [$t, $new['detection'], $o[$key]['id'], $db->one('SELECT id FROM user_assignments WHERE tenant_id=? AND user_id=?', [$t, $o[$key]['id']])['id'], $device($key), $app, $today, 'anydesk.exe', $passAt, $passAt]);
+        $db->run($report, [$t, $device($key), $new['report'], random_bytes(32), $controls]);
+        foreach ($new as $kind => $id) { $ids[$kind][$key] = Util::id($id); }
+    }
+    $db->run("INSERT INTO app_classification (tenant_id,id,process_name,category,label) VALUES (?,?,'portal-prueba','productive','Prueba Portal')", [$t, Util::bin(Util::uuid())]);
+    $foreignDevice = Util::bin(Util::uuid());
+    $db->run("INSERT INTO devices (tenant_id,id,user_id,hostname,agent_version,os_edition,cpu,ram_bytes,capabilities,last_seen_at) VALUES (?,?,?,'PC-otra-empresa','4.0','test','test',1024,'[]',UTC_TIMESTAMP(6))", [$foreign['tenant_id'], $foreignDevice, $foreign['id']]);
+    $db->run($report, [$foreign['tenant_id'], $foreignDevice, Util::bin(Util::uuid()), random_bytes(32), $controls]);
+
+    // Las dos puertas con la misma cuenta: mismo estado; con 200 la misma respuesta, con error el mismo codigo y detalle.
+    $pairs = 0;
+    $both = function (string $who, string $path, int $status, string $label, array $headers = []) use ($accounts, $tokens, &$pairs): array {
+        $portal = expect(portalRequest('GET', $path, null, $tokens[$who], $headers), $status, 'portal ' . $label);
+        $panel = expect(adminRequest($accounts[$who], 'GET', $path, null, $headers), $status, 'panel ' . $label);
+        check($status === 200 ? $portal === $panel : [$portal['code'], $portal['detail'] ?? null] === [$panel['code'], $panel['detail'] ?? null], 'portal answers like the panel: ' . $label);
+        $pairs++;
+        return $portal;
+    };
+    $has = function (array $rows, string $field, array $want): bool { $got = array_column($rows, $field); sort($got); sort($want); return $got === $want; };
+    $routes = ['doors' => '/doors', 'door daily' => '/doors/daily?date=' . $passDay, 'door passes' => '/doors/passes?date=' . $passDay,
+        'dual job alerts' => '/reports/dual-job-alerts' . $range, 'suspicious apps' => '/reports/suspicious-apps' . $range, 'compliance signals' => '/reports/compliance-signals',
+        'install coverage' => '/devices/install-coverage?limit=100', 'device security' => '/devices/' . Util::id($device('ag808')) . '/security', 'app classification' => '/app-classification'];
+
+    // Alcance de toda la empresa: las nueve lecturas, iguales a las del panel y con los datos de las dos personas.
+    $seen = [];
+    foreach ($routes as $name => $path) { $seen[$name] = $both('all', $path, 200, 'all scope ' . $name); }
+    check(array_column($seen['doors']['data'], 'id') === [Util::id($door)], 'portal lists the company doors');
+    check($seen['door daily']['totals'] === ['people' => 2, 'door_only' => 2, 'passes' => 2, 'waiting_passes' => 0] && $has($seen['door daily']['data'], 'user_id', [Util::id($o['ag808']['id']), Util::id($o['zafra']['id'])]), 'portal door daily facts');
+    check($has($seen['door passes']['data'], 'id', array_values($ids['pass'])), 'portal door passes');
+    check($has($seen['dual job alerts']['data'], 'id', array_values($ids['alert'])), 'portal dual job alerts of the whole company');
+    check($has($seen['suspicious apps']['data'], 'id', array_values($ids['detection'])), 'portal suspicious apps of the whole company');
+    check(array_column($seen['compliance signals']['data'], 'code') === array_keys(Keeper\ComplianceWorker::SIGNALS), 'portal compliance signal catalog');
+    check(count($seen['install coverage']['data']) === (int) $db->one("SELECT COUNT(*) n FROM users WHERE tenant_id=? AND status='active'", [$t])['n'], 'portal install coverage of the whole company');
+    check($seen['device security']['event_id'] === $ids['report']['ag808'] && count($seen['device security']['controls']) === 2, 'portal device security report');
+    check((array_column($seen['app classification']['apps'], 'company_category', 'key')['portal-prueba'] ?? null) === 'productive', 'portal app classification of the company');
+    // Ni el reporte de controles ni la cobertura traen los campos de la ficha del equipo que el Portal no muestra.
+    foreach (Keeper\AdminApi::PORTAL_HIDDEN_DEVICE_FIELDS as $field) {
+        check(!array_key_exists($field, $seen['device security']) && !array_key_exists($field, $seen['install coverage']['data'][0]), "portal security report and coverage carry no $field");
+    }
+
+    // Alcance de equipo (coord2, ag808 y jur808): lo que es por persona se acota igual; lo de toda la empresa, scope_denied.
+    foreach (['doors', 'door daily', 'door passes', 'app classification'] as $name) {
+        check(($both('team', $routes[$name], 403, 'team scope ' . $name)['detail'] ?? null) === 'scope_denied', "whole-company data needs scope all in both doors: $name");
+    }
+    check(array_column($both('team', $routes['dual job alerts'], 200, 'team dual job alerts')['data'], 'id') === [$ids['alert']['ag808']], 'portal dual job alerts follow the team scope');
+    check(array_column($both('team', $routes['suspicious apps'], 200, 'team suspicious apps')['data'], 'id') === [$ids['detection']['ag808']], 'portal suspicious apps follow the team scope');
+    check($both('team', $routes['compliance signals'], 200, 'team compliance signals') === $seen['compliance signals'], 'signal catalog does not depend on the scope');
+    check($has($both('team', $routes['install coverage'], 200, 'team install coverage')['data'], 'user_id', array_map(fn ($key) => Util::id($o[$key]['id']), ['coord2', 'ag808', 'jur808'])), 'portal install coverage follows the team scope');
+    check($both('team', $routes['device security'], 200, 'team device security') === $seen['device security'], 'team member device security');
+    $both('team', '/devices/' . Util::id($device('zafra')) . '/security', 404, 'device security outside the team');
+    $both('team', $routes['dual job alerts'] . '&user_id=' . Util::id($o['zafra']['id']), 404, 'dual job alerts of a person outside the team');
+
+    // Rol sin el permiso: la misma negativa que en el panel.
+    foreach ($routes as $name => $path) { check($both('denied', $path, 403, 'no permission ' . $name)['code'] === 'permission_denied', "role without the permission is denied in both doors: $name"); }
+
+    // Otra empresa: no existe (404), venga en X-Tenant-ID, en el id del equipo, en la persona o en la sede del filtro.
+    foreach ($routes as $name => $path) { $both('all', $path, 404, 'foreign tenant header ' . $name, ['x-tenant-id' => $foreignTid]); }
+    $both('all', '/devices/' . Util::id($foreignDevice) . '/security', 404, 'device security of another tenant');
+    $both('all', $routes['dual job alerts'] . '&user_id=' . Util::id($foreign['id']), 404, 'dual job alerts of a person of another tenant');
+    $both('all', '/devices/install-coverage?site_id=' . Util::id($foreign['site_id']), 404, 'install coverage of a site of another tenant');
+    expect(portalRequest('GET', '/doors'), 401, 'processed data needs a portal token');
+
+    // Solo lectura: las escrituras de estos modulos, la cuarentena de puertas y la ubicacion (funcion pendiente) siguen cerradas.
+    $person = Util::id($o['ag808']['id']);
+    foreach ([['POST', '/doors'], ['PATCH', '/doors/' . Util::id($door)], ['GET', '/doors/quarantine'], ['PATCH', '/reports/dual-job-alerts/' . $ids['alert']['ag808']],
+        ['PATCH', '/reports/suspicious-apps/' . $ids['detection']['ag808']], ['PUT', '/users/' . $person . '/install-coverage'], ['PUT', '/app-classification'], ['POST', '/app-classification/overrides'],
+        ['GET', '/users/' . $person . '/locations'], ['GET', '/devices/' . Util::id($device('ag808')) . '/locations'], ['GET', '/organization/' . Util::id($o['med']) . '/location']] as [$method, $path]) {
+        check(portalRequest($method, $path, null, $tokens['all'])[0] === 404, "portal keeps $method $path closed");
+    }
+
+    // Funcion no contratada: la misma negativa en las dos puertas (Features::forOperation no cambia).
+    foreach (['puertas' => 'doors', 'cumplimiento' => 'dual job alerts', 'cobertura' => 'install coverage', 'productividad' => 'app classification'] as $feature => $name) {
+        $db->run('DELETE FROM tenant_features WHERE tenant_id=? AND feature_code=?', [$t, $feature]);
+        check(($both('all', $routes[$name], 403, 'feature off ' . $name)['detail'] ?? null) === 'feature_not_contracted:' . $feature, "feature gate unchanged in both doors: $feature");
+    }
+    echo 'PASS portal processed data (' . ($GLOBALS['checks'] - $before) . ' assertions; ' . $pairs . " paired requests)\n";
+}
+
 function portalTests(Database $db): void
 {
     portalEffectivePlanTests($db);
+    portalProcessedDataTests($db);
     $before = $GLOBALS['checks'];
     $o = accessOrg($db); $tid = Util::id($o['tenant']);
     $perms = ['usuarios.ver', 'usuarios.editar', 'equipos.ver', 'presencia.ver', 'reportes.ver', 'horarios.ver', 'reglas.ver'];
@@ -233,7 +347,8 @@ function portalTests(Database $db): void
     check(portalRequest('POST', '/logout', null, $spR['access_token'])[0] === 204, 'superadmin logout');
 
     // Lista blanca: lo demas es 404, incluso con token valido; el panel no atiende rutas del Portal.
-    foreach ([['GET', '/reports/dual-job-alerts'], ['GET', '/data-sources'], ['GET', '/sync-runs'], ['GET', '/app-classification'], ['GET', '/person-plans'], ['GET', '/person-plans/available'], ['GET', '/policies'], ['GET', '/roles'], ['GET', '/audit'], ['POST', '/devices/' . $devices['data'][0]['id'] . '/commands'], ['GET', '/auth/csrf'], ['PATCH', '/users/' . Util::id($o['coord2']['id'])], ['GET', '/client/policy']] as [$m, $p]) {
+    // 2026-11-14: el dueño pidió ver en el Portal todos los datos procesados; cumplimiento y clasificación de apps ya no son 404 (portalProcessedDataTests).
+    foreach ([['GET', '/data-sources'], ['GET', '/sync-runs'], ['GET', '/person-plans'], ['GET', '/person-plans/available'], ['GET', '/policies'], ['GET', '/roles'], ['GET', '/audit'], ['POST', '/devices/' . $devices['data'][0]['id'] . '/commands'], ['GET', '/auth/csrf'], ['PATCH', '/users/' . Util::id($o['coord2']['id'])], ['GET', '/client/policy']] as [$m, $p]) {
         check(portalRequest($m, $p, null, $tok)[0] === 404, "portal hides $m $p");
     }
     check(request('POST', '/portal/v1/login', ['email' => $team['email'], 'password' => $team['password']])[0] === 404, 'portal session not served under /v1');
