@@ -1,5 +1,5 @@
 {
-  "source_sha256": "ab304b9c151e763898aeac5f60e15121cf7eb25c67ff75db1f3a64585f031f75",
+  "source_sha256": "812b69b120526a5190484239a6edda142cf286b68105c189220fbb30e906afad",
   "paths": {
     "/me": {
       "get": {
@@ -4519,6 +4519,9 @@
         "description": "Funciones vendibles de la plataforma, en el orden del catalogo.",
         "security": [
           {
+            "portalBearer": []
+          },
+          {
             "adminSession": []
           }
         ],
@@ -4923,6 +4926,9 @@
         "description": "Planes por persona con el numero de personas activas que los usan.",
         "security": [
           {
+            "portalBearer": []
+          },
+          {
             "adminSession": []
           }
         ],
@@ -5012,8 +5018,11 @@
         ],
         "operationId": "createPersonPlan",
         "summary": "Crear plan por persona",
-        "description": "Nombre, etiqueta y funciones del plan.",
+        "description": "Nombre, etiqueta y funciones del plan. Por el Portal solo la hace superadmin de plataforma; otra cuenta, 403 permission_denied con detail portal_self_only.",
         "security": [
+          {
+            "portalBearer": []
+          },
           {
             "adminSession": [],
             "csrfToken": []
@@ -5121,6 +5130,9 @@
         "description": "Planes activos que se pueden asignar a las personas de la empresa, cada uno con las funciones de persona que da en ella (plan ∩ funciones del cliente), el plan por defecto efectivo y las funciones de persona que el cliente compró.",
         "security": [
           {
+            "portalBearer": []
+          },
+          {
             "adminSession": []
           }
         ],
@@ -5211,8 +5223,11 @@
         ],
         "operationId": "patchPersonPlan",
         "summary": "Editar plan por persona",
-        "description": "Editar un plan cambia las funciones de todas las personas que lo usan.",
+        "description": "Editar un plan cambia las funciones de todas las personas que lo usan. Por el Portal solo la hace superadmin de plataforma; otra cuenta, 403 permission_denied con detail portal_self_only.",
         "security": [
+          {
+            "portalBearer": []
+          },
           {
             "adminSession": [],
             "csrfToken": []
@@ -13663,8 +13678,11 @@
         ],
         "operationId": "setUserPlan",
         "summary": "Asignar plan propio a una persona",
-        "description": "Plan propio de la persona o null para volver al plan por defecto del cliente. Requiere If-Match de la persona.",
+        "description": "Plan propio de la persona o null para volver al plan por defecto del cliente. Requiere If-Match de la persona. Por el Portal solo la hace superadmin de plataforma; otra cuenta, 403 permission_denied con detail portal_self_only.",
         "security": [
+          {
+            "portalBearer": []
+          },
           {
             "adminSession": [],
             "csrfToken": []
@@ -18852,6 +18870,9 @@
         "description": "Paquete de origen y funciones contratadas por el cliente.",
         "security": [
           {
+            "portalBearer": []
+          },
+          {
             "adminSession": []
           }
         ],
@@ -18944,8 +18965,11 @@
         ],
         "operationId": "putTenantFeatures",
         "summary": "Cambiar funciones del cliente",
-        "description": "Paquete de origen mas ajustes de la venta. Apagar una funcion no borra datos.",
+        "description": "Paquete de origen mas ajustes de la venta. Apagar una funcion no borra datos. Por el Portal solo la hace superadmin de plataforma; otra cuenta, 403 permission_denied con detail portal_self_only.",
         "security": [
+          {
+            "portalBearer": []
+          },
           {
             "adminSession": [],
             "csrfToken": []
@@ -19055,6 +19079,9 @@
         "summary": "Uso de planes del cliente",
         "description": "Personas activas del cliente agrupadas por su plan efectivo.",
         "security": [
+          {
+            "portalBearer": []
+          },
           {
             "adminSession": []
           }

@@ -182,7 +182,7 @@ function supervisorPortalTests(Database $db): void
     $db->run('INSERT INTO portal_origins (tenant_id,id,origin) VALUES (?,?,?)',[Util::bin(Keeper\AdminAuth::PLATFORM),Util::bin(Util::uuid()),$origin]);
     foreach ($newRoutes as $path) {
         $preflight=portalRequest('OPTIONS',$path,null,null,['origin'=>$origin,'access-control-request-method'=>'GET']);
-        check($preflight[0]===204 && $preflight[2]['access-control-allow-origin']===$origin && $preflight[2]['access-control-allow-methods']==='GET, POST' && $preflight[2]['access-control-allow-headers']==='Authorization, Content-Type, X-Tenant-ID' && !isset($preflight[2]['access-control-allow-credentials']),'new route CORS unchanged');
+        check($preflight[0]===204 && $preflight[2]['access-control-allow-origin']===$origin && $preflight[2]['access-control-allow-methods']==='GET, POST, PUT, PATCH' && $preflight[2]['access-control-allow-headers']==='Authorization, Content-Type, X-Tenant-ID, If-Match' && !isset($preflight[2]['access-control-allow-credentials']),'new route CORS unchanged');
         $read=portalRequest('GET',$path,null,$token,['origin'=>$origin]);
         check($read[0]===200 && $read[2]['access-control-allow-origin']===$origin,'new route allowed origin');
         $denied=portalRequest('GET',$path,null,null,['origin'=>$origin]);
@@ -191,7 +191,8 @@ function supervisorPortalTests(Database $db): void
         check(!isset(adminRequest($a,'GET',$path,null,['origin'=>$origin])[2]['access-control-allow-origin']),'panel has no CORS');
     }
     // 2026-11-14: cumplimiento y clasificacion de apps ya salen por el Portal (tests/portal.php); aqui quedan las que siguen cerradas.
-    foreach (['/data-sources','/sync-runs','/person-plans','/person-plans/available','/policies','/users/'.$uid.'/rules'] as $path) {
+    // 2026-11-17: la administracion de planes sale por el Portal (tests/portal.php); los paquetes de funciones no.
+    foreach (['/data-sources','/sync-runs','/feature-packages','/policies','/users/'.$uid.'/rules'] as $path) {
         expect(portalRequest('GET',$path,null,$ps['access_token'],$header),404,'unlisted route remains hidden');
     }
     echo "PASS supervisor Portal routes, scopes, schedules, protection, cursors and CORS\n";

@@ -2926,6 +2926,7 @@ paths:
       summary: Catalogo de funciones
       description: Funciones vendibles de la plataforma, en el orden del catalogo.
       security:
+      - portalBearer: []
       - adminSession: []
       x-tenant-boundary: Solo plataforma autenticada.
       x-resources:
@@ -3183,6 +3184,7 @@ paths:
       summary: Planes por persona
       description: Planes por persona con el numero de personas activas que los usan.
       security:
+      - portalBearer: []
       - adminSession: []
       x-tenant-boundary: Solo plataforma autenticada.
       x-resources:
@@ -3241,7 +3243,9 @@ paths:
       operationId: createPersonPlan
       summary: Crear plan por persona
       description: Nombre, etiqueta y funciones del plan.
+        Por el Portal solo la hace superadmin de plataforma; otra cuenta, 403 permission_denied con detail portal_self_only.
       security:
+      - portalBearer: []
       - adminSession: []
         csrfToken: []
       x-tenant-boundary: Solo plataforma autenticada.
@@ -3312,6 +3316,7 @@ paths:
         de persona que da en ella (plan ∩ funciones del cliente), el plan por defecto efectivo y las funciones de
         persona que el cliente compró.
       security:
+      - portalBearer: []
       - adminSession: []
       x-tenant-boundary: Tenant validado contra sesión y alcance de rol.
       x-resources:
@@ -3370,7 +3375,9 @@ paths:
       operationId: patchPersonPlan
       summary: Editar plan por persona
       description: Editar un plan cambia las funciones de todas las personas que lo usan.
+        Por el Portal solo la hace superadmin de plataforma; otra cuenta, 403 permission_denied con detail portal_self_only.
       security:
+      - portalBearer: []
       - adminSession: []
         csrfToken: []
       x-tenant-boundary: Solo plataforma autenticada.
@@ -9055,7 +9062,9 @@ paths:
       operationId: setUserPlan
       summary: Asignar plan propio a una persona
       description: Plan propio de la persona o null para volver al plan por defecto del cliente. Requiere If-Match de la persona.
+        Por el Portal solo la hace superadmin de plataforma; otra cuenta, 403 permission_denied con detail portal_self_only.
       security:
+      - portalBearer: []
       - adminSession: []
         csrfToken: []
       x-tenant-boundary: Tenant validado contra sesión y alcance de rol.
@@ -12428,6 +12437,7 @@ paths:
       summary: Funciones del cliente
       description: Paquete de origen y funciones contratadas por el cliente.
       security:
+      - portalBearer: []
       - adminSession: []
       x-tenant-boundary: Solo plataforma autenticada.
       x-resources:
@@ -12487,7 +12497,9 @@ paths:
       operationId: putTenantFeatures
       summary: Cambiar funciones del cliente
       description: Paquete de origen mas ajustes de la venta. Apagar una funcion no borra datos.
+        Por el Portal solo la hace superadmin de plataforma; otra cuenta, 403 permission_denied con detail portal_self_only.
       security:
+      - portalBearer: []
       - adminSession: []
         csrfToken: []
       x-tenant-boundary: Solo plataforma autenticada.
@@ -12557,6 +12569,7 @@ paths:
       summary: Uso de planes del cliente
       description: Personas activas del cliente agrupadas por su plan efectivo.
       security:
+      - portalBearer: []
       - adminSession: []
       x-tenant-boundary: Solo plataforma autenticada.
       x-resources:
@@ -27857,7 +27870,9 @@ components:
         bajo /portal/v1/<ruta> con el mismo contrato y el mismo alcance que el panel; el resto responde 404 en /portal/v1.
         access_token 15 min; refresh de un solo uso; sesión de 8 h. Sin cookies ni CSRF. X-Tenant-ID es opcional (la
         empresa la da el token; otra empresa responde 404). El superadmin de plataforma elige la empresa con X-Tenant-ID
-        (GET /tenants las lista) y ve lo mismo que en el panel; no registra ausencias. CORS solo para las direcciones
+        (GET /tenants las lista) y ve lo mismo que en el panel; no registra ausencias. Las escrituras de la
+        administración de planes (planes por persona, funciones del cliente y plan de una persona) solo las hace
+        superadmin; otra cuenta recibe 403 portal_self_only. CORS solo para las direcciones
         autorizadas por superadmin (/admin/portal-origins); nunca en /v1.
     adminSession:
       type: apiKey

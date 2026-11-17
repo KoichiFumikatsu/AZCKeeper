@@ -15,6 +15,7 @@ namespace Keeper;
  *
  * Superadmin de plataforma (decision 2026-10-14): tambien entra, sin persona ni interruptor; ve lo mismo que en el
  * panel, de la empresa que elija con X-Tenant-ID (lista en GET /tenants). Sin X-Tenant-ID trabaja sobre la plataforma.
+ * Es la unica cuenta que escribe por el Portal la administracion de planes (PLATFORM_WRITES, 2026-11-17).
  * Bloqueo: 10 contrasenas fallidas seguidas para un correo (en 15 min) lo bloquean 15 min, exista o no la cuenta.
  */
 final class Portal
@@ -35,6 +36,11 @@ final class Portal
      * controles de un equipo y clasificacion de aplicaciones. Ubicacion sigue cerrada (funcion pendiente en Features).
      * 2026-11-17: el plan efectivo de varias personas en una peticion (GET /users/effective-plans?user_ids=...), para
      * no gastar una peticion por persona del limite de la cuenta (ADMIN_RATE).
+     * Decision del dueno 2026-11-17: administracion de planes desde el area de administracion del Portal (el equipo
+     * interno de la plataforma decide que ve cada cliente segun el plan que pago). Se abren el catalogo de funciones,
+     * los planes por persona (lista, alta, edicion y los asignables del cliente), las funciones del cliente (lectura y
+     * cambio), el uso de planes del cliente y el plan propio de una persona. Lecturas con el mismo permiso que el panel;
+     * escrituras solo superadmin de plataforma (PLATFORM_WRITES). Los paquetes de funciones siguen cerrados.
      */
     public const ROUTES = [
         'GET /me', 'GET /me/access', 'GET /dashboard', 'GET /dashboard/problems',
@@ -47,7 +53,14 @@ final class Portal
         'GET /doors', 'GET /doors/daily', 'GET /doors/passes',
         'GET /reports/dual-job-alerts', 'GET /reports/suspicious-apps', 'GET /reports/compliance-signals',
         'GET /devices/install-coverage', 'GET /devices/{id}/security', 'GET /app-classification',
+        'GET /features', 'GET /person-plans', 'POST /person-plans', 'PATCH /person-plans/{id}', 'GET /person-plans/available',
+        'GET /tenants/{id}/features', 'PUT /tenants/{id}/features', 'GET /tenants/{id}/plan-usage', 'PUT /users/{id}/plan',
     ];
+    /**
+     * Escrituras de la administracion de planes (2026-11-17): por el Portal solo las hace superadmin de plataforma; otra
+     * cuenta recibe el mismo 403 portal_self_only que cualquier escritura que no es de lo propio (Portal::context).
+     */
+    public const PLATFORM_WRITES = ['createPersonPlan', 'patchPersonPlan', 'putTenantFeatures', 'setUserPlan'];
     /** Sesion propia del Portal: en el contrato con su ruta completa. */
     public const SESSION = ['POST /portal/v1/login', 'POST /portal/v1/refresh', 'POST /portal/v1/logout', 'POST /portal/v1/password'];
     /** Hash de relleno: el login tarda lo mismo exista o no la cuenta. */
@@ -65,7 +78,8 @@ final class Portal
     {
         $headers = ['Vary' => 'Origin'];
         if ($origin === '' || strlen($origin) > 255 || !$db->one('SELECT id FROM portal_origins WHERE origin=?', [$origin])) { return $headers; }
-        return $headers + ['Access-Control-Allow-Origin' => $origin, 'Access-Control-Allow-Methods' => 'GET, POST', 'Access-Control-Allow-Headers' => 'Authorization, Content-Type, X-Tenant-ID',
+        // PUT, PATCH e If-Match: escrituras de la administracion de planes (2026-11-17), que exigen If-Match como en el panel.
+        return $headers + ['Access-Control-Allow-Origin' => $origin, 'Access-Control-Allow-Methods' => 'GET, POST, PUT, PATCH', 'Access-Control-Allow-Headers' => 'Authorization, Content-Type, X-Tenant-ID, If-Match',
             'Access-Control-Expose-Headers' => 'X-Request-ID, ETag, Retry-After, RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset', 'Access-Control-Max-Age' => '600'];
     }
 
@@ -134,8 +148,10 @@ final class Portal
         // Persona: el token es de su empresa; otra en la ruta o en X-Tenant-ID no existe. Superadmin: la que elija.
         $tenant = $platform ? ($routeTenant ?? $headerTenant ?? $s['tenant_id']) : $s['tenant_id'];
         if (!$platform && ($routeTenant ?? $headerTenant ?? $tenant) !== $tenant) { throw new ApiError(404, 'resource_not_found'); }
-        // Escrituras del Portal: solo para la propia persona, aunque su rol permita mas (superadmin no tiene persona).
-        if ($r->operation['operationId'] === 'createAbsence' && ($s['user_id'] === null || Util::bin($r->body->user_id) !== $s['user_id'])) { throw new ApiError(403, 'permission_denied', [], 'portal_self_only'); }
+        // Escrituras del Portal: solo para la propia persona, aunque su rol permita mas (superadmin no tiene persona); las
+        // de la administracion de planes, solo superadmin de plataforma (2026-11-17), aunque el rol del cliente las permita.
+        $op = $r->operation['operationId'];
+        if (($op === 'createAbsence' && ($s['user_id'] === null || Util::bin($r->body->user_id) !== $s['user_id'])) || (in_array($op, self::PLATFORM_WRITES, true) && !$platform)) { throw new ApiError(403, 'permission_denied', [], 'portal_self_only'); }
         $t = $this->db->one('SELECT * FROM tenants WHERE tenant_id=?' . ($r->method === 'GET' ? '' : ' FOR UPDATE'), [$tenant]);
         // Empresa eliminada (o inexistente): no existe. Archivada o inactiva solo la alcanza superadmin, como en el panel.
         if (!$t || $t['deleted_at'] !== null) { throw new ApiError(404, 'resource_not_found'); }

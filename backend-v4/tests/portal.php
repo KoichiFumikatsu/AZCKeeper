@@ -225,6 +225,146 @@ function portalEffectivePlansTests(Database $db): void
     echo 'PASS portal effective plans batch (' . ($GLOBALS['checks'] - $before) . ' assertions; ' . $pairs . " paired requests)\n";
 }
 
+// Administracion de planes desde el Portal (decision del dueno 2026-11-17): el equipo interno de la plataforma decide que
+// ve cada cliente segun el plan que pago. Lecturas con el permiso del panel; escrituras por el Portal solo superadmin.
+function portalPlanAdminTests(Database $db): void
+{
+    $before = $GLOBALS['checks'];
+    $o = accessOrg($db); $tenant = $o['tenant']; $tid = Util::id($tenant);
+    $foreign = secondTenant($db); $foreignTid = Util::id($foreign['tenant_id']);
+    $platformId = Util::bin(Keeper\AdminAuth::PLATFORM);
+    accessResetPreloginQuota();
+    // Cliente con lo que su rol puede tener de planes (planes.asignar): empresas.gestionar es solo de plataforma y el
+    // trigger role_permissions_platform_insert no deja ponerlo en un rol de cliente.
+    $accounts = ['platform' => sharedPlatform($db), 'client' => accessAccount($db, $o, 'zafra', ['planes.asignar', 'usuarios.ver', 'reportes.ver', 'empresas.ver'], AccessScope::all()),
+        'plain' => accessAccount($db, $o, 'juan', ['usuarios.ver'], AccessScope::all())];
+    foreach (['zafra', 'juan'] as $key) { $db->run('UPDATE users SET portal_login_enabled=TRUE WHERE tenant_id=? AND id=?', [$tenant, $o[$key]['id']]); }
+    $tokens = [];
+    foreach ($accounts as $who => $a) { $tokens[$who] = expect(portalLogin($a['email'], $a['password']), 200, 'plan admin login ' . $who)['access_token']; }
+    $in = ['x-tenant-id' => $tid];
+    $pairs = 0;
+    // Lecturas por las dos puertas con la misma cuenta: mismo estado; con 200 la misma respuesta.
+    $both = function (string $who, string $path, int $status, string $label, array $headers = []) use ($accounts, $tokens, &$pairs): array {
+        $portal = expect(portalRequest('GET', $path, null, $tokens[$who], $headers), $status, 'portal ' . $label);
+        $panel = expect(adminRequest($accounts[$who], 'GET', $path, null, $headers), $status, 'panel ' . $label);
+        check($status === 200 ? $portal === $panel : [$portal['code'], $portal['detail'] ?? null] === [$panel['code'], $panel['detail'] ?? null], 'portal answers like the panel: ' . $label);
+        $pairs++;
+        return $portal;
+    };
+    // Ninguna respuesta lleva secretos (contrasenas, tokens, hashes, claves).
+    $keys = function (mixed $v) use (&$keys): array { $out = []; foreach (is_array($v) ? $v : [] as $k => $x) { if (is_string($k)) { $out[] = $k; } array_push($out, ...$keys($x)); } return $out; };
+    $clean = fn (array $body, string $label) => check(preg_grep('/pass|secret|token|hash|csrf|cookie|key/i', $keys($body)) === [], 'no secrets in ' . $label);
+    $reads = ['features' => '/features', 'plans' => '/person-plans', 'available' => '/person-plans/available', 'client features' => '/tenants/' . $tid . '/features', 'plan usage' => '/tenants/' . $tid . '/plan-usage'];
+
+    // Superadmin: las cinco lecturas, iguales a las del panel.
+    $seen = [];
+    foreach ($reads as $name => $path) { $seen[$name] = $both('platform', $path, 200, 'platform ' . $name, $in); $clean($seen[$name], 'read ' . $name); }
+    $personCodes = array_values(array_filter(Features::codes(), fn ($c) => Features::CATALOG[$c]['level'] === 'person')); sort($personCodes);
+    $full = array_values(array_filter($seen['plans']['data'], fn ($p) => $p['name'] === Keeper\PersonPlans::FULL_PLAN))[0];
+    check(array_column($seen['features']['data'], 'code') === Features::codes(), 'portal lists the function catalog');
+    // Plan por defecto (decision del dueno: «plan completo y luego se va acotando»): Completo, con todo lo de persona.
+    check($full['features'] === $personCodes && $full['active'] && $seen['client features']['default_plan_id'] === $full['id'], 'the client default is Completo, with every person-level function');
+    $db->run("DELETE FROM tenant_features WHERE tenant_id=? AND feature_code='borrado'", [$tenant]);
+    $noOwn = expect(portalRequest('GET', '/users/effective-plans?user_ids=' . Util::id($o['bl1']['id']), null, $tokens['platform'], $in), 200, 'person without own plan')['data'][0];
+    check($noOwn['plan_id'] === $full['id'] && $noOwn['functions'] === array_values(array_diff($personCodes, ['borrado'])), 'a person without own plan gets every person-level function the client contracted');
+
+    // Superadmin escribe por el Portal; cada escritura queda auditada como en el panel (canal portal) y sin secretos.
+    $audit = fn (string $t, string $action, string $resource) => $db->one('SELECT action,resource_type,changed_fields,outcome,actor_id,channel FROM audit_log WHERE tenant_id=? AND action=? AND resource_id=? ORDER BY at DESC,id DESC LIMIT 1', [$t, $action, $resource]);
+    $sameAudit = function (?array $portal, ?array $panel, string $label): void {
+        $strip = fn (?array $r) => array_diff_key((array) $r, ['channel' => 1]);
+        check($portal !== null && $panel !== null && $portal['channel'] === 'portal' && $panel['channel'] === null && $portal['outcome'] === 'allowed' && $strip($portal) === $strip($panel), 'portal write audited like the panel: ' . $label);
+    };
+    $name = 'Portal plan ' . substr(Util::uuid(), 0, 8);
+    $created = expect(portalRequest('POST', '/person-plans', ['name' => $name, 'badge_label' => 'Portal', 'features' => ['productividad', 'usb'], 'active' => true], $tokens['platform']), 201, 'platform creates a plan through the portal');
+    $other = expect(adminRequest($accounts['platform'], 'POST', '/person-plans', ['name' => $name . ' panel', 'badge_label' => 'Panel', 'features' => ['productividad'], 'active' => true]), 201, 'platform creates a plan in the panel');
+    check($created['features'] === ['productividad', 'usb'] && $created['people'] === 0 && $created['version'] === 1, 'plan created through the portal');
+    check(in_array($created['id'], array_column(expect(adminRequest($accounts['platform'], 'GET', '/person-plans'), 200, 'panel plans')['data'], 'id'), true), 'the panel sees the plan created in the portal');
+    $sameAudit($audit($platformId, 'createPersonPlan', Util::bin($created['id'])), $audit($platformId, 'createPersonPlan', Util::bin($other['id'])), 'createPersonPlan');
+    $body = ['name' => $name, 'badge_label' => 'Portal', 'features' => ['presencia', 'productividad', 'usb'], 'active' => true];
+    expect(portalRequest('PATCH', '/person-plans/' . $created['id'], $body, $tokens['platform']), 428, 'editing a plan needs If-Match in the portal too');
+    $edited = expect(portalRequest('PATCH', '/person-plans/' . $created['id'], $body, $tokens['platform'], ['if-match' => '"1"']), 200, 'platform edits a plan through the portal');
+    check($edited['features'] === ['presencia', 'productividad', 'usb'] && $edited['version'] === 2, 'plan edited through the portal');
+    $portalPatch = $audit($platformId, 'patchPersonPlan', Util::bin($created['id']));
+    expect(portalRequest('PATCH', '/person-plans/' . $created['id'], $body, $tokens['platform'], ['if-match' => '"1"']), 412, 'stale If-Match in the portal');
+    $edited = expect(adminRequest($accounts['platform'], 'PATCH', '/person-plans/' . $created['id'], $body, ['if-match' => '"2"']), 200, 'platform edits the plan in the panel');
+    $sameAudit($portalPatch, $audit($platformId, 'patchPersonPlan', Util::bin($created['id'])), 'patchPersonPlan');
+    $narrow = array_values(array_diff($seen['client features']['features'], ['usb']));
+    $features = ['package_id' => $seen['client features']['package_id'], 'features' => $narrow, 'default_plan_id' => $created['id']];
+    $put = expect(portalRequest('PUT', '/tenants/' . $tid . '/features', $features, $tokens['platform']), 200, 'platform changes the client functions through the portal');
+    check($put['features'] === $narrow && $put['default_plan_id'] === $created['id'], 'client functions and default plan changed through the portal');
+    $portalPut = $audit($tenant, 'putTenantFeatures', $tenant);
+    expect(adminRequest($accounts['platform'], 'PUT', '/tenants/' . $tid . '/features', $features, $in), 200, 'platform changes the client functions in the panel');
+    $sameAudit($portalPut, $audit($tenant, 'putTenantFeatures', $tenant), 'putTenantFeatures');
+    $person = expect(portalRequest('GET', '/users/' . Util::id($o['ag808']['id']), null, $tokens['platform'], $in), 200, 'person through the portal');
+    $assigned = expect(portalRequest('PUT', '/users/' . $person['id'] . '/plan', ['plan_id' => $full['id']], $tokens['platform'], $in + ['if-match' => '"' . $person['version'] . '"']), 200, 'platform assigns a person plan through the portal');
+    check($assigned['plan_id'] === $full['id'], 'person plan assigned through the portal');
+    $portalAssign = $audit($tenant, 'setUserPlan', $o['ag808']['id']);
+    $assigned = expect(adminRequest($accounts['platform'], 'PUT', '/users/' . $person['id'] . '/plan', ['plan_id' => $full['id']], $in + ['if-match' => '"' . $assigned['version'] . '"']), 200, 'platform assigns the person plan in the panel');
+    $sameAudit($portalAssign, $audit($tenant, 'setUserPlan', $o['ag808']['id']), 'setUserPlan');
+    foreach (['created plan' => $created, 'edited plan' => $edited, 'client functions' => $put, 'assigned plan' => $assigned] as $label => $response) { $clean($response, $label); }
+    $usage = $both('platform', $reads['plan usage'], 200, 'usage after the changes', $in);
+    check($usage['default_plan_id'] === $created['id'] && in_array($full['id'], array_column($usage['data'], 'plan_id'), true), 'usage follows the new default and the assigned plan');
+    $after = array_column(expect(portalRequest('GET', '/users/effective-plans?user_ids=' . $person['id'] . ',' . Util::id($o['bl1']['id']), null, $tokens['platform'], $in), 200, 'effective plans after the changes')['data'], 'functions', 'user_id');
+    check($after[$person['id']] === array_values(array_diff($personCodes, ['usb'])) && $after[Util::id($o['bl1']['id'])] === ['presencia', 'productividad'], 'effective plans follow the plans changed through the portal');
+
+    // Cuenta del cliente con planes.asignar: toda escritura de planes por el Portal es 403 portal_self_only (tambien su
+    // propio plan) y no cambia nada; en el panel sigue como antes (asigna planes; catalogo y funciones, solo plataforma).
+    $zafra = expect(adminRequest($accounts['client'], 'GET', '/users/' . Util::id($o['zafra']['id'])), 200, 'client own person');
+    $writes = ['create plan' => ['POST', '/person-plans', ['name' => 'Cliente ' . substr(Util::uuid(), 0, 8), 'badge_label' => 'X', 'features' => ['productividad'], 'active' => true], []],
+        'edit plan' => ['PATCH', '/person-plans/' . $created['id'], $body, ['if-match' => '"' . $edited['version'] . '"']],
+        'client functions' => ['PUT', '/tenants/' . $tid . '/features', ['package_id' => null, 'features' => Features::codes(), 'default_plan_id' => $full['id']], []],
+        'person plan' => ['PUT', '/users/' . $person['id'] . '/plan', ['plan_id' => null], ['if-match' => '"' . $assigned['version'] . '"']],
+        'own plan' => ['PUT', '/users/' . $zafra['id'] . '/plan', ['plan_id' => $full['id']], ['if-match' => '"' . $zafra['version'] . '"']]];
+    $state = fn () => [$db->run('SELECT * FROM person_plans WHERE tenant_id=? ORDER BY id', [$platformId])->fetchAll(), $db->run('SELECT * FROM person_plan_items WHERE tenant_id=? ORDER BY plan_id,feature_code', [$platformId])->fetchAll(),
+        $db->run('SELECT * FROM tenant_features WHERE tenant_id=? ORDER BY feature_code', [$tenant])->fetchAll(), $db->run('SELECT id,plan_id,version FROM users WHERE tenant_id=? ORDER BY id', [$tenant])->fetchAll(),
+        $db->one('SELECT default_plan_id,feature_package_id,version FROM tenants WHERE tenant_id=?', [$tenant]), $db->one('SELECT COUNT(*) n FROM audit_log')['n']];
+    $snapshot = $state();
+    foreach ($writes as $label => [$method, $path, $payload, $headers]) {
+        $r = portalRequest($method, $path, $payload, $tokens['client'], $headers);
+        check($r[0] === 403 && $r[1]['code'] === 'permission_denied' && ($r[1]['detail'] ?? null) === 'portal_self_only', 'client account cannot write plans through the portal: ' . $label);
+    }
+    check($state() === $snapshot, 'denied portal writes change nothing');
+    foreach (['create plan', 'edit plan', 'client functions'] as $label) {
+        [$method, $path, $payload, $headers] = $writes[$label];
+        $r = adminRequest($accounts['client'], $method, $path, $payload, $headers);
+        check($r[0] === 403 && $r[1]['code'] === 'permission_denied' && !isset($r[1]['detail']), 'panel keeps platform-only plan writes: ' . $label);
+    }
+    check(expect(adminRequest($accounts['client'], 'PUT', $writes['person plan'][1], ['plan_id' => null], $writes['person plan'][3]), 200, 'client assigns a plan in the panel')['plan_id'] === null, 'the panel still lets planes.asignar assign plans');
+    // Sus lecturas: las mismas del panel (la lista de planes asignables con planes.asignar; lo demas es de plataforma).
+    foreach (['features', 'plans', 'client features', 'plan usage'] as $name) {
+        check($both('client', $reads[$name], 403, 'client ' . $name)['code'] === 'permission_denied', 'client reads follow the panel: ' . $name);
+    }
+    $available = $both('client', $reads['available'], 200, 'client available plans');
+    check(in_array($created['id'], array_column($available['data'], 'id'), true) && $available['default_plan_id'] === $created['id'], 'client reads the assignable plans');
+    $both('plain', $reads['available'], 403, 'available plans without planes.asignar');
+
+    // Otra empresa: 404 en la ruta o en X-Tenant-ID (antes que la negativa de escritura); la persona de otra empresa, 404.
+    foreach (['features' => '/tenants/' . $foreignTid . '/features', 'usage' => '/tenants/' . $foreignTid . '/plan-usage'] as $name => $path) { $both('client', $path, 404, 'client: ' . $name . ' of another tenant'); }
+    $both('client', $reads['available'], 404, 'client: foreign tenant header', ['x-tenant-id' => $foreignTid]);
+    expect(portalRequest('PUT', '/tenants/' . $foreignTid . '/features', $writes['client functions'][2], $tokens['client']), 404, 'client: change another tenant');
+    expect(portalRequest('PUT', $writes['own plan'][1], ['plan_id' => null], $tokens['client'], ['x-tenant-id' => $foreignTid, 'if-match' => '"1"']), 404, 'client: person plan with a foreign header');
+    expect(portalRequest('PUT', '/users/' . Util::id($foreign['id']) . '/plan', ['plan_id' => null], $tokens['platform'], $in + ['if-match' => '"1"']), 404, 'platform: person of another tenant');
+    expect(portalRequest('GET', $reads['client features'], null, $tokens['platform'], ['x-tenant-id' => $foreignTid]), 404, 'platform: route and header must agree');
+    expect(portalRequest('PUT', '/tenants/' . Util::uuid() . '/features', $features, $tokens['platform']), 404, 'platform: unknown tenant');
+    $both('platform', '/tenants/' . $foreignTid . '/features', 200, 'platform reads tenant B', ['x-tenant-id' => $foreignTid]);
+
+    // Solo lo pedido: los paquetes de funciones siguen cerrados en el Portal.
+    foreach ([['GET', '/feature-packages'], ['POST', '/feature-packages'], ['PATCH', '/feature-packages/' . Util::uuid()]] as [$method, $path]) {
+        check(portalRequest($method, $path, null, $tokens['platform'])[0] === 404, "portal keeps $method $path closed");
+    }
+    // CORS: la consulta previa del navegador admite PUT y PATCH con If-Match (las escrituras exigen If-Match).
+    $origin = 'https://planes-' . substr(Util::uuid(), 0, 8) . '.example.test';
+    $db->run('INSERT INTO portal_origins (tenant_id,id,origin) VALUES (?,?,?)', [$platformId, Util::bin(Util::uuid()), $origin]);
+    foreach (['PATCH' => '/person-plans/' . $created['id'], 'PUT' => '/users/' . $person['id'] . '/plan'] as $method => $path) {
+        $pre = portalRequest('OPTIONS', $path, null, null, ['origin' => $origin, 'access-control-request-method' => $method, 'access-control-request-headers' => 'authorization, content-type, if-match']);
+        $list = fn (string $h) => array_map('trim', explode(',', $pre[2][$h] ?? ''));
+        check($pre[0] === 204 && ($pre[2]['access-control-allow-origin'] ?? '') === $origin && in_array($method, $list('access-control-allow-methods'), true) && in_array('If-Match', $list('access-control-allow-headers'), true), "preflight allows $method with If-Match");
+    }
+    $db->run('DELETE FROM portal_origins WHERE origin=?', [$origin]);
+    expect(portalRequest('GET', '/person-plans'), 401, 'plan administration needs a portal token');
+    echo 'PASS portal plan administration (' . ($GLOBALS['checks'] - $before) . ' assertions; ' . $pairs . " paired reads)\n";
+}
+
 // Datos procesados (2026-11-14): puertas, cumplimiento, cobertura, controles de un equipo y clasificacion de apps salen
 // tambien por /portal/v1, con el mismo permiso, funcion y alcance del panel y sin reglas propias del Portal.
 function portalProcessedDataTests(Database $db): void
@@ -407,6 +547,7 @@ function portalTests(Database $db): void
 {
     portalEffectivePlanTests($db);
     portalEffectivePlansTests($db);
+    portalPlanAdminTests($db);
     portalProcessedDataTests($db);
     portalFirmFilterTests($db);
     $before = $GLOBALS['checks'];
@@ -517,7 +658,8 @@ function portalTests(Database $db): void
 
     // Lista blanca: lo demas es 404, incluso con token valido; el panel no atiende rutas del Portal.
     // 2026-11-14: el dueño pidió ver en el Portal todos los datos procesados; cumplimiento y clasificación de apps ya no son 404 (portalProcessedDataTests).
-    foreach ([['GET', '/data-sources'], ['GET', '/sync-runs'], ['GET', '/person-plans'], ['GET', '/person-plans/available'], ['GET', '/policies'], ['GET', '/roles'], ['GET', '/audit'], ['POST', '/devices/' . $devices['data'][0]['id'] . '/commands'], ['GET', '/auth/csrf'], ['PATCH', '/users/' . Util::id($o['coord2']['id'])], ['GET', '/client/policy']] as [$m, $p]) {
+    // 2026-11-17: la administración de planes tampoco (portalPlanAdminTests); los paquetes de funciones siguen cerrados.
+    foreach ([['GET', '/data-sources'], ['GET', '/sync-runs'], ['GET', '/feature-packages'], ['GET', '/policies'], ['GET', '/roles'], ['GET', '/audit'], ['POST', '/devices/' . $devices['data'][0]['id'] . '/commands'], ['GET', '/auth/csrf'], ['PATCH', '/users/' . Util::id($o['coord2']['id'])], ['GET', '/client/policy']] as [$m, $p]) {
         check(portalRequest($m, $p, null, $tok)[0] === 404, "portal hides $m $p");
     }
     check(request('POST', '/portal/v1/login', ['email' => $team['email'], 'password' => $team['password']])[0] === 404, 'portal session not served under /v1');
