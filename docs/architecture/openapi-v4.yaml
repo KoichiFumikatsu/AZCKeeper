@@ -22214,6 +22214,14 @@ components:
               code:
                 type: string
                 maxLength: 80
+              label:
+                description: 'Nombre legible del permiso (catálogo permissions.label). 2026-11-17, Koichi: el Portal muestra los permisos de forma entendible.'
+                type: string
+                maxLength: 255
+              resource:
+                description: Grupo del permiso (permissions.resource), para listarlos agrupados.
+                type: string
+                maxLength: 60
               scopes:
                 type: array
                 maxItems: 5

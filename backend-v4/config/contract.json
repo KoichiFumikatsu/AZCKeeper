@@ -1,5 +1,5 @@
 {
-  "source_sha256": "43546ef12f04d317c2a049cb55e97c17cc153efa2a92d2535481e37afc17fede",
+  "source_sha256": "878e71a1567ec10f16ca8106c75408feccc817f8b8d4837cf1335e34391db559",
   "paths": {
     "/me": {
       "get": {
@@ -33794,6 +33794,16 @@
               "code": {
                 "type": "string",
                 "maxLength": 80
+              },
+              "label": {
+                "description": "Nombre legible del permiso (catálogo permissions.label). 2026-11-17, Koichi: el Portal muestra los permisos de forma entendible.",
+                "type": "string",
+                "maxLength": 255
+              },
+              "resource": {
+                "description": "Grupo del permiso (permissions.resource), para listarlos agrupados.",
+                "type": "string",
+                "maxLength": 60
               },
               "scopes": {
                 "type": "array",

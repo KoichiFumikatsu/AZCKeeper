@@ -703,7 +703,8 @@ final class AdminApi
     private function myAccess(): array
     {
         if ($this->c['platform']) {
-            $rows=array_map(fn($x)=>['code'=>$x['code'],'scopes'=>['tenant']],$this->db->run('SELECT code FROM permissions ORDER BY code')->fetchAll());
+            // Nombre legible y grupo de cada permiso (2026-11-17): el Portal los lista de forma entendible, sin codigos.
+            $rows=array_map(fn($x)=>['code'=>$x['code'],'label'=>$x['label'],'resource'=>$x['resource'],'scopes'=>['tenant']],$this->db->run('SELECT code,label,resource FROM permissions ORDER BY code')->fetchAll());
             return self::response(['platform'=>true,'supervisor_home'=>true,'features'=>Features::enabled($this->db,$this->tenant),'permissions'=>$rows]);
         }
         $grant=AccessGrants::forContext($this->db,$this->c);
@@ -712,7 +713,8 @@ final class AdminApi
         $features=Features::enabled($this->db,$this->tenant);
         $codes=array_values(array_filter($codes,function ($code) use ($features) { $f=Features::forOperation('',$code); return $f===null || in_array($f,$features,true); }));
         $supervisor=($this->c['user_id']??null)!==null && (bool)$this->db->one("SELECT r.id FROM users r JOIN users m ON m.tenant_id=r.tenant_id AND m.id=r.reports_to_user_id AND m.status='active' WHERE r.tenant_id=? AND r.status='active' AND m.id=? LIMIT 1",[$this->tenant,$this->c['user_id']]);
-        return self::response(['platform'=>false,'supervisor_home'=>$supervisor,'features'=>$features,'permissions'=>array_map(fn($code)=>['code'=>$code,'scopes'=>[$kind]],$codes)]);
+        $catalog=$codes===[]?[]:array_column($this->db->run('SELECT code,label,resource FROM permissions WHERE code IN ('.implode(',',array_fill(0,count($codes),'?')).')',$codes)->fetchAll(),null,'code');
+        return self::response(['platform'=>false,'supervisor_home'=>$supervisor,'features'=>$features,'permissions'=>array_map(fn($code)=>['code'=>$code]+(isset($catalog[$code])?['label'=>$catalog[$code]['label'],'resource'=>$catalog[$code]['resource']]:[])+['scopes'=>[$kind]],$codes)]);
     }
     /** Quien soy (panel y Portal): persona, rol, alcance, funciones de la empresa, permisos efectivos y empresa con su marca. */
     private function me(): array

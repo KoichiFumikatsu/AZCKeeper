@@ -587,6 +587,9 @@ function portalTests(Database $db): void
     check(in_array('usuarios.ver', $me['permissions'], true) && in_array('presencia', $me['features'], true), 'me reports permissions and functions');
     $access = expect(portalRequest('GET', '/me/access', null, $tok), 200, 'portal my access');
     check(array_column($access['permissions'], 'scopes', 'code')['usuarios.ver'] === ['team'], 'my access through the portal');
+    // 2026-11-17 (Koichi): cada permiso trae su nombre legible y su grupo del catalogo, para listarlos sin codigos.
+    $labels = array_column($db->run('SELECT code,label,resource FROM permissions')->fetchAll(), null, 'code');
+    check($access['permissions'] !== [] && array_reduce($access['permissions'], fn ($ok, $p) => $ok && $p['label'] === $labels[$p['code']]['label'] && $p['resource'] === $labels[$p['code']]['resource'], true), 'my access carries each permission label and group');
 
     // Mismo alcance que el panel, mismos 404 fuera de el.
     $ids = fn (array $r) => (function ($x) { sort($x); return $x; })(array_column($r['data'], 'id'));
