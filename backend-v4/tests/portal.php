@@ -123,6 +123,108 @@ function portalEffectivePlanTests(Database $db): void
     echo 'PASS portal effective plan (' . ($GLOBALS['checks'] - $before) . ' assertions; ' . $cases . " paired cases)\n";
 }
 
+// Plan efectivo de varias personas (2026-11-17): una peticion por pagina de personas en lugar de una por persona (el
+// limite de la cuenta es de 120 por minuto). Cada persona sale igual que en GET /users/{id}/effective-plan.
+function portalEffectivePlansTests(Database $db): void
+{
+    $before = $GLOBALS['checks'];
+    $o = accessOrg($db); $tenant = $o['tenant']; $tid = Util::id($tenant);
+    $foreign = secondTenant($db); $foreignTid = Util::id($foreign['tenant_id']);
+    $platformId = Util::bin(Keeper\AdminAuth::PLATFORM);
+    accessResetPreloginQuota();
+    $accounts = ['all' => accessAccount($db, $o, 'zafra', ['reportes.ver'], AccessScope::all()), 'team' => accessAccount($db, $o, 'coord2', ['reportes.ver'], new AccessScope('team')),
+        'own' => accessAccount($db, $o, 'agTorre', ['reportes.ver'], AccessScope::own()), 'denied' => accessAccount($db, $o, 'juan', ['usuarios.ver'], AccessScope::all()), 'platform' => sharedPlatform($db)];
+    foreach (['zafra', 'coord2', 'agTorre', 'juan'] as $key) { $db->run('UPDATE users SET portal_login_enabled=TRUE WHERE tenant_id=? AND id=?', [$tenant, $o[$key]['id']]); }
+    $tokens = [];
+    foreach ($accounts as $who => $a) { $tokens[$who] = expect(portalLogin($a['email'], $a['password']), 200, 'effective plans login ' . $who)['access_token']; }
+    $v = new Validator(); $op = $v->contract['paths']['/users/effective-plans']['get']; $single = $v->contract['paths']['/users/{id}/effective-plan']['get'];
+    check($op['operationId'] === 'listUserEffectivePlans' && $op['x-permission'] === $single['x-permission'] && $op['security'] === $single['security'], 'batch uses the permission and doors of the single read');
+
+    // Plan propio (productividad+usb, el cliente no compro usb), plan por defecto propio de la prueba y una persona inactiva.
+    $plan = function (string $name, array $functions) use ($db, $platformId): string {
+        $id = Util::bin(Util::uuid());
+        $db->run('INSERT INTO person_plans (tenant_id,id,name) VALUES (?,?,?)', [$platformId, $id, $name . ' ' . substr(Util::uuid(), 0, 8)]);
+        foreach ($functions as $f) { $db->run('INSERT INTO person_plan_items (tenant_id,plan_id,feature_code) VALUES (?,?,?)', [$platformId, $id, $f]); }
+        return $id;
+    };
+    $default = $plan('Lote por defecto', ['presencia', 'productividad']); $own = $plan('Lote propio', ['productividad', 'usb']);
+    $db->run('UPDATE tenants SET default_plan_tenant_id=?,default_plan_id=? WHERE tenant_id=?', [$platformId, $default, $tenant]);
+    $db->run('UPDATE users SET plan_tenant_id=?,plan_id=? WHERE tenant_id=? AND id IN (?,?)', [$platformId, $own, $tenant, $o['agTorre']['id'], $o['bl2']['id']]);
+    $db->run("UPDATE users SET status='inactive' WHERE tenant_id=? AND id=?", [$tenant, $o['bl1']['id']]);
+    $db->run("DELETE FROM tenant_features WHERE tenant_id=? AND feature_code='usb'", [$tenant]);
+
+    $batch = fn (array $ids) => '/users/effective-plans?user_ids=' . implode(',', array_map(fn ($id) => Util::id($id), $ids));
+    $pairs = 0;
+    // Las dos puertas con la misma cuenta; con 200 cada persona igual a su lectura individual (y en el orden pedido).
+    $both = function (string $who, string $path, int $status, string $label, array $headers = []) use ($accounts, $tokens, $v, $op, &$pairs): array {
+        $portal = portalRequest('GET', $path, null, $tokens[$who], $headers); $panel = adminRequest($accounts[$who], 'GET', $path, null, $headers);
+        $a = expect($portal, $status, 'portal ' . $label); $b = expect($panel, $status, 'panel ' . $label);
+        if ($status === 200) { $v->check($op['responses']['200']['content']['application/json']['schema'], json_decode($portal[3])); }
+        check($status === 200 ? $a === $b : [$a['code'], $a['detail'] ?? null] === [$b['code'], $b['detail'] ?? null] && !isset($a['data']) && !isset($b['data']), 'batch answers like the panel: ' . $label);
+        $pairs++;
+        return $a;
+    };
+    $singles = function (string $who, array $ids, array $data, string $label, array $headers = []) use ($tokens): void {
+        $want = [];
+        foreach ($ids as $id) { $want[Util::id($id)] ??= ['user_id' => Util::id($id)] + expect(portalRequest('GET', '/users/' . Util::id($id) . '/effective-plan', null, $tokens[$who], $headers), 200, 'single read ' . $label); }
+        check($data === array_values($want), 'batch = one single read per person, in the order asked: ' . $label);
+    };
+    $people = array_map(fn ($key) => $o[$key]['id'], ['jur808', 'base', 'zafra', 'bl1', 'bl2', 'juan', 'ag808', 'agTorre', 'coord2']);
+    $asked = [...$people, $o['zafra']['id']]; // un id repetido cuenta una vez
+    $all = $both('all', $batch($asked), 200, 'whole company')['data'];
+    $singles('all', $asked, $all, 'whole company');
+    $byId = array_column($all, null, 'user_id');
+    check($byId[Util::id($o['agTorre']['id'])]['functions'] === ['productividad'] && $byId[Util::id($o['zafra']['id'])]['functions'] === ['presencia', 'productividad'], 'own plan and client default, limited to what the client bought');
+    check($byId[Util::id($o['bl1']['id'])]['plan_id'] === Util::id($default) && $byId[Util::id($o['bl1']['id'])]['functions'] === [], 'inactive person keeps the plan without functions');
+    check(count($all) === 9 && array_column($all, 'user_id') === array_map(fn ($id) => Util::id($id), $people), 'one entry per person, in the order asked');
+
+    // Alcance: el equipo de coord2 (coord2, ag808, jur808); propio. Alguien de fuera en la lista: 404 para toda la peticion.
+    $team = [$o['ag808']['id'], $o['coord2']['id'], $o['jur808']['id']];
+    $singles('team', $team, $both('team', $batch($team), 200, 'team')['data'], 'team');
+    $both('team', $batch([...$team, $o['zafra']['id']]), 404, 'team plus someone outside');
+    $singles('own', [$o['agTorre']['id']], $both('own', $batch([$o['agTorre']['id']]), 200, 'self')['data'], 'self');
+    $both('own', $batch([$o['agTorre']['id'], $o['ag808']['id']]), 404, 'self plus someone else');
+    check($both('denied', $batch([$o['juan']['id']]), 403, 'role without reportes.ver')['code'] === 'permission_denied', 'batch needs the permission of the single read');
+
+    // Otra empresa: su persona en la lista, X-Tenant-ID o ?tenant= ajenos, o una persona inexistente: 404.
+    $both('all', $batch([$o['zafra']['id'], $foreign['id']]), 404, 'person of another tenant');
+    $both('all', $batch([$o['zafra']['id']]), 404, 'foreign tenant header', ['x-tenant-id' => $foreignTid]);
+    $both('all', $batch([$o['zafra']['id']]) . '&tenant=' . $foreignTid, 404, 'foreign tenant query');
+    $both('all', $batch([$o['zafra']['id'], Util::bin(Util::uuid())]), 404, 'unknown person');
+    $both('platform', $batch([$o['zafra']['id'], $foreign['id']]), 404, 'platform: person of the other tenant', ['x-tenant-id' => $tid]);
+    $singles('platform', [$foreign['id']], $both('platform', $batch([$foreign['id']]), 200, 'platform in tenant B', ['x-tenant-id' => $foreignTid])['data'], 'platform in tenant B', ['x-tenant-id' => $foreignTid]);
+    $singles('platform', $team, $both('platform', $batch($team), 200, 'platform in tenant A', ['x-tenant-id' => $tid])['data'], 'platform in tenant A', ['x-tenant-id' => $tid]);
+    foreach (['', 'no-es-uuid', Util::uuid() . ',', Util::uuid() . ',,' . Util::uuid()] as $bad) {
+        check($both('all', '/users/effective-plans?user_ids=' . rawurlencode($bad), 422, 'malformed user_ids')['code'] === 'validation_failed', 'user_ids must be uuids separated by commas');
+    }
+    check($both('all', '/users/effective-plans', 422, 'without user_ids')['code'] === 'validation_failed', 'user_ids is required');
+
+    // Una peticion para 100 personas (una pagina completa del listado): igual a 100 lecturas individuales.
+    $hundred = [];
+    for ($n = 0; $n < 100; $n++) {
+        $id = Util::bin(Util::uuid()); $hundred[] = $id; $b = $o['base'];
+        $db->run('INSERT INTO users (tenant_id,id,display_name,firm_id,site_id,area_id,position_id,schedule_id,status,plan_tenant_id,plan_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+            [$tenant, $id, 'Lote ' . $n, $b['firm_id'], $b['site_id'], $b['area_id'], $b['position_id'], $b['schedule_id'], $n % 10 === 9 ? 'inactive' : 'active', $n % 3 === 0 ? $platformId : null, $n % 3 === 0 ? $own : null]);
+    }
+    $portalHundred = portalRequest('GET', $batch($hundred), null, $tokens['all']);
+    $page = expect($portalHundred, 200, 'one request for 100 people')['data'];
+    check(count($page) === 100 && $page === expect(adminRequest($accounts['all'], 'GET', $batch($hundred)), 200, 'panel 100 people')['data'], '100 people in one request, the same in both doors');
+    $singles('all', $hundred, $page, '100 people');
+
+    // Solo lectura: no ejecuta recompilaciones pendientes. Sin token, 401.
+    Keeper\PersonPlans::markRecompile($db, $tenant);
+    $pending = $db->one('SELECT * FROM admin_policy_recompiles WHERE tenant_id=?', [$tenant]);
+    $both('all', $batch($team), 200, 'read with pending policies');
+    check($pending === $db->one('SELECT * FROM admin_policy_recompiles WHERE tenant_id=?', [$tenant]), 'batch leaves pending compilation untouched');
+    $db->run('DELETE FROM admin_policy_recompiles WHERE tenant_id=?', [$tenant]);
+    expect(portalRequest('GET', $batch($team)), 401, 'batch requires portal authentication');
+    // Funcion no contratada (productividad cubre reportes.ver): la misma negativa que la lectura individual.
+    $db->run("DELETE FROM tenant_features WHERE tenant_id=? AND feature_code='productividad'", [$tenant]);
+    check(($both('all', $batch($team), 403, 'feature off')['detail'] ?? null) === 'feature_not_contracted:productividad'
+        && (portalRequest('GET', '/users/' . Util::id($o['zafra']['id']) . '/effective-plan', null, $tokens['all'])[1]['detail'] ?? null) === 'feature_not_contracted:productividad', 'feature gate equal to the single read');
+    echo 'PASS portal effective plans batch (' . ($GLOBALS['checks'] - $before) . ' assertions; ' . $pairs . " paired requests)\n";
+}
+
 // Datos procesados (2026-11-14): puertas, cumplimiento, cobertura, controles de un equipo y clasificacion de apps salen
 // tambien por /portal/v1, con el mismo permiso, funcion y alcance del panel y sin reglas propias del Portal.
 function portalProcessedDataTests(Database $db): void
@@ -304,6 +406,7 @@ function portalFirmFilterTests(Database $db): void
 function portalTests(Database $db): void
 {
     portalEffectivePlanTests($db);
+    portalEffectivePlansTests($db);
     portalProcessedDataTests($db);
     portalFirmFilterTests($db);
     $before = $GLOBALS['checks'];

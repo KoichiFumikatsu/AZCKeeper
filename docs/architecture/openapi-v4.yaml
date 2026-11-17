@@ -8034,6 +8034,113 @@ paths:
       - $ref: '#/components/parameters/From'
       - $ref: '#/components/parameters/To'
       x-permission: reportes.ver
+  /users/effective-plans:
+    get:
+      tags:
+      - admin
+      operationId: listUserEffectivePlans
+      summary: Plan efectivo de varias personas
+      description: Lo mismo que GET /users/{id}/effective-plan para cada persona de user_ids, en una sola petición (una por
+        página de personas en lugar de una por persona). Mismo permiso, función y alcance; si alguna persona está fuera
+        del alcance, es de otro cliente o no existe, 404 para toda la petición, como el filtro user_id de los listados.
+        Un id repetido cuenta una vez; data sale en el orden pedido. La lectura no ejecuta recompilaciones pendientes.
+      security:
+      - portalBearer: []
+      - adminSession: []
+      x-tenant-boundary: Tenant validado contra sesión y alcance de rol.
+      x-permission: reportes.ver
+      responses:
+        '200':
+          description: Plan efectivo y funciones de cada persona pedida; sin plan, identificador y nombre nulos y funciones vacías.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            X-RateLimit-Scope:
+              $ref: '#/components/headers/X-RateLimit-Scope'
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                - data
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required:
+                      - user_id
+                      - plan_id
+                      - name
+                      - functions
+                      - function_details
+                      properties:
+                        user_id:
+                          type: string
+                          format: uuid
+                        plan_id:
+                          oneOf:
+                          - type: string
+                            format: uuid
+                          - type: 'null'
+                        name:
+                          oneOf:
+                          - type: string
+                          - type: 'null'
+                        functions:
+                          type: array
+                          items:
+                            type: string
+                        function_details:
+                          description: Las mismas funciones de functions, en el mismo orden, con su nombre legible del catalogo.
+                          type: array
+                          items:
+                            type: object
+                            additionalProperties: false
+                            required: [code, name]
+                            properties:
+                              code: {type: string}
+                              name: {type: string}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      parameters:
+      - $ref: '#/components/parameters/Tenant'
+      - name: user_ids
+        in: query
+        required: true
+        description: Ids de las personas separados por coma (uuid,uuid,...), en un solo parámetro. Sin tope propio; lo acota
+          el largo de URL que acepte el servidor web.
+        schema:
+          type: string
+          pattern: ^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}(,[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})*$
+      - name: tenant
+        in: query
+        required: false
+        schema:
+          type: string
+          format: uuid
   /users/{id}/effective-plan:
     get:
       tags:

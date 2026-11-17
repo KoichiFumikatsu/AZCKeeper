@@ -186,7 +186,7 @@ final class AdminApi
             'listSuspiciousApps','createSuspiciousApp','getSuspiciousApp','putSuspiciousApp','deleteSuspiciousApp','reviewDualJobAlert','reviewSuspiciousDetection','listDualJobAlerts','listSuspiciousDetections','listComplianceSignals',
             'listInstallCoverage','putInstallCoverage','listClientLogs','getServerHealth','getPanelSettings','putPanelSettings'=>(new OperationsApi($this->db,$this->c,$this->access,$this->r))->dispatch($op,$id,$b),
             'getAdminDashboard','getAppsReport','getPresenceReport','getUserActivity','getUserPolicies','getPeopleReport'=>(new ActivityReports($this->db,$this->c,$this->access))->dispatch($op,$id),
-            'getUserEffectivePlan'=>$this->userEffectivePlan($id),
+            'getUserEffectivePlan'=>$this->userEffectivePlan($id), 'listUserEffectivePlans'=>$this->userEffectivePlans(),
             'issueMigrationAuthorization','validateMigrationAuthorization','getEscrowKey','persistDeviceEscrow','verifyDeviceEscrow','recoverDeviceEscrow','getDeviceMigration','setDeviceMigration'=>(new MigrationApi($this->db,$this->c,$this->access,$this->r))->dispatch($op,$id,$b),
             'listTenants','createTenant','getTenant','patchTenant','setRbacGate'=>$this->tenants($op,$b), 'uploadTenantLogo'=>$this->tenantLogo($b),
             'provisionTenant'=>$this->provisionTenant($b), 'listRoleTemplates'=>$this->roleTemplates(),
@@ -443,9 +443,38 @@ final class AdminApi
         $this->access->user($id);
         $plan=PersonPlans::effectivePlan($this->db,$this->tenant,$id);
         $row=$plan===null?null:$this->db->one('SELECT id,name FROM person_plans WHERE tenant_id=? AND id=?',[Util::bin(AdminAuth::PLATFORM),$plan]);
-        return self::response(['plan_id'=>$row?Util::id($row['id']):null,'name'=>$row['name']??null,'functions'=>$functions=PersonPlans::functions($this->db,$this->tenant,$id),
+        return self::response(self::effectivePlanDto($row,PersonPlans::functions($this->db,$this->tenant,$id)));
+    }
+    /** Plan efectivo de una persona: el plan (id y nombre, o null) y sus funciones. */
+    private static function effectivePlanDto(?array $plan,array $functions): array
+    {
+        return ['plan_id'=>$plan?Util::id($plan['id']):null,'name'=>$plan['name']??null,'functions'=>$functions,
             // Nombre legible de cada funcion (el Portal no muestra codigos internos).
-            'function_details'=>array_map(fn(string $f)=>['code'=>$f,'name'=>Features::CATALOG[$f]['name']??$f],$functions)]);
+            'function_details'=>array_map(fn(string $f)=>['code'=>$f,'name'=>Features::CATALOG[$f]['name']??$f],$functions)];
+    }
+    /**
+     * Plan efectivo de varias personas en una peticion (user_ids separados por coma): para cada una, lo mismo que
+     * getUserEffectivePlan, con el mismo permiso y alcance, en tres consultas para todas (personas, nombres y funciones).
+     * Alguna fuera del alcance, de otro cliente o inexistente: 404, como el filtro user_id de los listados.
+     */
+    private function userEffectivePlans(): array
+    {
+        if (isset($_GET['tenant']) && Util::bin($_GET['tenant'])!==$this->tenant) { throw new ApiError(404,'resource_not_found'); }
+        $ids=[]; foreach (explode(',',strtolower($_GET['user_ids'])) as $raw) { $ids[$raw]=Util::bin($raw); } // repetidos: una vez, en el orden pedido
+        [$where,$args]=$this->access->usersSql('u');
+        $people=[];
+        foreach ($this->db->run('SELECT u.id,u.status,'.PersonPlans::effectiveSql('u').' plan_id FROM users u WHERE u.tenant_id=? AND u.id IN ('.implode(',',array_fill(0,count($ids),'?')).") AND $where",[$this->tenant,...array_values($ids),...$args])->fetchAll() as $u) { $people[bin2hex($u['id'])]=$u; }
+        if (count($people)!==count($ids)) { throw new ApiError(404,'resource_not_found'); }
+        $plans=array_values(array_filter(array_column($people,'plan_id'),fn($p)=>$p!==null));
+        $functions=PersonPlans::functionsByPlan($this->db,$this->tenant,$plans); $names=[];
+        if ($functions) {
+            foreach ($this->db->run('SELECT id,name FROM person_plans WHERE tenant_id=? AND id IN ('.implode(',',array_fill(0,count($functions),'?')).')',[Util::bin(AdminAuth::PLATFORM),...array_map('hex2bin',array_keys($functions))])->fetchAll() as $p) { $names[bin2hex($p['id'])]=$p; }
+        }
+        return self::response(['data'=>array_map(function(string $id) use ($people,$functions,$names): array {
+            $u=$people[bin2hex($id)]; $plan=$u['plan_id']===null?null:bin2hex($u['plan_id']);
+            // Persona inactiva: su plan, sin funciones (PersonPlans::functions).
+            return ['user_id'=>Util::id($id)]+self::effectivePlanDto($plan===null?null:($names[$plan]??null),$plan!==null && $u['status']==='active'?$functions[$plan]:[]);
+        },array_values($ids))]);
     }
     /** Plan propio de una persona (null = el por defecto de su cliente). */
     private function userPlan(string $id, object $b): array

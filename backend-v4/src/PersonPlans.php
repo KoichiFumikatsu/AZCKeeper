@@ -23,8 +23,25 @@ final class PersonPlans
         if (!$u || $u['status'] !== 'active') { return []; }
         $plan = self::effectivePlan($db, $tenant, $user);
         if ($plan === null) { return []; }
-        return array_column($db->run('SELECT i.feature_code FROM person_plan_items i JOIN tenant_features f ON f.tenant_id=? AND f.feature_code=i.feature_code
-            WHERE i.tenant_id=0x00000000000040008000000000000001 AND i.plan_id=? ORDER BY i.feature_code', [$tenant, $plan])->fetchAll(), 'feature_code');
+        return self::functionsByPlan($db, $tenant, [$plan])[bin2hex($plan)];
+    }
+
+    /**
+     * Funciones de varios planes en una sola consulta (plan ∩ lo que el cliente compro, por codigo): lo que functions()
+     * da a cada persona activa con ese plan efectivo. Claves: bin2hex del id del plan; un plan sin funciones, lista vacia.
+     * @param list<string> $plans ids binarios @return array<string, list<string>>
+     */
+    public static function functionsByPlan(Database $db, string $tenant, array $plans): array
+    {
+        $out = [];
+        foreach ($plans as $plan) { $out[bin2hex($plan)] = []; }
+        if (!$out) { return []; }
+        $plans = array_map('hex2bin', array_keys($out));
+        foreach ($db->run('SELECT i.plan_id,i.feature_code FROM person_plan_items i JOIN tenant_features f ON f.tenant_id=? AND f.feature_code=i.feature_code
+            WHERE i.tenant_id=0x00000000000040008000000000000001 AND i.plan_id IN (' . implode(',', array_fill(0, count($plans), '?')) . ') ORDER BY i.plan_id,i.feature_code', [$tenant, ...$plans])->fetchAll() as $row) {
+            $out[bin2hex($row['plan_id'])][] = $row['feature_code'];
+        }
+        return $out;
     }
 
     /** SQL del plan efectivo de cada fila `$alias` de users (propio activo, si no el por defecto activo del cliente). */

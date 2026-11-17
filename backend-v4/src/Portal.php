@@ -33,11 +33,13 @@ final class Portal
      * lectura y con el mismo permiso, funcion y alcance que en el panel: puertas (lista, hechos del dia y pasos),
      * cumplimiento (doble empleo, apps sospechosas y catalogo de senales), cobertura de instalacion, ultimo reporte de
      * controles de un equipo y clasificacion de aplicaciones. Ubicacion sigue cerrada (funcion pendiente en Features).
+     * 2026-11-17: el plan efectivo de varias personas en una peticion (GET /users/effective-plans?user_ids=...), para
+     * no gastar una peticion por persona del limite de la cuenta (ADMIN_RATE).
      */
     public const ROUTES = [
         'GET /me', 'GET /me/access', 'GET /dashboard', 'GET /dashboard/problems',
         'GET /users', 'GET /users/{id}', 'GET /users/{id}/activity', 'GET /users/{id}/windows', 'GET /users/{id}/timeline',
-        'GET /users/{id}/effective-plan',
+        'GET /users/{id}/effective-plan', 'GET /users/effective-plans',
         'GET /reports/people', 'GET /reports/presence', 'GET /reports/productivity', 'GET /reports/apps',
         'GET /reports/supervisor', 'GET /users/{id}/supervisor-summary',
         'GET /organization', 'GET /schedules/holidays', 'GET /schedules/holiday-calendars',
