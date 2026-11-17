@@ -640,7 +640,13 @@ function portalTests(Database $db): void
     $sp = expect(portalLogin($platform['email'], $platform['password']), 200, 'superadmin portal login');
     check($sp['user']['platform'] === true && $sp['user']['id'] === null && $sp['user']['tenant_id'] === null, 'superadmin login has no person nor company');
     $spt = $sp['access_token']; $in = ['x-tenant-id' => $tid];
-    check(in_array($tid, array_column(expect(portalRequest('GET', '/tenants?limit=100', null, $spt), 200, 'superadmin tenants')['data'], 'id'), true), 'superadmin lists companies');
+    // La lista va por paginas (orden de creacion): con las pruebas de planes y del resumen del dia ya hay mas de 100 empresas.
+    $seen = []; $cursor = null;
+    do {
+        $page = expect(portalRequest('GET', '/tenants?limit=100' . ($cursor !== null ? '&cursor=' . rawurlencode($cursor) : ''), null, $spt), 200, 'superadmin tenants');
+        $seen = array_merge($seen, array_column($page['data'], 'id')); $cursor = $page['next_cursor'] ?? null;
+    } while ($cursor !== null && !in_array($tid, $seen, true));
+    check(in_array($tid, $seen, true), 'superadmin lists companies');
     $spMe = expect(portalRequest('GET', '/me', null, $spt, $in), 200, 'superadmin me');
     check($spMe['platform'] === true && $spMe['user_id'] === null && $spMe['tenant']['id'] === $tid && in_array('usuarios.ver', $spMe['permissions'], true), 'superadmin me in the chosen company');
     $spUsers = expect(portalRequest('GET', '/users?limit=100', null, $spt, $in), 200, 'superadmin users');
