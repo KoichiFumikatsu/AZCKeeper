@@ -52,7 +52,7 @@ final class PanelActivity
      * persona tiene la funcion «Sitios web visitados» (sitios), la misma con la que Ingest los guarda. Sin eso el campo no
      * sale (ni vacio). Misma regla en el panel y en el Portal (misma operacion y mismo AdminAccess).
      */
-    private function titles(string $user): bool
+    public function titles(string $user): bool
     {
         return $this->access->has('actividad.titulos_ver') && in_array('sitios', PersonPlans::functions($this->db, $this->c['tenant_id'], $user), true);
     }
