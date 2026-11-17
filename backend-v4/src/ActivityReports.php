@@ -144,6 +144,7 @@ final class ActivityReports
                 (d.user_id IS NOT NULL OR ed.user_id IS NOT NULL OR f.user_id IS NOT NULL) measured,
                 COALESCE(d.data_through,f.data_through,ed.last_activity) data_through,COALESCE(d.calculated_at,f.calculated_at) calculated_at,
                 CASE WHEN f.first_activity_time IS NOT NULL THEN 'focus' WHEN d.first_activity IS NOT NULL THEN 'summary' WHEN ed.first_activity IS NOT NULL THEN 'episodes' ELSE 'door' END arrival_source,
+                IF(COALESCE(d.last_activity,ed.last_activity) IS NULL,'door','computer') departure_source,".ActivityCalendar::holiday()." holiday_off,".ActivityCalendar::fullAbsence()." absence_off,
                 c.work_start,c.work_start+INTERVAL ($expected) SECOND work_end,c.lunch_start,c.lunch_end,
                 a.starts_at assignment_start,a.ends_at assignment_end,
                 COALESCE(d.active_seconds,ed.active_seconds,0) active_seconds,COALESCE(d.idle_seconds,0) idle_seconds,
@@ -158,6 +159,7 @@ final class ActivityReports
                 f.first_activity_time,f.productivity_pct,f.constancy_pct,COALESCE(f.deep_work_sessions,0) deep_work_sessions,
                 COALESCE(f.longest_focus_streak_seconds,0) longest_focus_streak_seconds $base",$queryArgs);
             $rows=$this->db->run('SELECT MAX(measured) measured,MAX(data_through) data_through,MAX(calculated_at) calculated_at,SUBSTRING_INDEX(GROUP_CONCAT(arrival_source ORDER BY first_activity IS NULL,first_activity),CHAR(44),1) arrival_source,'.$periodSums.',day,user_id,display_name,SUM(active_seconds) active_seconds,SUM(idle_seconds) idle_seconds,
+                SUBSTRING_INDEX(GROUP_CONCAT(departure_source ORDER BY last_activity IS NULL,last_activity DESC),CHAR(44),1) departure_source,MAX(holiday_off) holiday_off,MAX(absence_off) absence_off,
                 SUM(call_seconds) call_seconds,SUM(productive_seconds) productive_seconds,SUM(simulated_seconds) simulated_seconds,SUM(locked_seconds) locked_seconds,SUM(focus_seconds) focus_seconds,
                 SUM(window_active_seconds) window_active_seconds,SUM(unclassified_seconds) unclassified_seconds,
                 SUM(context_switches) context_switches,SUM(deep_work_seconds) deep_work_seconds,SUM(distraction_seconds) distraction_seconds,
@@ -181,6 +183,8 @@ final class ActivityReports
                 $key=bin2hex($r['user_id']).':'.$r['day']; $r['measured']=(bool)$r['measured'];
                 $r['work_periods']=array_values($periods[$key]['work']??[]); $r['lunch']=$periods[$key]['lunch']??null;
                 if ($r['first_activity']===null) { $r['arrival_source']=null; }
+                // Origen de la salida (last_activity, mismo orden que la llegada): computador o puerta; null sin salida.
+                if ($r['last_activity']===null) { $r['departure_source']=null; }
             } unset($r);
             return $rows;
         } finally { $this->db->run('DROP TEMPORARY TABLE IF EXISTS activity_report_data'); $this->db->run('DROP TEMPORARY TABLE IF EXISTS activity_calendar'); }
@@ -266,11 +270,16 @@ final class ActivityReports
         $out['unclassified_percent']=$out['window_active_seconds']>0?round(min(100,100*$out['unclassified_seconds']/$out['window_active_seconds']),2):null;
         return $out;
     }
-    private function day(array $r,bool $presence): array
+    /** Fila de un dia de /users/{id}/activity ($presence=false) o de /reports/presence; DaySummary la usa para dar los mismos valores. */
+    public function day(array $r,bool $presence): array
     {
         $out=['day'=>$r['day'],'first_activity'=>$r['first_activity']===null?null:Util::time($r['first_activity']),'last_activity'=>$r['last_activity']===null?null:Util::time($r['last_activity']),'late_seconds'=>$r['late_seconds']===null?null:(int)$r['late_seconds'],
             'scheduled_start'=>$r['scheduled_start'],'punctuality_minutes'=>$r['punctuality_minutes']===null?null:(int)$r['punctuality_minutes'],
             'status'=>$r['expected_seconds']==0?'no_laborable':($r['first_activity']===null?($r['active_seconds']>0?'actividad_sin_hora':'sin_actividad'):($r['late_seconds']>max(0,$r['margin_minutes'])*60?'tarde':($r['margin_minutes']>=0 && $r['early_seconds']>$r['margin_minutes']*60?'temprano':'a_tiempo')))];
+        // Por que el dia no es laborable (2026-11-17), con el calendario de la persona como la jornada esperada (dayOff).
+        // Si aplican varios: festivo de SU calendario > ausencia aprobada de dia completo > sin franja ese dia (no_schedule).
+        // null en un dia laborable; no cambia status (sigue no_laborable en los tres casos).
+        $out['non_working_reason']=$r['expected_seconds']==0?($r['holiday_off']?'holiday':($r['absence_off']?'absence':'no_schedule')):null;
         $period=[]; foreach (self::PERIOD_FIELDS as $field) { $period[$field]=$r[$field]===null?null:(int)$r[$field]; }
         // Hora limite de llegada: entrada del horario + margen de puntualidad (el mismo que decide «tarde»).
         $deadline=$r['expected_seconds']==0 || ($r['scheduled_at_utc']??null)===null ? null

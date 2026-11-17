@@ -660,6 +660,67 @@ paths:
           type: integer
           minimum: 0
       x-permission: reportes.ver
+  /users/{id}/day-summary:
+    get:
+      tags:
+      - admin
+      operationId: getUserDaySummary
+      summary: getUserDaySummary
+      description: >-
+        Resumen del día de una persona en bloques de tiempo (contrato con el Portal, 2026-11-17). day es el día local del
+        horario efectivo de la persona (timezone). Mismo permiso, función y alcance que /users/{id}/timeline. working_day,
+        non_working_reason, totals y los momentos salen de las mismas filas que /users/{id}/activity y /reports/presence
+        para ese día (con el ajuste de festivos y ausencias); los bloques, de los episodios de la línea de tiempo.
+      security:
+      - portalBearer: []
+      - adminSession: []
+      x-tenant-boundary: Tenant validado contra sesión y alcance de rol.
+      x-resources:
+      - PersonDaySummary
+      responses:
+        '200':
+          description: Resumen del día
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            X-RateLimit-Scope:
+              $ref: '#/components/headers/X-RateLimit-Scope'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PersonDaySummary'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      parameters:
+      - $ref: '#/components/parameters/Tenant'
+      - $ref: '#/components/parameters/Id'
+      - name: day
+        in: query
+        required: true
+        schema:
+          type: string
+          format: date
+      x-permission: reportes.ver
   /dashboard/problems:
     get:
       tags:
@@ -17348,6 +17409,297 @@ components:
           - type: integer
             minimum: 0
           - type: 'null'
+    NonWorkingReason:
+      description: >-
+        Por qué el día no es laborable para esa persona (2026-11-17), con su propio calendario como la jornada esperada:
+        holiday = festivo de su calendario, absence = ausencia aprobada de día completo, no_schedule = sin franja ese día
+        (fin de semana sin horario) o sin horario. Si aplican varios gana holiday, luego absence, luego no_schedule. null
+        en un día laborable. status sigue siendo no_laborable en los tres casos.
+      anyOf:
+      - type: string
+        enum:
+        - holiday
+        - absence
+        - no_schedule
+      - type: 'null'
+    DaySummarySignal:
+      type: object
+      additionalProperties: false
+      required:
+      - at
+      - source
+      properties:
+        at:
+          type: string
+          format: date-time
+        source:
+          type: string
+          enum:
+          - computer
+          - door
+    DaySummaryApp:
+      type: object
+      additionalProperties: false
+      required:
+      - app
+      - process_name
+      - active_seconds
+      properties:
+        app:
+          type: string
+          description: Nombre legible de la aplicación (el mismo app de /users/{id}/timeline).
+        process_name:
+          type: string
+        active_seconds:
+          type: integer
+          minimum: 0
+        title:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 1024
+          - type: 'null'
+          description: >-
+            Título de ventana de esa app con más tiempo en uso dentro del bloque, con la misma regla que title de
+            /users/{id}/timeline (permiso actividad.titulos_ver y función sitios de la persona); sin ella el campo no
+            existe. null = ningún episodio de esa app en el bloque tiene título guardado.
+    DaySummaryActivityBlock:
+      type: object
+      additionalProperties: false
+      required:
+      - kind
+      - started_at
+      - ended_at
+      - active_seconds
+      - idle_seconds
+      - period
+      - apps
+      properties:
+        kind:
+          const: activity
+        started_at:
+          type: string
+          format: date-time
+        ended_at:
+          type: string
+          format: date-time
+        active_seconds:
+          type: integer
+          minimum: 0
+          description: Tiempo en uso de los episodios dentro del bloque (los que caen en parte, en proporción).
+        idle_seconds:
+          type: integer
+          minimum: 0
+          description: Tiempo inactivo (ventana al frente sin teclado ni ratón) de los episodios dentro del bloque.
+        period:
+          $ref: '#/components/schemas/DaySummaryPeriod'
+        apps:
+          type: array
+          maxItems: 3
+          description: Hasta 3 aplicaciones (DaySummary::APPS_PER_BLOCK) por tiempo en uso descendente; solo las que tienen tiempo en uso.
+          items:
+            $ref: '#/components/schemas/DaySummaryApp'
+    DaySummaryAwayBlock:
+      type: object
+      additionalProperties: false
+      required:
+      - kind
+      - started_at
+      - ended_at
+      - period
+      properties:
+        kind:
+          const: away
+        started_at:
+          type: string
+          format: date-time
+        ended_at:
+          type: string
+          format: date-time
+        period:
+          $ref: '#/components/schemas/DaySummaryPeriod'
+    DaySummaryPeriod:
+      type: string
+      enum:
+      - work_hours
+      - lunch
+      - after_hours
+      description: >-
+        Franja del bloque según el horario de la persona en su zona: horario, almuerzo (solo dentro del horario) o fuera
+        del horario. En un día no laborable todo es after_hours, como el reparto de los totales en festivos y ausencias.
+    PersonDaySummary:
+      type: object
+      additionalProperties: false
+      required:
+      - user_id
+      - day
+      - timezone
+      - working_day
+      - non_working_reason
+      - schedule
+      - moments
+      - lunch
+      - totals
+      - blocks
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        day:
+          type: string
+          format: date
+        timezone:
+          type: string
+          description: Zona del horario efectivo de la persona ese día (la de la empresa si ese día no tiene asignación). El día y los cortes de los bloques usan esta zona.
+        working_day:
+          type: boolean
+          description: El día tiene jornada esperada (expected_seconds > 0 en /users/{id}/activity).
+        non_working_reason:
+          $ref: '#/components/schemas/NonWorkingReason'
+        schedule:
+          description: >-
+            Franja del horario ese día en hora local (timezone). En un festivo o una ausencia, la franja que tendría; null
+            si ese día no hay franja (fin de semana sin horario) o la persona no tiene horario ese día.
+          anyOf:
+          - type: object
+            additionalProperties: false
+            required:
+            - start_local
+            - end_local
+            - lunch_start_local
+            - lunch_end_local
+            properties:
+              start_local:
+                type: string
+                pattern: ^\d{2}:\d{2}$
+              end_local:
+                type: string
+                pattern: ^\d{2}:\d{2}$
+              lunch_start_local:
+                anyOf:
+                - type: string
+                  pattern: ^\d{2}:\d{2}$
+                - type: 'null'
+              lunch_end_local:
+                anyOf:
+                - type: string
+                  pattern: ^\d{2}:\d{2}$
+                - type: 'null'
+          - type: 'null'
+        moments:
+          type: object
+          additionalProperties: false
+          description: >-
+            Instantes del día en UTC; null si no hay dato. No hay computer_on: Keeper no guarda un evento real de encendido
+            ni de inicio de sesión de Windows (Presence/first_login es el primer arranque de captura del día, no el
+            encendido), y el contrato pide omitirlo antes que aproximarlo con la primera actividad.
+          required:
+          - arrival
+          - first_activity
+          - last_activity
+          - departure
+          properties:
+            arrival:
+              description: Llegada con el mismo criterio que /reports/presence (first_activity y arrival_source).
+              anyOf:
+              - $ref: '#/components/schemas/DaySummarySignal'
+              - type: 'null'
+            first_activity:
+              description: Primera actividad del computador (teclado o ratón) de ese criterio; null si la llegada es por puerta.
+              anyOf:
+              - type: string
+                format: date-time
+              - type: 'null'
+            last_activity:
+              description: Última actividad del computador de ese criterio; null si la salida es por puerta.
+              anyOf:
+              - type: string
+                format: date-time
+              - type: 'null'
+            departure:
+              description: Salida con el criterio de last_activity de /reports/presence (computador; si no, último paso por puerta que sea salida).
+              anyOf:
+              - $ref: '#/components/schemas/DaySummarySignal'
+              - type: 'null'
+        lunch:
+          description: Almuerzo del horario; null si el horario no tiene almuerzo o el día no es laborable.
+          anyOf:
+          - type: object
+            additionalProperties: false
+            required:
+            - scheduled_start
+            - scheduled_end
+            - away_seconds
+            - active_seconds
+            properties:
+              scheduled_start:
+                type: string
+                format: date-time
+              scheduled_end:
+                type: string
+                format: date-time
+              away_seconds:
+                description: Tiempo sin uso en la franja de almuerzo ya transcurrida (franja transcurrida menos active_seconds); null si active_seconds es null.
+                anyOf:
+                - type: integer
+                  minimum: 0
+                - type: 'null'
+              active_seconds:
+                description: Tiempo en uso dentro de la franja (igual a totals.lunch_active_seconds); null si el agente no envió el reparto.
+                anyOf:
+                - type: integer
+                  minimum: 0
+                - type: 'null'
+          - type: 'null'
+        totals:
+          type: object
+          additionalProperties: false
+          description: Los mismos valores (y el mismo null) que la fila de ese día en /users/{id}/activity.
+          required:
+          - active_seconds
+          - idle_seconds
+          - locked_seconds
+          - work_hours_active_seconds
+          - lunch_active_seconds
+          - after_hours_active_seconds
+          properties:
+            active_seconds:
+              type: integer
+              minimum: 0
+            idle_seconds:
+              type: integer
+              minimum: 0
+            locked_seconds:
+              anyOf:
+              - type: integer
+                minimum: 0
+              - type: 'null'
+            work_hours_active_seconds:
+              anyOf:
+              - type: integer
+                minimum: 0
+              - type: 'null'
+            lunch_active_seconds:
+              anyOf:
+              - type: integer
+                minimum: 0
+              - type: 'null'
+            after_hours_active_seconds:
+              anyOf:
+              - type: integer
+                minimum: 0
+              - type: 'null'
+        blocks:
+          type: array
+          description: >-
+            En orden cronológico, de la primera a la última actividad. Un bloque activity une los episodios con tiempo en
+            uso mientras el hueco entre uno y otro sea menor de 10 minutos (DaySummary::AWAY_GAP_SECONDS); un hueco de 10
+            minutos o más es un bloque away. Las ventanas de sistema (pantalla de bloqueo, Keeper) no cuentan, como en el
+            uso por aplicación. Los bloques se cortan en el inicio, el almuerzo y el fin del horario.
+          items:
+            oneOf:
+            - $ref: '#/components/schemas/DaySummaryActivityBlock'
+            - $ref: '#/components/schemas/DaySummaryAwayBlock'
     DashboardProblem:
       type: object
       additionalProperties: false
@@ -26214,6 +26566,7 @@ components:
       - last_activity
       - late_seconds
       - status
+      - non_working_reason
       - expected_seconds
       - scheduled_start
       - punctuality_minutes
@@ -26325,6 +26678,8 @@ components:
           - no_laborable
           - actividad_sin_hora
           - temprano
+        non_working_reason:
+          $ref: '#/components/schemas/NonWorkingReason'
         expected_seconds:
           type: integer
           minimum: 0
@@ -26645,6 +27000,7 @@ components:
       - active_seconds
       - late_seconds
       - status
+      - non_working_reason
       - scheduled_start
       - punctuality_minutes
       - arrival_deadline_at
@@ -26691,6 +27047,8 @@ components:
           - no_laborable
           - actividad_sin_hora
           - temprano
+        non_working_reason:
+          $ref: '#/components/schemas/NonWorkingReason'
         scheduled_start:
           anyOf:
           - type: string

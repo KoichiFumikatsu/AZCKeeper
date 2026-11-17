@@ -39,6 +39,7 @@ require __DIR__ . '/app-names.php';
 require __DIR__ . '/window-titles.php';
 require __DIR__ . '/productivity-formulas.php';
 require __DIR__ . '/holiday-split.php';
+require __DIR__ . '/day-summary.php';
 require __DIR__ . '/policy-exceptions.php';
 require __DIR__ . '/ops.php';
 require __DIR__ . '/group-structure.php';
@@ -491,6 +492,7 @@ try {
     windowTitlesTests($db);
     productivityFormulaTests($db);
     holidaySplitTests($db);
+    daySummaryTests($db);
     policyExceptionTests();
     opsTests($db);
     groupStructureTests($db);
