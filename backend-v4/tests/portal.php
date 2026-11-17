@@ -605,6 +605,10 @@ function portalTests(Database $db): void
         foreach ($devices['data'] as $row) { check(!array_key_exists($field, $row), "portal device list hides $field"); }
     }
     check(isset($portalDevice['hostname'], $portalDevice['status']), 'portal device detail keeps what the person sees');
+    // 2026-11-17 (Koichi): el Portal muestra el espacio total del disco del sistema en vez del cifrado.
+    $disk = $db->one('SELECT disk_bytes FROM devices WHERE tenant_id=? AND id=?', [$o['tenant'], Util::bin($portalDevice['id'])])['disk_bytes'];
+    check(array_key_exists('disk_bytes', $portalDevice) && $portalDevice['disk_bytes'] === ($disk === null ? null : (int) $disk), 'portal device detail carries the disk size as stored');
+    foreach ($devices['data'] as $row) { check(array_key_exists('disk_bytes', $row), 'portal device list carries the disk size'); }
     check(array_key_exists('allowed_commands', expect(adminRequest($team, 'GET', '/devices/' . $devices['data'][0]['id']), 200, 'panel device detail')), 'panel device detail keeps allowed commands');
     $foreign = secondTenant($db);
     check(portalRequest('GET', '/tenants/' . Util::id($foreign['tenant_id']) . '/devices', null, $tok)[0] === 404, 'other tenant devices 404');

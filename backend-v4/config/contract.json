@@ -1,5 +1,5 @@
 {
-  "source_sha256": "79eefe9bed99bf4b6adafb90b2d1cde9ba2350f84f56cdc466528f9b0a68568f",
+  "source_sha256": "43546ef12f04d317c2a049cb55e97c17cc153efa2a92d2535481e37afc17fede",
   "paths": {
     "/me": {
       "get": {
@@ -29009,6 +29009,18 @@
         "ram_bytes": {
           "type": "integer",
           "minimum": 0
+        },
+        "disk_bytes": {
+          "description": "Tamaño total de la unidad del sistema (C:) según el inventario del agente (DriveInfo.TotalSize); null si nunca lo reportó. 2026-11-17, decisión de Koichi: el Portal muestra el espacio del disco.",
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "encryption_state": {
           "type": "string",

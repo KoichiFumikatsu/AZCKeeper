@@ -23217,6 +23217,12 @@ components:
         ram_bytes:
           type: integer
           minimum: 0
+        disk_bytes:
+          description: 'Tamaño total de la unidad del sistema (C:) según el inventario del agente (DriveInfo.TotalSize); null si nunca lo reportó. 2026-11-17, decisión de Koichi: el Portal muestra el espacio del disco.'
+          anyOf:
+          - type: integer
+            minimum: 0
+          - type: 'null'
         encryption_state:
           type: string
           enum:
