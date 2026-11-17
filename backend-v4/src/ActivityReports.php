@@ -7,6 +7,22 @@ final class ActivityReports
     /** Tiempos que un periodo suma; las formulas dividen sumas, nunca promedian porcentajes diarios. */
     private const SUM_FIELDS=['active_seconds','idle_seconds','call_seconds','productive_seconds','focus_seconds','context_switches','deep_work_seconds','distraction_seconds','window_active_seconds','unclassified_seconds',...ProductivityFormula::FIELDS];
     private const PERIOD_FIELDS=['work_hours_active_seconds','work_hours_idle_seconds','lunch_active_seconds','lunch_idle_seconds','after_hours_active_seconds','after_hours_idle_seconds','work_hours_locked_seconds','lunch_locked_seconds','after_hours_locked_seconds'];
+    /**
+     * Reparto horario/almuerzo/fuera del horario de una fila de activity_report_data, tal como se informa. Lo calcula el
+     * agente con el horario semanal y no sabe de festivos ni ausencias: en un dia libre de la persona (festivo de SU
+     * calendario o ausencia aprobada de dia completo: ActivityCalendar::dayOff, lo mismo que deja su jornada en 0) todo
+     * pasa a fuera del horario (decision de Koichi 2026-11-17): horario y almuerzo en 0 y su tiempo sumado a fuera del
+     * horario; los totales no cambian. Ausencia parcial: el reparto queda como lo envio el agente.
+     * Se aplica al leer y no al calcular: day_summary guarda el reparto del agente, asi que un festivo o una ausencia que
+     * llegan despues (sincronizados de One), o que se anulan, se reflejan sin recalcular nada, tambien en los dias importados
+     * de K3. Reparto desconocido (null) sigue null: la suma con un null es null.
+     */
+    private static function reportedPeriod(string $field): string
+    {
+        if (!str_starts_with($field,'after_hours_')) { return "IF(day_off,$field*0,$field)"; }
+        $kind=substr($field,strlen('after_hours_'));
+        return "IF(day_off,$field+work_hours_$kind+lunch_$kind,$field)";
+    }
     public function __construct(private Database $db,private array $c,private AdminAccess $access) {}
     private function range(bool $presence=false): array
     {
@@ -123,7 +139,7 @@ final class ActivityReports
             $this->db->run('DROP TEMPORARY TABLE IF EXISTS activity_report_data');
             // Materialize per-assignment calendar values before grouping: MariaDB enforces correlated GROUP BY differently.
             $periodSelect=implode(',',array_map(static fn($field)=>"d.$field",self::PERIOD_FIELDS));
-            $periodSums=implode(',',array_map(static fn($field)=>"IF(COUNT($field)=COUNT(*),SUM($field),NULL) $field",self::PERIOD_FIELDS));
+            $periodSums=implode(',',array_map(static fn($field)=>'IF(COUNT('.self::reportedPeriod($field).')=COUNT(*),SUM('.self::reportedPeriod($field).'),NULL) '.$field,self::PERIOD_FIELDS));
             $this->db->run("CREATE TEMPORARY TABLE activity_report_data ENGINE=InnoDB AS SELECT c.day,a.user_id,u.display_name,$periodSelect,
                 (d.user_id IS NOT NULL OR ed.user_id IS NOT NULL OR f.user_id IS NOT NULL) measured,
                 COALESCE(d.data_through,f.data_through,ed.last_activity) data_through,COALESCE(d.calculated_at,f.calculated_at) calculated_at,
@@ -136,7 +152,7 @@ final class ActivityReports
                 COALESCE(f.focus_seconds,0) focus_seconds,COALESCE(f.context_switches,0) context_switches,
                 COALESCE(f.deep_work_seconds,0) deep_work_seconds,COALESCE(f.distraction_seconds,0) distraction_seconds,
                 COALESCE(d.unproductive_seconds,f.distraction_seconds,0) unproductive_seconds,".ActivityCalendar::workday()." workday_seconds,
-                $expected expected_seconds,$first first_activity,$last last_activity,
+                $expected expected_seconds,".ActivityCalendar::dayOff()." day_off,$first first_activity,$last last_activity,
                 COALESCE((SELECT m.minutes FROM punctuality_margins m WHERE m.tenant_id=a.tenant_id AND m.from_day<=c.day ORDER BY m.from_day DESC LIMIT 1),IF(EXISTS(SELECT 1 FROM punctuality_margins m WHERE m.tenant_id=a.tenant_id),-1,15)) margin_minutes,
                 $scheduled scheduled_at,$scheduledLocal scheduled_start,
                 f.first_activity_time,f.productivity_pct,f.constancy_pct,COALESCE(f.deep_work_sessions,0) deep_work_sessions,

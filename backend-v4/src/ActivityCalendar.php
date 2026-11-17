@@ -8,13 +8,22 @@ final class ActivityCalendar
     {
         return "IF(EXISTS(SELECT 1 FROM tenants t LEFT JOIN schedules s ON s.tenant_id=t.tenant_id AND s.id=$assignment.schedule_id WHERE t.tenant_id=$assignment.tenant_id AND t.default_schedule_id IS NOT NULL AND (s.placeholder=TRUE OR s.id IS NULL)),c.start_local,COALESCE(f.scheduled_start,c.start_local))";
     }
-    public static function expected(string $assignment='a', string $calendar='c'): string
+    /**
+     * Dia libre de la persona de la asignacion (condicion SQL): festivo de SU calendario o ausencia aprobada que cubre toda
+     * la franja. Es lo que deja la jornada esperada en 0 (expected) y, en los reportes, lo que pasa a «fuera del horario»
+     * el reparto del dia (ActivityReports, decision 2026-11-17): una sola definicion para que las dos cosas no discrepen.
+     */
+    public static function dayOff(string $assignment='a', string $calendar='c'): string
     {
         // Festivo: del calendario efectivo de la persona (el suyo, el del pais de su sede o el por defecto); los festivos
         // viejos sin calendario siguen la regla anterior (toda la empresa o las sociedades marcadas).
-        return "IF(EXISTS (SELECT 1 FROM holidays h WHERE h.tenant_id=$assignment.tenant_id AND h.day=$calendar.day AND (h.calendar_id=".HolidayCalendars::effective($assignment)." OR h.calendar_id IS NULL AND (NOT EXISTS (SELECT 1 FROM holiday_society_links hl WHERE hl.tenant_id=h.tenant_id AND hl.holiday_id=h.id) OR EXISTS (SELECT 1 FROM holiday_society_links hl WHERE hl.tenant_id=h.tenant_id AND hl.holiday_id=h.id AND hl.society_id=$assignment.sociedad_id))))"
+        return "(EXISTS (SELECT 1 FROM holidays h WHERE h.tenant_id=$assignment.tenant_id AND h.day=$calendar.day AND (h.calendar_id=".HolidayCalendars::effective($assignment)." OR h.calendar_id IS NULL AND (NOT EXISTS (SELECT 1 FROM holiday_society_links hl WHERE hl.tenant_id=h.tenant_id AND hl.holiday_id=h.id) OR EXISTS (SELECT 1 FROM holiday_society_links hl WHERE hl.tenant_id=h.tenant_id AND hl.holiday_id=h.id AND hl.society_id=$assignment.sociedad_id))))"
             // Ausencia aprobada (vacaciones, incapacidad...) que cubre la jornada: el dia no se espera trabajo.
-            ." OR EXISTS (SELECT 1 FROM absences ab WHERE ab.tenant_id=$assignment.tenant_id AND ab.user_id=$assignment.user_id AND ab.status='approved' AND ab.starts_at<=$calendar.work_start AND ab.ends_at>=$calendar.work_start+INTERVAL $calendar.expected_seconds SECOND),0,$calendar.expected_seconds)";
+            ." OR EXISTS (SELECT 1 FROM absences ab WHERE ab.tenant_id=$assignment.tenant_id AND ab.user_id=$assignment.user_id AND ab.status='approved' AND ab.starts_at<=$calendar.work_start AND ab.ends_at>=$calendar.work_start+INTERVAL $calendar.expected_seconds SECOND))";
+    }
+    public static function expected(string $assignment='a', string $calendar='c'): string
+    {
+        return 'IF('.self::dayOff($assignment,$calendar).",0,$calendar.expected_seconds)";
     }
     /**
      * Jornada (J) de las formulas de productividad y focus (decision 2026-10-09), en segundos, para una asignacion y un
