@@ -8,8 +8,9 @@ namespace Keeper;
  * en los demás (piloto, por defecto) solo cuenta actividad. Ubicación aplica siempre su plazo propio de 90 días.
  *
  * Lo único que toca: el detalle de actividad (episodes, su llave de deduplicación episode_ingest_keys y
- * activity_snapshots), los resúmenes diarios (episode_daily, day_summary, focus_daily y su control rollup_days) y los
- * registros técnicos de los equipos (client_logs), además de device_locations sin caso de pérdida abierto.
+ * activity_snapshots), los resúmenes diarios (episode_daily, day_summary, focus_daily, el uso por app app_usage_daily y
+ * sus controles rollup_days y app_usage_days) y los registros técnicos de los equipos (client_logs), además de
+ * device_locations sin caso de pérdida abierto.
  * Nunca auditoría, personas, equipos, organización, reglas ni altas.
  *
  * Nada fechado dentro de la ventana de llegada tardía (late_arrival_days + 2 días, la misma que cierra los resúmenes)
@@ -63,8 +64,11 @@ final class RetentionWorker
             ['aggregate', 'episode_daily', 'tenant_id=? AND day<?', fn ($t) => [$t, $agg]],
             ['aggregate', 'focus_daily', 'tenant_id=? AND day<?', fn ($t) => [$t, $agg]],
             ['aggregate', 'day_summary', 'tenant_id=? AND day<?', fn ($t) => [$t, $agg]],
+            // Uso por app de la clasificacion (0074): resumen diario como episode_daily, mismo plazo.
+            ['aggregate', 'app_usage_daily', 'tenant_id=? AND day<?', fn ($t) => [$t, $agg]],
             // El control de recálculo de un día solo sobra cuando ya no queda ni detalle ni resumen de ese día.
             ['aggregate_control', 'rollup_days', 'tenant_id=? AND day<?', fn ($t) => [$t, min($raw, $agg)]],
+            ['aggregate_control', 'app_usage_days', 'tenant_id=? AND day<?', fn ($t) => [$t, min($raw, $agg)]],
             ['log', 'client_logs', 'tenant_id=? AND at<?', fn ($t) => [$t, $cut['logs_before']]],
         ];
     }
@@ -87,7 +91,8 @@ final class RetentionWorker
             $days['raw'] = (int) $this->db->one('SELECT COUNT(*) n FROM (SELECT event_date d FROM episodes WHERE tenant_id=? AND started_at<? AND event_date<?
                 UNION SELECT day FROM activity_snapshots WHERE tenant_id=? AND day<?) x', [$tenant, $raw . ' 00:00:00', $raw, $tenant, $raw])['n'];
             $days['aggregate'] = (int) $this->db->one('SELECT COUNT(*) n FROM (SELECT day d FROM day_summary WHERE tenant_id=? AND day<?
-                UNION SELECT day FROM episode_daily WHERE tenant_id=? AND day<? UNION SELECT day FROM focus_daily WHERE tenant_id=? AND day<?) x', [$tenant, $agg, $tenant, $agg, $tenant, $agg])['n'];
+                UNION SELECT day FROM episode_daily WHERE tenant_id=? AND day<? UNION SELECT day FROM focus_daily WHERE tenant_id=? AND day<?
+                UNION SELECT day FROM app_usage_daily WHERE tenant_id=? AND day<?) x', [$tenant, $agg, $tenant, $agg, $tenant, $agg, $tenant, $agg])['n'];
             foreach (self::targets($cut) as [, $table, $where, $args]) {
                 $rows[$table] = 0;
                 if ($mode === 'dry_run') {

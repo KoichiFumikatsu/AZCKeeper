@@ -178,6 +178,9 @@ function tenantPurgeTests(Database $db): void
     $account = Util::bin(Util::uuid());
     $db->run('INSERT INTO admin_accounts (tenant_id,id,user_id,email,password_hash,is_platform_admin) VALUES (?,?,?,?,?,FALSE)', [$tenant, $account, $u['id'], Util::uuid() . '@example.test', password_hash(Util::uuid(), PASSWORD_DEFAULT)]);
     AccessGrants::setForGroupAccount($db, $other, $tenant, $account, $otherRole, AccessScope::all());
+    // Uso por app de la clasificacion (0074): tablas por cliente que el borrado descubre solo (columna tenant_id).
+    $db->run("INSERT INTO app_usage_daily (tenant_id,day,user_id,app_key,active_seconds) VALUES (?,UTC_DATE(),?,'WINWORD',60)", [$tenant, $u['id']]);
+    $db->run('INSERT INTO app_usage_days (tenant_id,day,data_through) VALUES (?,UTC_DATE(),UTC_TIMESTAMP(6))', [$tenant]);
     $t = expect(adminRequest($mine, 'GET', '/tenants/' . $tid), 200, 'read tenant');
     $body = ['confirm_name' => $t['name'], 'accept_hardening_loss' => false];
     // La contrasena (reauth de 5 minutos) es el mismo mecanismo que prueban las cuentas del panel.
@@ -186,7 +189,7 @@ function tenantPurgeTests(Database $db): void
     $archived = expect(adminRequest($mine, 'PATCH', '/tenants/' . $tid, ['archived' => true], ['if-match' => '"' . $t['version'] . '"']), 200, 'archive');
     check(adminRequest($mine, 'POST', '/tenants/' . $tid . '/purge', ['confirm_name' => 'otra', 'accept_hardening_loss' => false])[1]['detail'] === 'confirm_name_mismatch', 'exact name required');
     check(adminRequest($mine, 'POST', '/tenants/' . $tid . '/purge', $body)[0] === 204, 'purge');
-    foreach (['users', 'org_units', 'user_assignments', 'schedules', 'roles', 'retention_settings'] as $table) {
+    foreach (['users', 'org_units', 'user_assignments', 'schedules', 'roles', 'retention_settings', 'app_usage_daily', 'app_usage_days'] as $table) {
         check((int) $db->one("SELECT COUNT(*) n FROM `$table` WHERE tenant_id=?", [$tenant])['n'] === 0, "$table emptied");
     }
     check(!$db->one('SELECT 1 x FROM access_grants WHERE tenant_id=? OR admin_tenant_id=?', [$tenant, $tenant]) && !$db->one('SELECT 1 x FROM access_grant_units WHERE tenant_id=?', [$tenant]), 'access grants purged, also those in other companies');

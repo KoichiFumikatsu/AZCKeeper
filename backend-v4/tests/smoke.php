@@ -34,6 +34,7 @@ require __DIR__ . '/day-split.php';
 require __DIR__ . '/simulated-input.php';
 require __DIR__ . '/locked-system.php';
 require __DIR__ . '/app-classification.php';
+require __DIR__ . '/app-usage.php';
 require __DIR__ . '/app-names.php';
 require __DIR__ . '/window-titles.php';
 require __DIR__ . '/productivity-formulas.php';
@@ -485,6 +486,7 @@ try {
     simulatedInputTests($db);
     lockedSystemTests($db);
     appClassificationTests($db);
+    appUsageTests($db);
     appNamesTests($db);
     windowTitlesTests($db);
     productivityFormulaTests($db);

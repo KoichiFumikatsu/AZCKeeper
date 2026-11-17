@@ -33,8 +33,10 @@ final class AppClassification
         $put = function (string $key, array $values) use (&$apps): void { $apps[$key] = ($apps[$key] ?? ['key' => $key, 'label' => null, 'base_category' => null, 'company_category' => null, 'active_seconds_30d' => 0, 'people_30d' => 0, 'overrides' => []]) + []; foreach ($values as $k => $v) { $apps[$key][$k] = $v; } };
         foreach ($this->db->run('SELECT process_name,category,label FROM app_classification WHERE tenant_id=?', [$this->platform])->fetchAll() as $r) { $put($r['process_name'], ['base_category' => $r['category'], 'label' => $r['label']]); }
         foreach ($this->db->run('SELECT process_name,category,label FROM app_classification WHERE tenant_id=?', [$this->tenant])->fetchAll() as $r) { $put($r['process_name'], ['company_category' => $r['category']] + ($r['label'] ? ['label' => $r['label']] : [])); }
-        // Uso real de los ultimos 30 dias: lo que la gente usa aparece aunque nadie lo haya clasificado.
-        foreach ($this->db->run("SELECT IF(site IS NULL,process_name,CONCAT('site:',site)) k,SUM(active_seconds) a,COUNT(DISTINCT user_id) p FROM episodes WHERE tenant_id=? AND event_date>=UTC_DATE()-INTERVAL 30 DAY GROUP BY k ORDER BY a DESC LIMIT 300", [$this->tenant])->fetchAll() as $r) {
+        // Uso real de los ultimos 30 dias: lo que la gente usa aparece aunque nadie lo haya clasificado. Sale de app_usage_daily
+        // (AppUsage: lo deja el calculo de productividad por fecha, persona y clave); sumarlo desde episodes tardaba 17 s en un
+        // cliente de ~300 personas (2026-11-17). Misma clave, misma fecha (event_date) y mismo tope de 300 que esa consulta.
+        foreach ($this->db->run('SELECT app_key k,SUM(active_seconds) a,COUNT(DISTINCT user_id) p FROM app_usage_daily WHERE tenant_id=? AND day>=UTC_DATE()-INTERVAL 30 DAY GROUP BY app_key ORDER BY a DESC LIMIT 300', [$this->tenant])->fetchAll() as $r) {
             $put($r['k'], ['active_seconds_30d' => (int) $r['a'], 'people_30d' => (int) $r['p']]);
         }
         foreach ($this->db->run('SELECT * FROM app_classification_overrides WHERE tenant_id=? ORDER BY process_name', [$this->tenant])->fetchAll() as $o) {

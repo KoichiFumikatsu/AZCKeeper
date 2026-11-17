@@ -15,6 +15,9 @@ namespace Keeper;
  * devices (aqui en compartido por la llave foranea; el envio la tiene en exclusivo al autenticar) y al final rollup_days (el
  * sync la toma al marcar dias). Antes el calculo tomaba rollup_days al empezar y tenants al insertar (llave foranea de
  * episode_daily): orden inverso, deadlock 1213. Y el envio tomaba tenants en exclusivo despues de devices: tambien inverso.
+ * El uso por app de la clasificacion (AppUsage, 2026-11-17) va entre tenants y devices: app_usage_days (fechas en orden) y
+ * app_usage_daily. Solo los toman este calculo, el llenado inicial (tools/backfill-app-usage.php, mismo orden) y la retencion
+ * (una tabla por sentencia); los envios nunca.
  * Un fallo en el paso 2 deshace solo ese dia; los dias ya escritos en la misma corrida quedan confirmados.
  */
 final class ProductivityWorker
@@ -85,7 +88,7 @@ final class ProductivityWorker
                 }
             }
         } finally {
-            foreach (['activity_segments','activity_runs','activity_focus','activity_calendar'] as $t) { $this->db->run("DROP TEMPORARY TABLE IF EXISTS $t"); }
+            foreach (['activity_segments','activity_runs','activity_focus','activity_calendar','activity_app_usage'] as $t) { $this->db->run("DROP TEMPORARY TABLE IF EXISTS $t"); }
         }
     }
 
@@ -122,6 +125,9 @@ final class ProductivityWorker
         // distraccion o sin clasificar, ni rachas de focus, cambios de contexto o constancia. Se quitan aqui para que
         // un vistazo a Keeper entre dos ratos de Word no corte la racha ni cuente dos cambios.
         $this->db->run("DELETE FROM activity_segments WHERE category='system'");
+        // Uso por app de la clasificacion: de los episodios completos (con sistema, sin repartir por dia local), por fecha UTC.
+        // Las tres fechas que puede tocar este dia local; se escriben en el paso 2 (AppUsage).
+        AppUsage::collect($this->db,$tenant,(new \DateTimeImmutable($day))->modify('-1 day')->format('Y-m-d'),$next,'activity_app_usage');
         $this->db->run("CREATE TEMPORARY TABLE activity_runs ENGINE=InnoDB AS
             SELECT z.*,SUM(new_run) OVER (PARTITION BY user_id,user_assignment_id,device_id ORDER BY first_at,event_id ROWS UNBOUNDED PRECEDING) run_id
             FROM (SELECT y.*,IF(previous_category IS NULL OR previous_category<>'productive' OR category<>'productive' OR previous_end<first_at-INTERVAL 120 SECOND OR idle>120 OR COALESCE(previous_idle,0)>120,1,0) new_run,
@@ -147,6 +153,9 @@ final class ProductivityWorker
         // Primer bloqueo de la transaccion: la fila del cliente, en modo compartido (el mismo que piden las llaves foraneas
         // al insertar, y el que toman los envios al autenticar). Solo espera a quien la tenga en exclusivo (una revocacion).
         $this->db->run('SELECT tenant_id FROM tenants WHERE tenant_id=? LOCK IN SHARE MODE',[$tenant]);
+        // Uso por app (fechas UTC D-1..D+1, ver AppUsage) antes que episode_daily: no alarga el rato en que este calculo tiene
+        // devices en compartido (la llave foranea de episode_daily), que es lo que puede esperar un envio.
+        AppUsage::write($this->db,$tenant,(new \DateTimeImmutable($day))->modify('-1 day')->format('Y-m-d'),(new \DateTimeImmutable($day))->modify('+1 day')->format('Y-m-d'),$through,'activity_app_usage');
         foreach (['episode_daily','focus_daily','day_summary'] as $table) { $this->db->run("DELETE FROM $table WHERE tenant_id=? AND day=? AND calculation_version NOT LIKE 'k3-import-%'",[$tenant,$day]); }
         $this->db->run('INSERT INTO episode_daily (tenant_id,day,user_id,user_assignment_id,device_id,process_name,category,active_seconds,idle_seconds,call_seconds,episode_count,calculation_version,calculated_at,data_through,first_activity,last_activity)
             SELECT ?,?,user_id,user_assignment_id,device_id,process_name,category,SUM(active),SUM(idle),SUM(calls),COUNT(*),?,UTC_TIMESTAMP(6),?,MIN(IF(active>0,first_at,NULL)),MAX(IF(active>0,last_at,NULL)) FROM activity_segments GROUP BY user_id,user_assignment_id,device_id,process_name,category',[$tenant,$day,self::VERSION,$through]);
