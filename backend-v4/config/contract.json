@@ -1,5 +1,5 @@
 {
-  "source_sha256": "97c92479fa5034ff58e24eae786e061009e4379fd520e782c728920b546ba5d9",
+  "source_sha256": "e8255d2c0d42e13e23ab6a3737ee72fafe6015cbedb612eb9aea5c0050db94a5",
   "paths": {
     "/me": {
       "get": {
@@ -30783,7 +30783,7 @@
         "window_title": {
           "type": "string",
           "maxLength": 1024,
-          "description": "Se ingiere solo si política lo permite; se omite en GET salvo permiso adicional e include_titles=true. Mismo tope que el agente (SessionProtocol, 1024); un título más largo rechazaba el sync entero y frenaba la cola del equipo."
+          "description": "Se ingiere solo si política lo permite y se guarda solo si la persona tiene la función Sitios web visitados (sitios; 2026-11-17, columna de 1024 caracteres desde 0073); se omite en GET salvo permiso adicional e include_titles=true. Mismo tope que el agente (SessionProtocol, 1024); un título más largo rechazaba el sync entero y frenaba la cola del equipo."
         },
         "active_seconds": {
           "type": "integer",
@@ -35482,6 +35482,19 @@
         "ended_at": {
           "type": "string",
           "format": "date-time"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Título de la ventana del episodio (2026-11-17), con la misma regla que titles de /users/{id}/windows: permiso actividad.titulos_ver y función sitios de la persona; sin ella el campo no existe. null = el episodio no tiene título guardado."
         }
       }
     },
@@ -35525,6 +35538,31 @@
         "sessions": {
           "type": "integer",
           "minimum": 0
+        },
+        "titles": {
+          "type": "array",
+          "maxItems": 10,
+          "description": "Títulos de ventana de esta aplicación (y sitio) en el periodo (decisión del dueño 2026-11-17): los 10 con más tiempo en uso, de mayor a menor. Solo para una persona y solo con el permiso actividad.titulos_ver y si la persona tiene la función Sitios web visitados (sitios), la misma con la que se guardan; sin eso el campo no existe (no viene vacío). Lista vacía = no hay títulos guardados en el periodo. Nunca sale en reportes de equipo.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "title",
+              "active_seconds"
+            ],
+            "properties": {
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "active_seconds": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Tiempo en uso (teclado o ratón) con ese título al frente, recortado al periodo como active_seconds."
+              }
+            }
+          }
         }
       }
     },

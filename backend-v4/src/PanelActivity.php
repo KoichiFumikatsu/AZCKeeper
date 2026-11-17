@@ -4,6 +4,8 @@ namespace Keeper;
 
 final class PanelActivity
 {
+    /** Titulos por aplicacion en /users/{id}/windows: los de mas uso (limite puesto el 2026-11-17 al exponerlos; cambiar aqui). */
+    public const TITLES_PER_APP = 10;
     public function __construct(private Database $db,private array $c,private AdminAccess $access) {}
     public function dispatch(string $op,?string $user): array
     {
@@ -18,17 +20,41 @@ final class PanelActivity
         $args=[$this->c['tenant_id'],$user,$start,$end,$end,$start];
         // app: nombre legible (AppNames, 2026-11-17), junto a process_name que no cambia.
         $names=new AppNames($this->db,$this->c['tenant_id']);
+        $titles=$this->titles($user);
         if ($op==='getUserWindows') {
             $part=static fn($col)=>"SUM(FLOOR(e.$col*TIMESTAMPDIFF(MICROSECOND,e.started_at,LEAST(e.ended_at,?))/TIMESTAMPDIFF(MICROSECOND,e.started_at,e.ended_at))-FLOOR(e.$col*TIMESTAMPDIFF(MICROSECOND,e.started_at,GREATEST(e.started_at,?))/TIMESTAMPDIFF(MICROSECOND,e.started_at,e.ended_at)))";
             $rows=$this->db->run("SELECT e.process_name,e.site,{$part('active_seconds')} active_seconds,{$part('idle_seconds')} idle_seconds,COUNT(*) sessions $base GROUP BY e.process_name,e.site ORDER BY active_seconds DESC,e.process_name,e.site",[$end,$start,$end,$start,...$args])->fetchAll();
-            foreach ($rows as &$row) { foreach (['active_seconds','idle_seconds','sessions'] as $f) { $row[$f]=(int)$row[$f]; } $row=['process_name'=>$row['process_name'],'app'=>$names->name($row['process_name'])]+$row; } unset($row);
+            // Titulos de cada fila (aplicacion y sitio): los TITLES_PER_APP con mas tiempo en uso del periodo, con el mismo
+            // recorte al periodo que active_seconds; orden por tiempo en uso y luego por titulo.
+            $top=[]; $key=static fn(string $process,?string $site)=>Util::json([mb_strtolower($process,'UTF-8'),$site===null?null:mb_strtolower($site,'UTF-8')]);
+            if ($titles) {
+                foreach ($this->db->run("SELECT process_name,site,window_title,active_seconds FROM (SELECT x.*,ROW_NUMBER() OVER (PARTITION BY x.process_name,x.site ORDER BY x.active_seconds DESC,x.window_title) n
+                    FROM (SELECT e.process_name,e.site,e.window_title,{$part('active_seconds')} active_seconds $base AND e.window_title IS NOT NULL AND e.window_title<>'' GROUP BY e.process_name,e.site,e.window_title) x) t
+                    WHERE n<=? ORDER BY n",[$end,$start,...$args,self::TITLES_PER_APP])->fetchAll() as $t) {
+                    $top[$key($t['process_name'],$t['site'])][]=['title'=>$t['window_title'],'active_seconds'=>(int)$t['active_seconds']];
+                }
+            }
+            foreach ($rows as &$row) {
+                foreach (['active_seconds','idle_seconds','sessions'] as $f) { $row[$f]=(int)$row[$f]; }
+                $row=['process_name'=>$row['process_name'],'app'=>$names->name($row['process_name'])]+$row;
+                if ($titles) { $row['titles']=$top[$key($row['process_name'],$row['site'])]??[]; }
+            } unset($row);
             return AdminApi::response(['user_id'=>Util::id($user),'from'=>$from,'to'=>$to,'data'=>$rows]);
         }
         $limit=(int)($_GET['limit']??200); $offset=(int)($_GET['offset']??0);
-        $rows=$this->db->run("SELECT e.process_name,e.site,GREATEST(e.started_at,?) started_at,LEAST(e.ended_at,?) ended_at $base ORDER BY e.started_at,e.device_id,e.event_id LIMIT ? OFFSET ?",[$start,$end,...$args,$limit+1,$offset])->fetchAll();
+        $rows=$this->db->run("SELECT e.process_name,e.site,GREATEST(e.started_at,?) started_at,LEAST(e.ended_at,?) ended_at".($titles?",NULLIF(e.window_title,'') title":'')." $base ORDER BY e.started_at,e.device_id,e.event_id LIMIT ? OFFSET ?",[$start,$end,...$args,$limit+1,$offset])->fetchAll();
         $more=count($rows)>$limit; if ($more) { array_pop($rows); }
         foreach ($rows as &$row) { $row['started_at']=Util::time($row['started_at']); $row['ended_at']=Util::time($row['ended_at']); $row=['process_name'=>$row['process_name'],'app'=>$names->name($row['process_name'])]+$row; } unset($row);
         return AdminApi::response(['user_id'=>Util::id($user),'day'=>$from,'data'=>$rows,'next_offset'=>$more?$offset+$limit:null]);
+    }
+    /**
+     * Titulos de ventana de la persona (decision del dueno 2026-11-17): solo con el permiso actividad.titulos_ver Y si la
+     * persona tiene la funcion «Sitios web visitados» (sitios), la misma con la que Ingest los guarda. Sin eso el campo no
+     * sale (ni vacio). Misma regla en el panel y en el Portal (misma operacion y mismo AdminAccess).
+     */
+    private function titles(string $user): bool
+    {
+        return $this->access->has('actividad.titulos_ver') && in_array('sitios', PersonPlans::functions($this->db, $this->c['tenant_id'], $user), true);
     }
     private function scope(string $permission): array
     {

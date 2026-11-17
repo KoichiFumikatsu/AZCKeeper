@@ -35,6 +35,7 @@ require __DIR__ . '/simulated-input.php';
 require __DIR__ . '/locked-system.php';
 require __DIR__ . '/app-classification.php';
 require __DIR__ . '/app-names.php';
+require __DIR__ . '/window-titles.php';
 require __DIR__ . '/productivity-formulas.php';
 require __DIR__ . '/policy-exceptions.php';
 require __DIR__ . '/ops.php';
@@ -484,6 +485,7 @@ try {
     lockedSystemTests($db);
     appClassificationTests($db);
     appNamesTests($db);
+    windowTitlesTests($db);
     productivityFormulaTests($db);
     policyExceptionTests();
     opsTests($db);

@@ -24,10 +24,13 @@ function panelArchitectureTests(Database $db): void
     $db->run('UPDATE device_assignments SET starts_at=?-INTERVAL 60 DAY WHERE tenant_id=? AND id=?',[$day,$t,$da]);
     $event=Util::bin(Util::uuid());
     $db->run("INSERT INTO episodes (tenant_id,device_id,event_id,user_id,device_assignment_id,user_assignment_id,event_date,started_at,ended_at,process_name,site,window_title,active_seconds,idle_seconds,call_seconds,body_hash) VALUES (?,?,?,?,?,?,?,?,?,'WINWORD','example.test','PRIVATE TITLE MUST NOT LEAK',1800,1800,0,?)",[$t,$device,$event,$u['id'],$da,$ua,$day,"$day 12:00:00","$day 13:00:00",random_bytes(32)]);
+    // Titulos (2026-11-17): solo si la persona tiene «Sitios web visitados»; sin esa funcion no salen ni para la plataforma.
+    $db->run("DELETE FROM tenant_features WHERE tenant_id=? AND feature_code='sitios'",[$t]);
     $windows=expect(adminRequest($a,'GET',"/users/$uid/windows?from=$day&to=$to"),200,'windows aggregate');
     check(count($windows['data'])===1 && $windows['data'][0]['active_seconds']===1800 && $windows['data'][0]['idle_seconds']===1800 && $windows['data'][0]['sessions']===1,'windows aggregate active idle visits');
     $timeline=expect(adminRequest($a,'GET',"/users/$uid/timeline?day=$day&limit=1"),200,'timeline one page');
-    check(!str_contains(Util::json([$windows,$timeline]),'PRIVATE TITLE') && !array_key_exists('title',$timeline['data'][0]),'no titles even for platform');
+    check(!str_contains(Util::json([$windows,$timeline]),'PRIVATE TITLE') && !array_key_exists('title',$timeline['data'][0]) && !array_key_exists('titles',$windows['data'][0]),'no titles without the sitios function, even for platform');
+    $db->run("INSERT INTO tenant_features (tenant_id,feature_code) VALUES (?,'sitios')",[$t]);
     expect(adminRequest($a,'GET',"/users/$uid/windows?from=$to&to=$day"),422,'windows invalid range');
     foreach (['07:00:00'=>'temprano','08:00:00'=>'a_tiempo','08:15:00'=>'a_tiempo','08:15:01'=>'tarde','07:44:59'=>'temprano','10:30:00'=>'tarde'] as $clock=>$expected) {
         $start=(new DateTimeImmutable("$day $clock",new DateTimeZone('America/Bogota')))->setTimezone(new DateTimeZone('UTC'));

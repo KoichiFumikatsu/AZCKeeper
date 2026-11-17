@@ -87,8 +87,8 @@ final class Ingest
     private const BROWSERS = ['chrome', 'msedge', 'firefox', 'brave', 'opera', 'vivaldi', 'iexplore'];
     private ?array $sites = null;
     /**
-     * Sitio del navegador reconocido por el titulo de la ventana (p. ej. "Facebook"). El titulo nunca se guarda: solo la
-     * etiqueta del sitio, para clasificar productividad (decision 2026-10-01). Patrones mas largos primero.
+     * Sitio del navegador reconocido por el titulo de la ventana (p. ej. "Facebook"), para clasificar productividad
+     * (decision 2026-10-01). Patrones mas largos primero.
      */
     private function site(string $process, ?string $title): ?string
     {
@@ -116,10 +116,14 @@ final class Ingest
         if (!$assignment) { throw new ApiError(422, 'assignment_conflict'); }
         // Sin productividad ni cumplimiento (doble empleo usa los episodios guardados) no se guarda el episodio, pero se acusa como aceptado para que el agente no reintente.
         if (!array_intersect(['productividad', 'cumplimiento'], $this->functions())) { return self::ack($e->event_id); }
-        // El sitio solo se deriva si la persona tiene "Sitios web visitados".
-        $site = in_array('sitios', $this->functions(), true) ? $this->site($e->process_name, $e->window_title ?? null) : null;
+        // El sitio y el titulo solo se guardan si la persona tiene "Sitios web visitados" (titulo: decision del dueno
+        // 2026-11-17, como el Keeper anterior). Titulo tal cual lo envia el agente: la columna admite lo mismo que el
+        // contrato (1024 caracteres, 0073), asi que nunca se rechaza ni se recorta por largo.
+        $sites = in_array('sitios', $this->functions(), true);
+        $site = $sites ? $this->site($e->process_name, $e->window_title ?? null) : null;
+        $title = $sites ? ($e->window_title ?? null) : null;
         // The episode trigger writes the global dedupe ledger atomically with the raw event.
-        $this->write('INSERT INTO episodes (tenant_id,device_id,event_id,user_id,device_assignment_id,user_assignment_id,event_date,started_at,ended_at,process_name,site,window_title,active_seconds,idle_seconds,call_seconds,time_category,body_hash) VALUES (?,?,?,?,?,?,?,?,?,?,?,NULL,?,?,?,?,?)', [...$this->args($e->event_id), $this->c['user_id'], $this->c['assignment_id'], $assignment['id'], substr($start, 0, 10), $start, $end, $e->process_name, $site, $e->active_seconds, $e->idle_seconds, $e->call_seconds??0, $e->time_category??null, Util::hash($e)]);
+        $this->write('INSERT INTO episodes (tenant_id,device_id,event_id,user_id,device_assignment_id,user_assignment_id,event_date,started_at,ended_at,process_name,site,window_title,active_seconds,idle_seconds,call_seconds,time_category,body_hash) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', [...$this->args($e->event_id), $this->c['user_id'], $this->c['assignment_id'], $assignment['id'], substr($start, 0, 10), $start, $end, $e->process_name, $site, $title, $e->active_seconds, $e->idle_seconds, $e->call_seconds??0, $e->time_category??null, Util::hash($e)]);
         $this->c['timezone']=$assignment['timezone'];
         $this->markDays($e->started_at, $e->ended_at);
         return self::ack($e->event_id);

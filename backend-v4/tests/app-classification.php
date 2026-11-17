@@ -59,7 +59,7 @@ function appClassificationTests(Database $db): void
     $recompute();
     $chrome = $db->run("SELECT category,active_seconds FROM episode_daily WHERE tenant_id=? AND day=? AND user_id=? AND process_name='chrome' ORDER BY category", [$tenant, $day, $u['id']])->fetchAll();
     check(count($chrome) === 2 && array_sum(array_column($chrome, 'active_seconds')) == 900, 'chrome with and without site keeps one row per category ' . json_encode($chrome));
-    // Sitio reconocido al recibir: solo la etiqueta, nunca el titulo.
+    // Sitio reconocido al recibir: la etiqueta sale del titulo solo en navegadores.
     $class = new ReflectionClass(Keeper\Ingest::class); $ingest = $class->newInstanceWithoutConstructor();
     foreach (['db' => $db, 'c' => ['tenant_id' => $tenant]] as $prop => $value) { $class->getProperty($prop)->setValue($ingest, $value); }
     $site = (new ReflectionMethod($ingest, 'site'));
