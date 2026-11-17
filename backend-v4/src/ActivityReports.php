@@ -285,6 +285,8 @@ final class ActivityReports
               AND NOT EXISTS (SELECT 1 FROM app_classification k WHERE k.tenant_id=0x00000000000040008000000000000001 AND k.process_name=e.process_name AND k.category='system')
               GROUP BY e.process_name) apps
             ORDER BY active_seconds DESC,total_seconds DESC,process_name LIMIT ?",[$end,$start,$end,$start,$this->c['tenant_id'],$start,$end,$end,$start,...$args,(int)($_GET['limit']??20)])->fetchAll();
-        return AdminApi::response(['from'=>$from,'to'=>$to,'total_seconds'=>(int)($rows[0]['all_seconds']??0),'data'=>array_map(static fn($r)=>['process_name'=>$r['process_name'],'app'=>$r['process_name'],'total_seconds'=>(int)$r['total_seconds'],'active_seconds'=>(int)$r['active_seconds'],'idle_seconds'=>(int)$r['idle_seconds'],'sessions'=>(int)$r['sessions'],'users_count'=>(int)$r['users_count'],'percent_total'=>$r['all_seconds']>0?round(100*$r['total_seconds']/$r['all_seconds'],2):0],$rows)]);
+        // app: nombre legible (AppNames, 2026-11-17); process_name sigue siendo el proceso tal cual.
+        $names=new AppNames($this->db,$this->c['tenant_id']);
+        return AdminApi::response(['from'=>$from,'to'=>$to,'total_seconds'=>(int)($rows[0]['all_seconds']??0),'data'=>array_map(static fn($r)=>['process_name'=>$r['process_name'],'app'=>$names->name($r['process_name']),'total_seconds'=>(int)$r['total_seconds'],'active_seconds'=>(int)$r['active_seconds'],'idle_seconds'=>(int)$r['idle_seconds'],'sessions'=>(int)$r['sessions'],'users_count'=>(int)$r['users_count'],'percent_total'=>$r['all_seconds']>0?round(100*$r['total_seconds']/$r['all_seconds'],2):0],$rows)]);
     }
 }

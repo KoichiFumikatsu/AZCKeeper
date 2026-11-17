@@ -1,5 +1,5 @@
 {
-  "source_sha256": "01be6192e6072595cce079fd76a17727bda95242a7367f78048714c0692a92c2",
+  "source_sha256": "97c92479fa5034ff58e24eae786e061009e4379fd520e782c728920b546ba5d9",
   "paths": {
     "/me": {
       "get": {
@@ -26389,7 +26389,8 @@
                   {
                     "type": "null"
                   }
-                ]
+                ],
+                "description": "Nombre legible: la etiqueta de la empresa o de la base; sin etiqueta, la de un diccionario de procesos conocidos de Windows (2026-11-17). null si nadie conoce el proceso (la clave ya es el proceso). Los sitios (site:<sitio>) no cambian. La clave y las categorías no dependen de este nombre."
               },
               "base_category": {
                 "anyOf": [
@@ -26558,7 +26559,8 @@
           "type": "string"
         },
         "app": {
-          "type": "string"
+          "type": "string",
+          "description": "Nombre legible de la aplicación (2026-11-17): etiqueta de la empresa en la clasificación de apps, si no la de la base de Keeper, si no la de un diccionario de procesos conocidos de Windows (WINWORD → Word); si no se conoce, el proceso tal cual. Solo es un nombre: la clasificación y process_name no cambian."
         },
         "total_seconds": {
           "type": "integer",
@@ -30802,7 +30804,7 @@
         "app_name": {
           "type": "string",
           "maxLength": 190,
-          "description": "Nombre presentable de la aplicación, separado de process_name (K3: `app_name` de keeper_window_episode). Permite agrupar el \"top de apps\" por producto y no por ejecutable."
+          "description": "Nombre presentable de la aplicación, separado de process_name (K3: `app_name` de keeper_window_episode). Permite agrupar el \"top de apps\" por producto y no por ejecutable. En la lectura (API externa) lo pone el servidor con el mismo nombre legible que app de /reports/apps (2026-11-17); lo que envíe el agente no se guarda."
         },
         "call_app_hint": {
           "type": "string",
@@ -35450,6 +35452,7 @@
       "additionalProperties": false,
       "required": [
         "process_name",
+        "app",
         "site",
         "started_at",
         "ended_at"
@@ -35457,6 +35460,10 @@
       "properties": {
         "process_name": {
           "type": "string"
+        },
+        "app": {
+          "type": "string",
+          "description": "Nombre legible de la aplicación (2026-11-17): etiqueta de la empresa en la clasificación de apps, si no la de la base de Keeper, si no la de un diccionario de procesos conocidos de Windows (WINWORD → Word); si no se conoce, el proceso tal cual. Solo es un nombre: la clasificación y process_name no cambian."
         },
         "site": {
           "anyOf": [
@@ -35483,6 +35490,7 @@
       "additionalProperties": false,
       "required": [
         "process_name",
+        "app",
         "site",
         "active_seconds",
         "idle_seconds",
@@ -35491,6 +35499,10 @@
       "properties": {
         "process_name": {
           "type": "string"
+        },
+        "app": {
+          "type": "string",
+          "description": "Nombre legible de la aplicación (2026-11-17): etiqueta de la empresa en la clasificación de apps, si no la de la base de Keeper, si no la de un diccionario de procesos conocidos de Windows (WINWORD → Word); si no se conoce, el proceso tal cual. Solo es un nombre: la clasificación y process_name no cambian."
         },
         "site": {
           "anyOf": [
@@ -39742,7 +39754,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "Nombre legible del proceso de la evidencia (como app de /reports/apps); null sin proceso."
         },
         "seconds": {
           "oneOf": [
@@ -40832,6 +40845,7 @@
         "app_id",
         "day",
         "process_name",
+        "app",
         "active_seconds",
         "first_activity",
         "last_activity",
@@ -40865,6 +40879,11 @@
         "process_name": {
           "type": "string",
           "maxLength": 160
+        },
+        "app": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Nombre legible de la aplicación (2026-11-17): etiqueta de la empresa en la clasificación de apps, si no la de la base de Keeper, si no la de un diccionario de procesos conocidos de Windows (WINWORD → Word); si no se conoce, el proceso tal cual. Solo es un nombre: la clasificación y process_name no cambian."
         },
         "active_seconds": {
           "type": "integer",

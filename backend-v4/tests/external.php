@@ -90,6 +90,7 @@ function externalTests(Database $db): void
     expect(externalRequest('/ext/v1/members/'.$uid.'/activity'.$range.'&include_titles=true',$readKey['headers']),403,'title scope gate');
     expect(externalRequest('/ext/v1/members/'.$uid.'/check-ins'.$range.'&include_location=true',$readKey['headers']),403,'location scope gate');
     $activity=expect(externalRequest('/ext/v1/members/'.$uid.'/activity'.$range,$bearer),200,'private activity'); check(count($activity['data'])===1 && !isset($activity['data'][0]['window_title']),'titles omitted');
+    check($activity['data'][0]['process_name']==='editor' && $activity['data'][0]['app_name']==='editor','external app_name: unknown process keeps its name');
     $activity=expect(externalRequest('/ext/v1/members/'.$uid.'/activity'.$range.'&include_titles=true',$bearer),200,'authorized title'); check($activity['data'][0]['window_title']==='PRIVATE TITLE','explicit title disclosure');
     $presence=expect(externalRequest('/ext/v1/members/'.$uid.'/check-ins'.$day,$bearer),200,'local date bounds'); check(count($presence['data'])===2 && !isset($presence['data'][0]['location']),'UTC bounds and GPS omitted');
     $presence=expect(externalRequest('/ext/v1/members/'.$uid.'/check-ins'.$day.'&include_location=true',$bearer),200,'authorized location'); check($presence['data'][0]['location']['latitude']===4.1,'GPS explicit disclosure');

@@ -138,6 +138,9 @@ final class SupervisorReadModel
         if (!$ids) { return []; }
         [$where,$args]=$access->usersSql('u'); [$historical,$ha]=$access->usersSql('a','user_id');
         $in=implode(',',array_fill(0,count($ids),'?')); $facts=[]; $tid=Util::id($c['tenant_id']);
+        // app_name de la evidencia: nombre legible del proceso (AppNames, 2026-11-17). La identidad de la alerta sigue
+        // siendo el proceso (SupervisorSignals::alerts), asi que deduplicar no cambia.
+        $names=new AppNames($this->db,$c['tenant_id']);
         $restricted=$this->restrictedHistory($c,$access,$ids,$day,self::shift($day,1));
         $rows=$this->db->run("SELECT x.user_id,x.alert_type,x.severity,x.reviewed,x.evidence FROM dual_job_alerts x JOIN users u ON u.tenant_id=x.tenant_id AND u.id=x.user_id
             WHERE x.tenant_id=? AND x.day=? AND u.id IN ($in) AND $where",[$c['tenant_id'],$day,...$ids,...$args])->fetchAll();
@@ -147,14 +150,14 @@ final class SupervisorReadModel
             $apps=$r['alert_type']==='foreign_app'?($e['apps']??[[]]):[[]];
             foreach ($apps as $app) {
                 $facts[$r['user_id']][]=['tenant_id'=>$tid,'user_id'=>Util::id($r['user_id']),'day'=>$day,'type'=>$r['alert_type'],'severity'=>$r['severity'],'reviewed'=>(bool)$r['reviewed'],
-                    'process_name'=>is_string($app['process_name']??null)?$app['process_name']:null,'seconds'=>is_numeric($app['active_seconds']??$e['active_seconds']??null)?(int)($app['active_seconds']??$e['active_seconds']):null];
+                    'process_name'=>is_string($app['process_name']??null)?$app['process_name']:null,'app_name'=>is_string($app['process_name']??null)?$names->name($app['process_name']):null,'seconds'=>is_numeric($app['active_seconds']??$e['active_seconds']??null)?(int)($app['active_seconds']??$e['active_seconds']):null];
             }
         }
         $rows=$this->db->run("SELECT x.user_id,x.device_id,x.process_name,x.active_seconds,x.first_activity,x.last_activity,x.reviewed
             FROM suspicious_app_detections x JOIN users u ON u.tenant_id=x.tenant_id AND u.id=x.user_id JOIN user_assignments a ON a.tenant_id=x.tenant_id AND a.id=x.user_assignment_id AND a.user_id=x.user_id
             WHERE x.tenant_id=? AND x.day=? AND u.id IN ($in) AND $where AND $historical",[$c['tenant_id'],$day,...$ids,...$args,...$ha])->fetchAll();
         foreach ($rows as $r) {
-            $facts[$r['user_id']][]=['tenant_id'=>$tid,'user_id'=>Util::id($r['user_id']),'device_id'=>Util::id($r['device_id']),'day'=>$day,'type'=>'detection','process_name'=>$r['process_name'],
+            $facts[$r['user_id']][]=['tenant_id'=>$tid,'user_id'=>Util::id($r['user_id']),'device_id'=>Util::id($r['device_id']),'day'=>$day,'type'=>'detection','process_name'=>$r['process_name'],'app_name'=>$names->name($r['process_name']),
                 'seconds'=>(int)$r['active_seconds'],'first_at'=>self::dateTime($r['first_activity']),'last_at'=>self::dateTime($r['last_activity']),'reviewed'=>(bool)$r['reviewed']];
         }
         return [$facts,$restricted];

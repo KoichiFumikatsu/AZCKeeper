@@ -41,6 +41,11 @@ final class AppClassification
             $put($o['process_name'], []);
             $apps[$o['process_name']]['overrides'][] = ['id' => Util::id($o['id']), 'category' => $o['category'], 'area_id' => $o['area_id'] === null ? null : Util::id($o['area_id']), 'position_id' => $o['position_id'] === null ? null : Util::id($o['position_id'])];
         }
+        // Nombre legible (AppNames, 2026-11-17): sin etiqueta propia, la que resuelve AppNames (catalogo sin distinguir
+        // mayusculas, luego el diccionario). Un proceso desconocido sigue sin etiqueta (su clave ya es el proceso) y los
+        // sitios no cambian (la clave site:<sitio> ya trae su nombre). Ni la clave ni las categorias cambian.
+        $names = new AppNames($this->db, $this->tenant);
+        foreach ($apps as &$a) { if ($a['label'] === null && !str_starts_with($a['key'], 'site:')) { $a['label'] = $names->label($a['key']); } } unset($a);
         usort($apps, static fn ($a, $b) => $b['active_seconds_30d'] <=> $a['active_seconds_30d'] ?: strcmp($a['key'], $b['key']));
         $sites = array_map(fn ($s) => ['name' => $s['name'], 'pattern' => $s['pattern'], 'origin' => $s['tenant_id'] === $this->platform ? 'base' : 'company'],
             $this->db->run('SELECT * FROM app_sites WHERE tenant_id IN (?,?) AND active=TRUE ORDER BY name', [$this->tenant, $this->platform])->fetchAll());

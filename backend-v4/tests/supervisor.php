@@ -409,6 +409,7 @@ function supervisorScopeAndSignalsTests(Database $db): void
     $dto=expect(adminRequest($a,'GET',$summary),200,'deduplicate compliance');
     $apps=array_values(array_filter($dto['alerts']['data'],fn($x)=>$x['kind']==='suspicious_app'));
     check(count($apps)===1 && !str_contains(Util::json($dto),'must not appear'),'deduplicated sanitized evidence');
+    check($apps[0]['evidence']['process_name']==='foreign.exe' && $apps[0]['evidence']['app_name']==='foreign.exe','evidence app_name resolved (unknown process keeps its name)');
     check(array_key_exists('calculated_at',$dto['alerts']) && $dto['alerts']['calculated_at']===null,'unknown alert calculation time explicit');
     $db->run("INSERT INTO rollup_days (tenant_id,day,dirty,calculated_at,data_through) VALUES (?,?,FALSE,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))",[$t,$today]);
     $fresh=expect(adminRequest($a,'GET',$summary),200,'alert calculation freshness');

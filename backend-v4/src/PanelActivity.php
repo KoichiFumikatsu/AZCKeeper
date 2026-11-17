@@ -16,16 +16,18 @@ final class PanelActivity
         $start=Util::sqlTime((new \DateTimeImmutable($from,$zone))->format('c')); $end=Util::sqlTime((new \DateTimeImmutable($to,$zone))->format('c'));
         $base='FROM episodes e JOIN retention_settings r ON r.tenant_id=e.tenant_id WHERE e.tenant_id=? AND e.user_id=? AND e.event_date BETWEEN DATE(?)-INTERVAL 1 DAY AND DATE(?) AND e.event_date>=UTC_DATE()-INTERVAL r.raw_days DAY AND e.started_at<? AND e.ended_at>?';
         $args=[$this->c['tenant_id'],$user,$start,$end,$end,$start];
+        // app: nombre legible (AppNames, 2026-11-17), junto a process_name que no cambia.
+        $names=new AppNames($this->db,$this->c['tenant_id']);
         if ($op==='getUserWindows') {
             $part=static fn($col)=>"SUM(FLOOR(e.$col*TIMESTAMPDIFF(MICROSECOND,e.started_at,LEAST(e.ended_at,?))/TIMESTAMPDIFF(MICROSECOND,e.started_at,e.ended_at))-FLOOR(e.$col*TIMESTAMPDIFF(MICROSECOND,e.started_at,GREATEST(e.started_at,?))/TIMESTAMPDIFF(MICROSECOND,e.started_at,e.ended_at)))";
             $rows=$this->db->run("SELECT e.process_name,e.site,{$part('active_seconds')} active_seconds,{$part('idle_seconds')} idle_seconds,COUNT(*) sessions $base GROUP BY e.process_name,e.site ORDER BY active_seconds DESC,e.process_name,e.site",[$end,$start,$end,$start,...$args])->fetchAll();
-            foreach ($rows as &$row) { foreach (['active_seconds','idle_seconds','sessions'] as $f) { $row[$f]=(int)$row[$f]; } } unset($row);
+            foreach ($rows as &$row) { foreach (['active_seconds','idle_seconds','sessions'] as $f) { $row[$f]=(int)$row[$f]; } $row=['process_name'=>$row['process_name'],'app'=>$names->name($row['process_name'])]+$row; } unset($row);
             return AdminApi::response(['user_id'=>Util::id($user),'from'=>$from,'to'=>$to,'data'=>$rows]);
         }
         $limit=(int)($_GET['limit']??200); $offset=(int)($_GET['offset']??0);
         $rows=$this->db->run("SELECT e.process_name,e.site,GREATEST(e.started_at,?) started_at,LEAST(e.ended_at,?) ended_at $base ORDER BY e.started_at,e.device_id,e.event_id LIMIT ? OFFSET ?",[$start,$end,...$args,$limit+1,$offset])->fetchAll();
         $more=count($rows)>$limit; if ($more) { array_pop($rows); }
-        foreach ($rows as &$row) { $row['started_at']=Util::time($row['started_at']); $row['ended_at']=Util::time($row['ended_at']); } unset($row);
+        foreach ($rows as &$row) { $row['started_at']=Util::time($row['started_at']); $row['ended_at']=Util::time($row['ended_at']); $row=['process_name'=>$row['process_name'],'app'=>$names->name($row['process_name'])]+$row; } unset($row);
         return AdminApi::response(['user_id'=>Util::id($user),'day'=>$from,'data'=>$rows,'next_offset'=>$more?$offset+$limit:null]);
     }
     private function scope(string $permission): array

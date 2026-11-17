@@ -131,11 +131,13 @@ final class OperationsApi
         if (isset($_GET['user_id'])) { $user=Util::bin($_GET['user_id']); $this->access->user($user); $scope.=' AND u.id=?'; $args[]=$user; }
         $table=$op==='listDualJobAlerts'?'dual_job_alerts':'suspicious_app_detections';
         if (isset($_GET['reviewed'])) { $scope.=' AND s.reviewed=?'; $args[]=(int)$_GET['reviewed']; }
+        // Detecciones: app = nombre legible (AppNames, 2026-11-17); process_name sigue tal cual.
+        $names=$op==='listSuspiciousDetections'?new AppNames($this->db,$this->tenant):null;
         if ($op==='listDualJobAlerts' && isset($_GET['severity'])) { $scope.=' AND s.severity=?'; $args[]=$_GET['severity']; }
-        return $this->page("SELECT s.*,u.display_name FROM $table s JOIN users u ON u.tenant_id=s.tenant_id AND u.id=s.user_id JOIN retention_settings r ON r.tenant_id=s.tenant_id WHERE s.tenant_id=? AND s.day>=? AND s.day<? AND s.day>=DATE_SUB(UTC_DATE(),INTERVAL r.aggregate_months MONTH) AND $scope ORDER BY s.day DESC,s.id",[$this->tenant,$from,$to,...$args],static function($r) use ($op) {
+        return $this->page("SELECT s.*,u.display_name FROM $table s JOIN users u ON u.tenant_id=s.tenant_id AND u.id=s.user_id JOIN retention_settings r ON r.tenant_id=s.tenant_id WHERE s.tenant_id=? AND s.day>=? AND s.day<? AND s.day>=DATE_SUB(UTC_DATE(),INTERVAL r.aggregate_months MONTH) AND $scope ORDER BY s.day DESC,s.id",[$this->tenant,$from,$to,...$args],static function($r) use ($op,$names) {
             $out=['id'=>Util::id($r['id']),'user_id'=>Util::id($r['user_id']),'display_name'=>$r['display_name'],'day'=>$r['day']];
             if ($op==='listDualJobAlerts') { return $out+['alert_type'=>$r['alert_type'],'severity'=>$r['severity'],'evidence'=>$r['evidence']??'{}','reviewed'=>(bool)$r['reviewed'],'notes'=>$r['notes']]; }
-            return $out+['device_id'=>Util::id($r['device_id']),'app_id'=>Util::id($r['app_id']),'process_name'=>$r['process_name'],'active_seconds'=>(int)$r['active_seconds'],'first_activity'=>Util::time($r['first_activity']),'last_activity'=>Util::time($r['last_activity']),'reviewed'=>(bool)$r['reviewed']];
+            return $out+['device_id'=>Util::id($r['device_id']),'app_id'=>Util::id($r['app_id']),'process_name'=>$r['process_name'],'app'=>$names->name($r['process_name']),'active_seconds'=>(int)$r['active_seconds'],'first_activity'=>Util::time($r['first_activity']),'last_activity'=>Util::time($r['last_activity']),'reviewed'=>(bool)$r['reviewed']];
         });
     }
     private function coverage(?string $id,?object $b): array

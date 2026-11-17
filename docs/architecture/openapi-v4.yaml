@@ -16450,6 +16450,7 @@ components:
           - type: string
             maxLength: 200
           - type: 'null'
+          description: Nombre legible del proceso de la evidencia (como app de /reports/apps); null sin proceso.
         seconds:
           oneOf:
           - type: integer
@@ -17213,6 +17214,7 @@ components:
       additionalProperties: false
       required:
       - process_name
+      - app
       - site
       - active_seconds
       - idle_seconds
@@ -17220,6 +17222,12 @@ components:
       properties:
         process_name:
           type: string
+        app:
+          type: string
+          description: >-
+            Nombre legible de la aplicación (2026-11-17): etiqueta de la empresa en la clasificación de apps, si no la de la
+            base de Keeper, si no la de un diccionario de procesos conocidos de Windows (WINWORD → Word); si no se conoce,
+            el proceso tal cual. Solo es un nombre: la clasificación y process_name no cambian.
         site:
           anyOf:
           - type: string
@@ -17260,12 +17268,19 @@ components:
       additionalProperties: false
       required:
       - process_name
+      - app
       - site
       - started_at
       - ended_at
       properties:
         process_name:
           type: string
+        app:
+          type: string
+          description: >-
+            Nombre legible de la aplicación (2026-11-17): etiqueta de la empresa en la clasificación de apps, si no la de la
+            base de Keeper, si no la de un diccionario de procesos conocidos de Windows (WINWORD → Word); si no se conoce,
+            el proceso tal cual. Solo es un nombre: la clasificación y process_name no cambian.
         site:
           anyOf:
           - type: string
@@ -17646,6 +17661,10 @@ components:
                 - type: string
                   maxLength: 120
                 - type: 'null'
+                description: >-
+                  Nombre legible: la etiqueta de la empresa o de la base; sin etiqueta, la de un diccionario de procesos
+                  conocidos de Windows (2026-11-17). null si nadie conoce el proceso (la clave ya es el proceso). Los sitios
+                  (site:<sitio>) no cambian. La clave y las categorías no dependen de este nombre.
               base_category:
                 anyOf:
                 - enum:
@@ -20588,6 +20607,7 @@ components:
       - app_id
       - day
       - process_name
+      - app
       - active_seconds
       - first_activity
       - last_activity
@@ -20614,6 +20634,13 @@ components:
         process_name:
           type: string
           maxLength: 160
+        app:
+          type: string
+          maxLength: 160
+          description: >-
+            Nombre legible de la aplicación (2026-11-17): etiqueta de la empresa en la clasificación de apps, si no la de la
+            base de Keeper, si no la de un diccionario de procesos conocidos de Windows (WINWORD → Word); si no se conoce,
+            el proceso tal cual. Solo es un nombre: la clasificación y process_name no cambian.
         active_seconds:
           type: integer
           minimum: 0
@@ -23342,7 +23369,8 @@ components:
           description: >-
             Nombre presentable de la aplicación, separado de process_name (K3:
             `app_name` de keeper_window_episode). Permite agrupar el "top de apps"
-            por producto y no por ejecutable.
+            por producto y no por ejecutable. En la lectura (API externa) lo pone el servidor con el
+            mismo nombre legible que app de /reports/apps (2026-11-17); lo que envíe el agente no se guarda.
         call_app_hint:
           type: string
           maxLength: 190
@@ -26087,6 +26115,10 @@ components:
           type: string
         app:
           type: string
+          description: >-
+            Nombre legible de la aplicación (2026-11-17): etiqueta de la empresa en la clasificación de apps, si no la de la
+            base de Keeper, si no la de un diccionario de procesos conocidos de Windows (WINWORD → Word); si no se conoce,
+            el proceso tal cual. Solo es un nombre: la clasificación y process_name no cambian.
         total_seconds:
           type: integer
           minimum: 0
