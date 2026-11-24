@@ -35,6 +35,13 @@ function details(parent, fields) {
   const d = el('dl', undefined, 'details');
   fields.forEach(([name, value]) => { const r = el('div'); r.append(el('dt', name), el('dd', value ?? 'Sin dato')); d.append(r); }); parent.append(d);
 }
+/** Por qué no hay datos de una persona en el período: sin equipo, equipo que nunca se conectó o desde cuándo no se conecta. */
+function noDataText(contact, time) {
+  if (!contact) return 'Sin datos en este período.';
+  if (!contact.devices) return 'Sin datos en este período: esta persona no tiene ningún equipo en Keeper.';
+  if (!contact.last_seen_at) return 'Sin datos en este período: su equipo aún no se conecta a Keeper.';
+  return `Sin datos en este período. Última conexión de su equipo: ${time(contact.last_seen_at)}`;
+}
 function metrics(parent, fields) {
   const d = el('dl', undefined, 'kpi-grid coordinator-kpis');
   // La explicación de cada indicador va detrás de un icono «i» junto a su título (no como párrafo en la tarjeta).
@@ -651,15 +658,21 @@ export async function coordinator(ctx) {
           if (shiftDay(range.from, 1) !== range.to) firstShort.append(el('span', part({ day: 'numeric', month: 'numeric' }), 'metric-date'));
           firstShort.append(part({ hour: 'numeric', minute: '2-digit' }));
         }
-        metrics(kpis, [['Primera actividad', firstShort],['Horas activas', days.length ? hours(t.active_seconds) : 'Sin datos'], ['Productividad', ratio(t.productivity_percent, false), FORMULA_HELP], ['Focus', ratio(t.focus_score, false), 'Tiempo productivo más tiempo en apps neutras o sin clasificar ÷ jornada esperada.'], ['Puntualidad', punctual.length ? percent(punctual.filter(d => d.status !== 'tarde').length * 100 / punctual.length) : 'Sin dato', 'Sobre días laborables con actividad']]);
+        // Nada llegó de su equipo en el período (2026-11-24): «Sin datos» y desde cuándo, en vez de ceros que parecen no trabajo.
+        const blank = t.days_reported === 0;
+        if (blank) kpis.append(el('p', noDataText(act.data.contact, time), 'notice'));
+        metrics(kpis, [['Primera actividad', firstShort],['Horas activas', days.length && !blank ? hours(t.active_seconds) : 'Sin datos'], ['Productividad', blank ? 'Sin datos' : ratio(t.productivity_percent, false), FORMULA_HELP], ['Focus', blank ? 'Sin datos' : ratio(t.focus_score, false), 'Tiempo productivo más tiempo en apps neutras o sin clasificar ÷ jornada esperada.'], ['Puntualidad', punctual.length ? percent(punctual.filter(d => d.status !== 'tarde').length * 100 / punctual.length) : 'Sin dato', 'Sobre días laborables con actividad']]);
         const summary = tab('indicadores', 'Tiempo del período');
         tip(summary, 'Las llamadas ya forman parte del tiempo en uso. La entrada simulada está incluida en inactivo. «Sin dato» indica que el agente no midió la franja completa.', 'el tiempo del período');
         if (schedules.data) { const s = schedules.data.find(s => s.id === (u.effective_schedule_id || u.schedule_id)); details(summary, [['Horario', s ? `${s.name} · ${s.start_local}–${s.end_local} · ${s.timezone}` : 'Sin horario disponible'], ['Días', s ? s.days.map(d => ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'][d - 1]).join(', ') : 'Sin dato']]); } else dependency(summary, schedules, 'Horario');
-        simulatedNotice(summary, t.simulated_seconds); chart(summary, days, 'día', true);
-        metrics(summary, [['En uso', hours(t.active_seconds)], ['Inactivo', hours(t.idle_seconds)], ['Bloqueado', hours(t.locked_seconds)], ['Entrada simulada', hours(t.simulated_seconds)], ['Constancia', percent(t.constancy_pct)]]);
-        details(summary, [['Trabajo profundo (bloques de 25 min o más)', hours(t.deep_work_seconds)], ['En apps poco productivas', hours(t.distraction_seconds)], ['Cambios de contexto', t.context_switches],
-          ['Horario laboral (en uso)', hours(t.work_hours_active_seconds)], ['Almuerzo (en uso)', hours(t.lunch_active_seconds)], ['Fuera de horario (en uso)', hours(t.after_hours_active_seconds)], ['En llamadas', hours(t.call_seconds)]]);
-        await apps(summary, range, { user_id: id });
+        if (blank) summary.append(el('p', 'Sin datos del equipo en este período.', 'help'));
+        else {
+          simulatedNotice(summary, t.simulated_seconds); chart(summary, days, 'día', true);
+          metrics(summary, [['En uso', hours(t.active_seconds)], ['Inactivo', hours(t.idle_seconds)], ['Bloqueado', hours(t.locked_seconds)], ['Entrada simulada', hours(t.simulated_seconds)], ['Constancia', percent(t.constancy_pct)]]);
+          details(summary, [['Trabajo profundo (bloques de 25 min o más)', hours(t.deep_work_seconds)], ['En apps poco productivas', hours(t.distraction_seconds)], ['Cambios de contexto', t.context_switches],
+            ['Horario laboral (en uso)', hours(t.work_hours_active_seconds)], ['Almuerzo (en uso)', hours(t.lunch_active_seconds)], ['Fuera de horario (en uso)', hours(t.after_hours_active_seconds)], ['En llamadas', hours(t.call_seconds)]]);
+          await apps(summary, range, { user_id: id });
+        }
         const windows = tab('ventanas', 'Ventanas visitadas');
         await section(windows, 'Aplicaciones y sitios', async p => {
           const data = rows(await get(query(`/users/${id}/windows`, range)));
@@ -676,7 +689,8 @@ export async function coordinator(ctx) {
         rows(act.data);
         const daily = tab('dia', 'Actividad diaria');
         tip(daily, 'Una fila por día del período. Las llamadas son parte del tiempo activo; no se suman de nuevo.', 'la actividad diaria');
-        const columns = [...productColumns, ['Horario laboral', r => hours(r.work_hours_active_seconds)], ['Almuerzo', r => hours(r.lunch_active_seconds)], ['Fuera de horario', r => hours(r.after_hours_active_seconds)], ['Llamadas', r => hours(r.call_seconds)], ['Primer ingreso', r => time(r.first_activity)], ['Último evento', r => time(r.last_activity)]];
+        const columns = [...productColumns, ['Horario laboral', r => hours(r.work_hours_active_seconds)], ['Almuerzo', r => hours(r.lunch_active_seconds)], ['Fuera de horario', r => hours(r.after_hours_active_seconds)], ['Llamadas', r => hours(r.call_seconds)], ['Primer ingreso', r => time(r.first_activity)], ['Último evento', r => time(r.last_activity)]]
+          .map(([name, value]) => ['Día', 'Jornada esperada', 'Primer ingreso', 'Último evento'].includes(name) ? [name, value] : [name, r => r.reported === false ? 'Sin datos' : cellValue(r, value)]);
         pagedTable(daily, 'Actividad diaria', columns, act.data.data);
         csvButton(daily, `actividad-${id}-${range.from}`, columns, act.data.data);
         const presence = tab('presencia', 'Llegada y salida');

@@ -45,7 +45,12 @@ final class Application
                     : $this->admin($db, $r, fn () => $portal->context($r), $id);
             }
             elseif (str_starts_with($r->route, '/auth/')) { $response = $auth->admin()->handle($r); }
-            elseif (!str_starts_with($r->route, '/client/')) { $response = $this->admin($db, $r, fn () => $auth->admin()->context($r), $id); }
+            elseif (!str_starts_with($r->route, '/client/')) {
+                $session = $auth->admin();
+                $response = $this->admin($db, $r, fn () => $session->context($r), $id);
+                // La lectura ya respondio: si no se puede renovar la sesion se registra, no se pierde la respuesta.
+                try { $session->touchRead(); } catch (\PDOException $e) { error_log('keeper session_touch_failed code=' . ($e->errorInfo[1] ?? 0)); }
+            }
             // Modo mudado (Relocations): challenge y login de un equipo ya mudado responden 409 device_relocated sin tocar nada.
             elseif ($r->route === '/client/auth/challenges') { (new Relocations($db))->enforceBootstrap($r); $response = $this->ok($auth->challenge($r)); }
             elseif ($r->route === '/client/login') { (new Relocations($db))->enforceBootstrap($r); $response = $this->ok($auth->login($r)); }

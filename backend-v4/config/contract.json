@@ -1,5 +1,5 @@
 {
-  "source_sha256": "878e71a1567ec10f16ca8106c75408feccc817f8b8d4837cf1335e34391db559",
+  "source_sha256": "e54a86d438bb2f9264311ec940502c03b9009aa336a1cee764d5a8c872dc967a",
   "paths": {
     "/me": {
       "get": {
@@ -8117,7 +8117,7 @@
         ],
         "operationId": "getAppsReport",
         "summary": "getAppsReport",
-        "description": "Agregación SQL de episodes. from inclusivo/to exclusivo, máximo 31 días, zona del tenant. Total de segundos activos+idle; porcentaje sobre todo el conjunto filtrado antes del límite. tenant debe coincidir con X-Tenant-ID; filtros alias deben coincidir. Retención raw aplicada.",
+        "description": "Suma del resumen diario por aplicación (episode_daily). from inclusivo/to exclusivo, máximo 31 días, día local del horario de cada persona. Total de segundos activos+idle; porcentaje sobre todo el conjunto filtrado antes del límite. tenant debe coincidir con X-Tenant-ID; filtros alias deben coincidir. El día en curso lleva el atraso del cálculo (cada 10 minutos).",
         "security": [
           {
             "portalBearer": []
@@ -25650,6 +25650,7 @@
         "late_seconds",
         "status",
         "non_working_reason",
+        "reported",
         "expected_seconds",
         "scheduled_start",
         "punctuality_minutes",
@@ -25660,6 +25661,10 @@
         "longest_focus_streak_seconds"
       ],
       "properties": {
+        "reported": {
+          "description": "Ese día llegó algo del equipo de la persona (resumen de actividad o ventanas). Con false, los ceros del día significan «sin datos», no «no trabajó». No cambia totales, porcentajes ni status.",
+          "type": "boolean"
+        },
         "day": {
           "type": "string",
           "format": "date"
@@ -26021,10 +26026,14 @@
         "user_id",
         "from",
         "to",
+        "contact",
         "data",
         "totals"
       ],
       "properties": {
+        "contact": {
+          "$ref": "#/components/schemas/PersonContact"
+        },
         "user_id": {
           "type": "string",
           "format": "uuid"
@@ -26287,6 +26296,11 @@
                   "type": "null"
                 }
               ]
+            },
+            "days_reported": {
+              "description": "Días del período en que llegó algo del equipo (reported).",
+              "type": "integer",
+              "minimum": 0
             },
             "days_with_activity": {
               "type": "integer",
@@ -35356,9 +35370,13 @@
         "user_id",
         "display_name",
         "last_activity",
+        "contact",
         "totals"
       ],
       "properties": {
+        "contact": {
+          "$ref": "#/components/schemas/PersonContact"
+        },
         "user_id": {
           "type": "string",
           "format": "uuid"
@@ -35623,6 +35641,11 @@
                 }
               ]
             },
+            "days_reported": {
+              "description": "Días del período en que llegó algo del equipo (reported).",
+              "type": "integer",
+              "minimum": 0
+            },
             "days_with_activity": {
               "type": "integer",
               "minimum": 0
@@ -35737,6 +35760,32 @@
           "format": "date-time"
         },
         "data_through": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "PersonContact": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Equipos activos de la persona y última conexión del más reciente; sin equipo, 0 y null.",
+      "required": [
+        "devices",
+        "last_seen_at"
+      ],
+      "properties": {
+        "devices": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "last_seen_at": {
           "anyOf": [
             {
               "type": "string",
@@ -37305,12 +37354,17 @@
         "late_seconds",
         "status",
         "non_working_reason",
+        "reported",
         "scheduled_start",
         "punctuality_minutes",
         "arrival_deadline_at",
         "arrival_source"
       ],
       "properties": {
+        "reported": {
+          "description": "Ese día llegó algo del equipo de la persona (resumen de actividad o ventanas). Con false, los ceros del día significan «sin datos», no «no trabajó». No cambia totales, porcentajes ni status.",
+          "type": "boolean"
+        },
         "arrival_source": {
           "description": "De dónde salió la llegada (first_activity) - computer (agente) o door (paso por puerta); null si no hay llegada.",
           "anyOf": [

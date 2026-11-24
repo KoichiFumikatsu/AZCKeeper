@@ -102,17 +102,18 @@ final class ActivityReports
             $people=[];
             foreach ($rows as $row) {
                 $key=$row['user_id'];
-                $people[$key]??=['user_id'=>Util::id($key),'display_name'=>$row['display_name'],'last'=>null,'sums'=>[]];
+                $people[$key]??=['key'=>$key,'user_id'=>Util::id($key),'display_name'=>$row['display_name'],'last'=>null,'sums'=>[]];
                 foreach (self::SUM_FIELDS as $field) { $people[$key]['sums'][$field]=($people[$key]['sums'][$field]??0)+(int)$row[$field]; }
                 $people[$key]['rows'][]=$row;
                 if ($row['last_activity']!==null && ($people[$key]['last']===null || $row['last_activity']>$people[$key]['last'])) { $people[$key]['last']=$row['last_activity']; }
             }
+            $contacts=$this->contacts(array_keys($people));
             usort($people,static fn($a,$b)=>strcmp($a['display_name'],$b['display_name']) ?: strcmp($a['user_id'],$b['user_id']));
-            return AdminApi::response(['from'=>$from,'to'=>$to,'data'=>array_map(fn($p)=>['user_id'=>$p['user_id'],'display_name'=>$p['display_name'],'last_activity'=>$p['last']===null?null:Util::time($p['last']),'totals'=>$this->metrics($p['sums'])+self::measured($p['rows'])],array_values($people))]);
+            return AdminApi::response(['from'=>$from,'to'=>$to,'data'=>array_map(fn($p)=>['user_id'=>$p['user_id'],'display_name'=>$p['display_name'],'last_activity'=>$p['last']===null?null:Util::time($p['last']),'contact'=>$contacts[$p['key']],'totals'=>$this->metrics($p['sums'])+self::measured($p['rows'])],array_values($people))]);
         }
         $sums=[];
         foreach (self::SUM_FIELDS as $field) { $sums[$field]=array_sum(array_column($rows,$field)); }
-        return AdminApi::response(['user_id'=>Util::id($user),'from'=>$from,'to'=>$to,'data'=>$data,'totals'=>$this->metrics($sums)+self::measured($rows)]);
+        return AdminApi::response(['user_id'=>Util::id($user),'from'=>$from,'to'=>$to,'contact'=>$this->contacts([$user])[$user],'data'=>$data,'totals'=>$this->metrics($sums)+self::measured($rows)]);
     }
     /** Hechos internos por lote; los adaptadores antiguos conservan sus DTOs. */
     public function readRows(string $from,string $to,array $filters): array
@@ -142,6 +143,8 @@ final class ActivityReports
             $periodSums=implode(',',array_map(static fn($field)=>'IF(COUNT('.self::reportedPeriod($field).')=COUNT(*),SUM('.self::reportedPeriod($field).'),NULL) '.$field,self::PERIOD_FIELDS));
             $this->db->run("CREATE TEMPORARY TABLE activity_report_data ENGINE=InnoDB AS SELECT c.day,a.user_id,u.display_name,$periodSelect,
                 (d.user_id IS NOT NULL OR ed.user_id IS NOT NULL OR f.user_id IS NOT NULL) measured,
+                -- day_summary tiene una fila en 0 para todas las personas: solo hay dato si llego un resumen (muestras o tiempo) o ventanas.
+                (ed.user_id IS NOT NULL OR d.sample_count IS NOT NULL OR d.window_active_seconds IS NOT NULL OR d.first_activity IS NOT NULL OR COALESCE(d.active_seconds,0)+COALESCE(d.idle_seconds,0)+COALESCE(d.locked_seconds,0)>0) reported,
                 COALESCE(d.data_through,f.data_through,ed.last_activity) data_through,COALESCE(d.calculated_at,f.calculated_at) calculated_at,
                 CASE WHEN f.first_activity_time IS NOT NULL THEN 'focus' WHEN d.first_activity IS NOT NULL THEN 'summary' WHEN ed.first_activity IS NOT NULL THEN 'episodes' ELSE 'door' END arrival_source,
                 IF(COALESCE(d.last_activity,ed.last_activity) IS NULL,'door','computer') departure_source,".ActivityCalendar::holiday()." holiday_off,".ActivityCalendar::fullAbsence()." absence_off,
@@ -158,7 +161,7 @@ final class ActivityReports
                 $scheduled scheduled_at,$scheduledLocal scheduled_start,
                 f.first_activity_time,f.productivity_pct,f.constancy_pct,COALESCE(f.deep_work_sessions,0) deep_work_sessions,
                 COALESCE(f.longest_focus_streak_seconds,0) longest_focus_streak_seconds $base",$queryArgs);
-            $rows=$this->db->run('SELECT MAX(measured) measured,MAX(data_through) data_through,MAX(calculated_at) calculated_at,SUBSTRING_INDEX(GROUP_CONCAT(arrival_source ORDER BY first_activity IS NULL,first_activity),CHAR(44),1) arrival_source,'.$periodSums.',day,user_id,display_name,SUM(active_seconds) active_seconds,SUM(idle_seconds) idle_seconds,
+            $rows=$this->db->run('SELECT MAX(measured) measured,MAX(reported) reported,MAX(data_through) data_through,MAX(calculated_at) calculated_at,SUBSTRING_INDEX(GROUP_CONCAT(arrival_source ORDER BY first_activity IS NULL,first_activity),CHAR(44),1) arrival_source,'.$periodSums.',day,user_id,display_name,SUM(active_seconds) active_seconds,SUM(idle_seconds) idle_seconds,
                 SUBSTRING_INDEX(GROUP_CONCAT(departure_source ORDER BY last_activity IS NULL,last_activity DESC),CHAR(44),1) departure_source,MAX(holiday_off) holiday_off,MAX(absence_off) absence_off,
                 SUM(call_seconds) call_seconds,SUM(productive_seconds) productive_seconds,SUM(simulated_seconds) simulated_seconds,SUM(locked_seconds) locked_seconds,SUM(focus_seconds) focus_seconds,
                 SUM(window_active_seconds) window_active_seconds,SUM(unclassified_seconds) unclassified_seconds,
@@ -180,7 +183,7 @@ final class ActivityReports
                 if ($r['lunch_start']!==null) { $periods[$key]['lunch']=['start_at'=>Util::time($r['lunch_start']),'end_at'=>Util::time($r['lunch_end'])]; }
             }
             foreach ($rows as &$r) {
-                $key=bin2hex($r['user_id']).':'.$r['day']; $r['measured']=(bool)$r['measured'];
+                $key=bin2hex($r['user_id']).':'.$r['day']; $r['measured']=(bool)$r['measured']; $r['reported']=(bool)$r['reported'];
                 $r['work_periods']=array_values($periods[$key]['work']??[]); $r['lunch']=$periods[$key]['lunch']??null;
                 if ($r['first_activity']===null) { $r['arrival_source']=null; }
                 // Origen de la salida (last_activity, mismo orden que la llegada): computador o puerta; null sin salida.
@@ -241,6 +244,20 @@ final class ActivityReports
             'active_seconds'=>$totals['active_seconds'],'idle_seconds'=>$totals['idle_seconds'],'focus_score'=>$totals['focus_score'],'productivity_percent'=>$totals['productivity_percent'],
             'weekly_output'=>$series,'workload_by_area'=>array_slice($workload,0,100),'roster'=>array_slice($roster,0,20)]);
     }
+    /**
+     * Equipos activos de cada persona y ultima conexion del mas reciente (null: ninguno se ha conectado o no tiene equipo).
+     * @param list<string> $users ids binarios
+     * @return array<string,array{devices:int,last_seen_at:?string}>
+     */
+    private function contacts(array $users): array
+    {
+        $out=array_fill_keys($users,['devices'=>0,'last_seen_at'=>null]);
+        if (!$users) { return $out; }
+        foreach ($this->db->run("SELECT user_id,COUNT(*) devices,MAX(last_seen_at) seen FROM devices WHERE tenant_id=? AND status='active' AND user_id IN (".implode(',',array_fill(0,count($users),'?')).') GROUP BY user_id',[$this->c['tenant_id'],...$users])->fetchAll() as $r) {
+            $out[$r['user_id']]=['devices'=>(int)$r['devices'],'last_seen_at'=>$r['seen']===null?null:Util::time($r['seen'])];
+        }
+        return $out;
+    }
     /** Entrada simulada (agente 4.0.22+) y bloqueado (4.0.24+) del periodo: null si ningun dia lo midio, no cero. */
     private static function measured(array $rows): array
     {
@@ -256,6 +273,7 @@ final class ActivityReports
         }
         $constancy=array_filter(array_column($active,'constancy_pct'),static fn($v)=>$v!==null);
         $out['constancy_pct']=$constancy?round(array_sum($constancy)/count($constancy),2):null;
+        $out['days_reported']=count(array_unique(array_column(array_filter($rows,static fn($r)=>$r['reported']),'day')));
         $out['days_with_activity']=count(array_unique(array_column(array_filter($rows,static fn($r)=>(int)$r['active_seconds']>0),'day')));
         return $out;
     }
@@ -279,6 +297,8 @@ final class ActivityReports
         // Por que el dia no es laborable (2026-11-17), con el calendario de la persona como la jornada esperada (dayOff).
         // Si aplican varios: festivo de SU calendario > ausencia aprobada de dia completo > sin franja ese dia (no_schedule).
         // null en un dia laborable; no cambia status (sigue no_laborable en los tres casos).
+        // Llego algo del equipo ese dia; con reported=false los ceros son «sin datos», no «no trabajo» (2026-11-24).
+        $out['reported']=$r['reported'];
         $out['non_working_reason']=$r['expected_seconds']==0?($r['holiday_off']?'holiday':($r['absence_off']?'absence':'no_schedule')):null;
         $period=[]; foreach (self::PERIOD_FIELDS as $field) { $period[$field]=$r[$field]===null?null:(int)$r[$field]; }
         // Hora limite de llegada: entrada del horario + margen de puntualidad (el mismo que decide «tarde»).
@@ -295,21 +315,19 @@ final class ActivityReports
     }
     private function apps(string $from,string $to): array
     {
-        [$scope,$args]=$this->filter($_GET); $zone=new \DateTimeZone($this->c['timezone']);
-        $start=Util::sqlTime((new \DateTimeImmutable($from,$zone))->format('c')); $end=Util::sqlTime((new \DateTimeImmutable($to,$zone))->format('c'));
+        [$scope,$args]=$this->filter($_GET);
+        // Del resumen diario por aplicacion (episode_daily), no de episodes: sumar los episodios de un dia de ~160 personas
+        // tardaba minutos en el servidor (2026-11-24). Mismo dia local y mismo recorte que calcula ProductivityWorker, sin
+        // ventanas de sistema (no las guarda); el dia de hoy se ve con el atraso del calculo (cada 10 min).
         // Por aplicacion: activo (teclado/raton) e inactivo (ventana al frente sin uso) por separado; orden por uso activo.
-        $part=fn(string $col)=>"SUM(FLOOR(e.$col*TIMESTAMPDIFF(MICROSECOND,e.started_at,LEAST(e.ended_at,?))/TIMESTAMPDIFF(MICROSECOND,e.started_at,e.ended_at))-FLOOR(e.$col*TIMESTAMPDIFF(MICROSECOND,e.started_at,GREATEST(e.started_at,?))/TIMESTAMPDIFF(MICROSECOND,e.started_at,e.ended_at)))";
         $rows=$this->db->run("SELECT process_name,active_seconds,idle_seconds,active_seconds+idle_seconds total_seconds,sessions,users_count,SUM(active_seconds+idle_seconds) OVER () all_seconds
-            FROM (SELECT e.process_name,{$part('active_seconds')} active_seconds,{$part('idle_seconds')} idle_seconds,
-              COUNT(*) sessions,COUNT(DISTINCT e.user_id) users_count
-            FROM episodes e JOIN user_assignments a ON a.tenant_id=e.tenant_id AND a.id=e.user_assignment_id AND a.user_id=e.user_id
-              JOIN retention_settings r ON r.tenant_id=e.tenant_id
-            WHERE e.tenant_id=? AND e.event_date BETWEEN DATE_SUB(DATE(?),INTERVAL 1 DAY) AND DATE(?) AND e.event_date>=UTC_DATE()-INTERVAL r.raw_days DAY
-              AND e.started_at<? AND e.ended_at>? AND $scope
-              -- Ventanas de sistema (Keeper, pantalla de bloqueo; 0056) fuera del uso por aplicacion y de su porcentaje.
+            FROM (SELECT e.process_name,SUM(e.active_seconds) active_seconds,SUM(e.idle_seconds) idle_seconds,SUM(e.episode_count) sessions,COUNT(DISTINCT e.user_id) users_count
+            FROM episode_daily e JOIN user_assignments a ON a.tenant_id=e.tenant_id AND a.id=e.user_assignment_id AND a.user_id=e.user_id
+            WHERE e.tenant_id=? AND e.day>=? AND e.day<? AND $scope
+              -- Ventanas de sistema (Keeper, pantalla de bloqueo; 0056) fuera tambien de los dias importados de K3.
               AND NOT EXISTS (SELECT 1 FROM app_classification k WHERE k.tenant_id=0x00000000000040008000000000000001 AND k.process_name=e.process_name AND k.category='system')
               GROUP BY e.process_name) apps
-            ORDER BY active_seconds DESC,total_seconds DESC,process_name LIMIT ?",[$end,$start,$end,$start,$this->c['tenant_id'],$start,$end,$end,$start,...$args,(int)($_GET['limit']??20)])->fetchAll();
+            ORDER BY active_seconds DESC,total_seconds DESC,process_name LIMIT ?",[$this->c['tenant_id'],$from,$to,...$args,(int)($_GET['limit']??20)])->fetchAll();
         // app: nombre legible (AppNames, 2026-11-17); process_name sigue siendo el proceso tal cual.
         $names=new AppNames($this->db,$this->c['tenant_id']);
         return AdminApi::response(['from'=>$from,'to'=>$to,'total_seconds'=>(int)($rows[0]['all_seconds']??0),'data'=>array_map(static fn($r)=>['process_name'=>$r['process_name'],'app'=>$names->name($r['process_name']),'total_seconds'=>(int)$r['total_seconds'],'active_seconds'=>(int)$r['active_seconds'],'idle_seconds'=>(int)$r['idle_seconds'],'sessions'=>(int)$r['sessions'],'users_count'=>(int)$r['users_count'],'percent_total'=>$r['all_seconds']>0?round(100*$r['total_seconds']/$r['all_seconds'],2):0],$rows)]);

@@ -16,16 +16,37 @@ final class AdminAuth
         $token = $r->header('x-csrf-token');
         if ($r->header('origin') !== rtrim(Config::get('ORIGIN'), '/') || !hash_equals($this->csrf($cookie), $token) || !hash_equals($hash, hash('sha256', $token, true))) { throw new ApiError(403, 'csrf_invalid'); }
     }
+    /** Una lectura renueva la sesion como mucho cada 30 s (la inactividad vence a los 30 min). */
+    public const TOUCH_SECONDS = 30;
+    private ?array $read = null;
+
+    /**
+     * Sesion de la peticion. Solo una escritura toma las filas en exclusivo (sesion, cuenta y cliente de la cuenta) y renueva
+     * la sesion aqui. Una lectura no bloquea nada: con FOR UPDATE, un informe lento dejaba esperando a todos los equipos del
+     * cliente (Auth::lockOwner) y al resto de las pantallas (2026-11-24); la renueva touchRead() al terminar.
+     */
     public function identity(Request $r): array
     {
+        $write = $r->method !== 'GET';
         $cookie = $_COOKIE['__Host-keeper_admin'] ?? '';
-        $rows = $this->db->run('SELECT s.*,a.user_id,a.group_id,a.is_platform_admin,a.active,a.auth_version account_version,a.password_hash,a.must_change_password,a.email FROM admin_sessions s JOIN admin_accounts a ON a.tenant_id=s.tenant_id AND a.id=s.admin_id JOIN tenants t ON t.tenant_id=a.tenant_id WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>UTC_TIMESTAMP(6) AND s.idle_expires_at>UTC_TIMESTAMP(6) AND t.status=\'active\' LIMIT 2 FOR UPDATE', [hash('sha256', $cookie, true)])->fetchAll();
+        $rows = $this->db->run('SELECT s.*,a.user_id,a.group_id,a.is_platform_admin,a.active,a.auth_version account_version,a.password_hash,a.must_change_password,a.email FROM admin_sessions s JOIN admin_accounts a ON a.tenant_id=s.tenant_id AND a.id=s.admin_id JOIN tenants t ON t.tenant_id=a.tenant_id WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>UTC_TIMESTAMP(6) AND s.idle_expires_at>UTC_TIMESTAMP(6) AND t.status=\'active\' LIMIT 2' . ($write ? ' FOR UPDATE' : ''), [hash('sha256', $cookie, true)])->fetchAll();
         if (count($rows) !== 1 || !$rows[0]['active'] || $rows[0]['auth_version'] !== $rows[0]['account_version']) { throw new ApiError(401, 'session_expired'); }
         $s = $rows[0];
         if (!$s['is_platform_admin'] && !$this->db->one("SELECT id FROM users WHERE tenant_id=? AND id=? AND status='active' AND panel_login_enabled=TRUE", [$s['tenant_id'], $s['user_id']])) { throw new ApiError(401, 'session_expired'); }
-        if ($r->method !== 'GET') { $this->verifyCsrf($r, $cookie, $s['csrf_hash']); }
-        $this->db->run('UPDATE admin_sessions SET last_seen_at=UTC_TIMESTAMP(6),idle_expires_at=LEAST(expires_at,UTC_TIMESTAMP(6)+INTERVAL 30 MINUTE) WHERE tenant_id=? AND id=?', [$s['tenant_id'], $s['id']]);
+        if (!$write) { $this->read = $s; return $s; }
+        $this->verifyCsrf($r, $cookie, $s['csrf_hash']);
+        $this->touch($s);
         return $s;
+    }
+    private function touch(array $s): void
+    {
+        $this->db->run('UPDATE admin_sessions SET last_seen_at=UTC_TIMESTAMP(6),idle_expires_at=LEAST(expires_at,UTC_TIMESTAMP(6)+INTERVAL 30 MINUTE) WHERE tenant_id=? AND id=?', [$s['tenant_id'], $s['id']]);
+    }
+    /** Renueva la sesion de una lectura que termino bien, fuera de su transaccion (una sola sentencia). */
+    public function touchRead(): void
+    {
+        $s = $this->read; $this->read = null;
+        if ($s !== null && strtotime($s['last_seen_at'] . ' UTC') <= time() - self::TOUCH_SECONDS) { $this->touch($s); }
     }
     public function context(Request $r): array
     {
@@ -38,7 +59,7 @@ final class AdminAuth
         $foreign = !$s['is_platform_admin'] && $tenant !== $s['tenant_id'];
         if ($foreign && !in_array($tenant, $this->groupTenants($s), true)) { throw new ApiError(404, 'resource_not_found'); }
         if ($tenantRoute && $r->header('x-tenant-id') !== '' && Util::bin($r->header('x-tenant-id')) !== $tenant) { throw new ApiError(404, 'resource_not_found'); }
-        $t = $this->db->one('SELECT * FROM tenants WHERE tenant_id=? FOR UPDATE', [$tenant]);
+        $t = $this->db->one('SELECT * FROM tenants WHERE tenant_id=?' . ($r->method === 'GET' ? '' : ' FOR UPDATE'), [$tenant]);
         // Empresa eliminada: solo queda su registro minimo para la auditoria; para el panel no existe.
         if (!$t || $t['deleted_at'] !== null) { throw new ApiError(404, 'resource_not_found'); }
         if (!$s['is_platform_admin'] && $t['status'] !== 'active') { throw new ApiError(403, 'permission_denied'); }
@@ -80,10 +101,13 @@ final class AdminAuth
     public function principal(array $c): string
     {
         $p = $this->db->one("SELECT id FROM principals WHERE tenant_id=? AND admin_tenant_id=? AND admin_id=? AND kind='admin'", [$c['tenant_id'], $c['admin_tenant_id'], $c['admin_id']]);
-        if ($p) { return $p['id']; }
-        $id = Util::bin(Util::uuid());
-        $this->db->run("INSERT INTO principals (tenant_id,id,kind,admin_tenant_id,admin_id) VALUES (?,?,'admin',?,?)", [$c['tenant_id'], $id, $c['admin_tenant_id'], $c['admin_id']]);
-        return $id;
+        return $p['id'] ?? $this->insertPrincipal($c);
+    }
+    /** Dos primeras lecturas a la vez: la que pierde usa el principal que creo la otra (clave unica por cuenta y cliente). */
+    public function insertPrincipal(array $c): string
+    {
+        $this->db->run("INSERT INTO principals (tenant_id,id,kind,admin_tenant_id,admin_id) VALUES (?,?,'admin',?,?) ON DUPLICATE KEY UPDATE kind='admin'", [$c['tenant_id'], Util::bin(Util::uuid()), $c['admin_tenant_id'], $c['admin_id']]);
+        return $this->db->one("SELECT id FROM principals WHERE tenant_id=? AND admin_tenant_id=? AND admin_id=? AND kind='admin'", [$c['tenant_id'], $c['admin_tenant_id'], $c['admin_id']])['id'];
     }
     public function handle(Request $r): array
     {
@@ -91,7 +115,7 @@ final class AdminAuth
         return $this->db->transaction(function () use ($r): array {
             if ($r->route === '/auth/csrf') {
                 if (isset($_COOKIE['__Host-keeper_admin'])) {
-                    try { $this->identity($r); return AdminApi::response(['csrf_token' => $this->csrf($_COOKIE['__Host-keeper_admin'])]); }
+                    try { $this->identity($r); $this->touchRead(); return AdminApi::response(['csrf_token' => $this->csrf($_COOKIE['__Host-keeper_admin'])]); }
                     catch (ApiError $e) { if ($e->status!==401) { throw $e; } }
                 }
                 $token = Util::b64(random_bytes(32)); $csrf = $this->csrf($token);

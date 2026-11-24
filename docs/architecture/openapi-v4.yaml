@@ -5306,9 +5306,10 @@ paths:
       - admin
       operationId: getAppsReport
       summary: getAppsReport
-      description: Agregación SQL de episodes. from inclusivo/to exclusivo, máximo 31 días, zona del tenant. Total
-        de segundos activos+idle; porcentaje sobre todo el conjunto filtrado antes del límite. tenant debe coincidir
-        con X-Tenant-ID; filtros alias deben coincidir. Retención raw aplicada.
+      description: Suma del resumen diario por aplicación (episode_daily). from inclusivo/to exclusivo, máximo 31 días, día
+        local del horario de cada persona. Total de segundos activos+idle; porcentaje sobre todo el conjunto filtrado antes
+        del límite. tenant debe coincidir con X-Tenant-ID; filtros alias deben coincidir. El día en curso lleva el atraso del
+        cálculo (cada 10 minutos).
       security:
       - portalBearer: []
       - adminSession: []
@@ -20087,6 +20088,22 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PeopleReportRow'
+    PersonContact:
+      type: object
+      additionalProperties: false
+      description: Equipos activos de la persona y última conexión del más reciente; sin equipo, 0 y null.
+      required:
+      - devices
+      - last_seen_at
+      properties:
+        devices:
+          type: integer
+          minimum: 0
+        last_seen_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
     PeopleReportRow:
       type: object
       additionalProperties: false
@@ -20094,8 +20111,11 @@ components:
       - user_id
       - display_name
       - last_activity
+      - contact
       - totals
       properties:
+        contact:
+          $ref: '#/components/schemas/PersonContact'
         user_id:
           type: string
           format: uuid
@@ -20262,6 +20282,10 @@ components:
                 minimum: 0
                 maximum: 100
               - type: 'null'
+            days_reported:
+              description: Días del período en que llegó algo del equipo (reported).
+              type: integer
+              minimum: 0
             days_with_activity:
               type: integer
               minimum: 0
@@ -26701,6 +26725,7 @@ components:
       - late_seconds
       - status
       - non_working_reason
+      - reported
       - expected_seconds
       - scheduled_start
       - punctuality_minutes
@@ -26710,6 +26735,11 @@ components:
       - deep_work_sessions
       - longest_focus_streak_seconds
       properties:
+        reported:
+          description: >-
+            Ese día llegó algo del equipo de la persona (resumen de actividad o ventanas). Con false, los ceros del día
+            significan «sin datos», no «no trabajó». No cambia totales, porcentajes ni status.
+          type: boolean
         day:
           type: string
           format: date
@@ -26932,9 +26962,12 @@ components:
       - user_id
       - from
       - to
+      - contact
       - data
       - totals
       properties:
+        contact:
+          $ref: '#/components/schemas/PersonContact'
         user_id:
           type: string
           format: uuid
@@ -27103,6 +27136,10 @@ components:
                 minimum: 0
                 maximum: 100
               - type: 'null'
+            days_reported:
+              description: Días del período en que llegó algo del equipo (reported).
+              type: integer
+              minimum: 0
             days_with_activity:
               type: integer
               minimum: 0
@@ -27135,11 +27172,17 @@ components:
       - late_seconds
       - status
       - non_working_reason
+      - reported
       - scheduled_start
       - punctuality_minutes
       - arrival_deadline_at
       - arrival_source
       properties:
+        reported:
+          description: >-
+            Ese día llegó algo del equipo de la persona (resumen de actividad o ventanas). Con false, los ceros del día
+            significan «sin datos», no «no trabajó». No cambia totales, porcentajes ni status.
+          type: boolean
         arrival_source:
           description: De dónde salió la llegada (first_activity) - computer (agente) o door (paso por puerta); null si no hay llegada.
           anyOf:

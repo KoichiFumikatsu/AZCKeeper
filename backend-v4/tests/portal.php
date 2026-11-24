@@ -509,6 +509,7 @@ function portalFirmFilterTests(Database $db): void
                 gmdate('Y-m-d', $start), gmdate('Y-m-d H:i:s', $start), gmdate('Y-m-d H:i:s', $start + 360), $process, random_bytes(32)]);
     }
     $today = new DateTimeImmutable('today', new DateTimeZone($db->one('SELECT timezone FROM tenants WHERE tenant_id=?', [$t])['timezone']));
+    calculateDays($db, $t, [$today->modify('-2 days')->format('Y-m-d'), $today->modify('-1 day')->format('Y-m-d'), $today->format('Y-m-d')]);
     $apps = '/reports/apps?from=' . $today->modify('-2 days')->format('Y-m-d') . '&to=' . $today->modify('+1 day')->format('Y-m-d');
     // Las dos puertas con la misma cuenta: mismo estado; con 200 la misma respuesta, con error el mismo codigo.
     $both = function (string $who, string $query, int $status, string $label) use ($accounts, $tokens, $apps): array {

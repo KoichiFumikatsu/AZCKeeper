@@ -116,7 +116,8 @@ final class AdminApi
     public function recompileScope(): ?array { return !$this->dirtied || $this->recompileAll ? null : array_values($this->recompileDevices); }
     private function row(string $table, string $id, string $key='id'): array
     {
-        $row=$this->db->one("SELECT * FROM $table WHERE tenant_id=? AND $key=? FOR UPDATE",[$this->tenant,$id]);
+        // Una lectura muestra la fila sin tomarla (GET /tenants/{id} y las fichas bloqueaban los envios de los equipos).
+        $row=$this->db->one("SELECT * FROM $table WHERE tenant_id=? AND $key=?".($this->r->method==='GET'?'':' FOR UPDATE'),[$this->tenant,$id]);
         if (!$row) { throw new ApiError(404,'resource_not_found'); } return $row;
     }
     // En lote (batchUsers) no hay If-Match: la version de cada persona se compara alli, una vez, antes de sus pasos.

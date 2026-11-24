@@ -100,6 +100,7 @@ function appNamesTests(Database $db): void
         $db->run('INSERT INTO episodes (tenant_id,device_id,event_id,user_id,device_assignment_id,user_assignment_id,event_date,started_at,ended_at,process_name,active_seconds,idle_seconds,body_hash) VALUES (?,?,?,?,?,?,?,?,?,?,300,60,?)',
             [$ot, $odevice, Util::bin(Util::uuid()), $o['ag808']['id'], $oda, $oua, gmdate('Y-m-d', $start + $offset), gmdate('Y-m-d H:i:s', $start + $offset), gmdate('Y-m-d H:i:s', $start + $offset + 360), $process, random_bytes(32)]);
     }
+    calculateDays($db, $ot, [gmdate('Y-m-d', $start - 86400), gmdate('Y-m-d', $start), $local]);
     $app = Util::bin(Util::uuid());
     $db->run("INSERT INTO suspicious_apps (tenant_id,id,app_pattern,category,description,active) VALUES (?,?,'anydesk','remote_desktop','',TRUE)", [$ot, $app]);
     $db->run('INSERT INTO suspicious_app_detections (tenant_id,id,user_id,user_assignment_id,device_id,app_id,day,process_name,active_seconds,first_activity,last_activity) VALUES (?,?,?,?,?,?,?,?,600,?,?)',
