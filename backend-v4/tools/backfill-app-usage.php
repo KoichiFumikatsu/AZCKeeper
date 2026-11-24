@@ -13,7 +13,7 @@ declare(strict_types=1);
  * transaccion corta con el orden de bloqueos del calculo (tenants en compartido, app_usage_days, app_usage_daily). Si el
  * calculo ya escribio esa fecha con datos mas nuevos, la deja como esta. Repetible y reanudable: cada fecha queda confirmada
  * al terminarla y volver a correrlo reescribe lo mismo. Se puede correr con el calculo de productividad andando.
- * Solo escribe app_usage_daily y app_usage_days: no toca episodes, episode_daily, day_summary, focus_daily ni los dias
+ * Solo escribe app_usage_daily, page_usage_daily y app_usage_days: no toca episodes, episode_daily, day_summary, focus_daily ni los dias
  * importados de K3 (k3-import-*).
  * Fechas (event_date, UTC): desde UTC_DATE()-30, la primera que suma la clasificacion, hasta hoy o la ultima con episodios.
  */
@@ -46,7 +46,7 @@ try {
                 $written['days'] === [] ? 'sin cambios, el calculo ya la escribio con datos mas nuevos' : $written['rows'] . ' filas', (int) round(1000 * (microtime(true) - $began)));
         }
     }
-    $db->run('DROP TEMPORARY TABLE IF EXISTS app_usage_backfill');
+    foreach (['app_usage_backfill', 'app_usage_backfill_pages'] as $x) { $db->run("DROP TEMPORARY TABLE IF EXISTS $x"); }
     printf("listo: %d clientes, %d fechas, %d filas, %d fechas ya al dia por el calculo, %.1f s\n", count($tenants), $total['days'], $total['rows'], $total['kept'], microtime(true) - $start);
 } catch (Throwable $e) {
     fwrite(STDERR, 'backfill_failed: ' . get_class($e) . ': ' . CronRun::clean($e->getMessage()) . PHP_EOL);

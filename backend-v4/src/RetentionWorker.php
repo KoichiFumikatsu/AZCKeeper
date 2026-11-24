@@ -8,8 +8,8 @@ namespace Keeper;
  * en los demás (piloto, por defecto) solo cuenta actividad. Ubicación aplica siempre su plazo propio de 90 días.
  *
  * Lo único que toca: el detalle de actividad (episodes, su llave de deduplicación episode_ingest_keys y
- * activity_snapshots), los resúmenes diarios (episode_daily, day_summary, focus_daily, el uso por app app_usage_daily y
- * sus controles rollup_days y app_usage_days) y los registros técnicos de los equipos (client_logs), además de
+ * activity_snapshots), los resúmenes diarios (episode_daily, day_summary, focus_daily, el uso por app app_usage_daily, las
+ * páginas sin reconocer page_usage_daily, siempre a los días del detalle, y sus controles rollup_days y app_usage_days) y los registros técnicos de los equipos (client_logs), además de
  * device_locations sin caso de pérdida abierto.
  * Nunca auditoría, personas, equipos, organización, reglas ni altas.
  *
@@ -73,6 +73,21 @@ final class RetentionWorker
         ];
     }
 
+    /**
+     * Nombres de pagina sin reconocer por persona (0075): pueden traer nombres de clientes. Viven lo mismo que el detalle
+     * (raw_days, 90 dias) y se borran siempre, tambien con la retencion apagada, como la ubicacion (decision del dueno
+     * 2026-11-24). La copia mensual es aparte: tools/backup-pages.php.
+     */
+    private function purgePages(string $tenant, string $before, int $batch, float $deadline): int
+    {
+        for ($total = 0; microtime(true) < $deadline;) {
+            $n = $this->db->run("DELETE FROM page_usage_daily WHERE tenant_id=? AND day<? LIMIT $batch", [$tenant, $before])->rowCount();
+            $total += $n;
+            if ($n < $batch) { break; }
+        }
+        return $total;
+    }
+
     private function tenant(string $tenant, int $batch, float $deadline): array
     {
         $started = microtime(true);
@@ -92,7 +107,8 @@ final class RetentionWorker
                 UNION SELECT day FROM activity_snapshots WHERE tenant_id=? AND day<?) x', [$tenant, $raw . ' 00:00:00', $raw, $tenant, $raw])['n'];
             $days['aggregate'] = (int) $this->db->one('SELECT COUNT(*) n FROM (SELECT day d FROM day_summary WHERE tenant_id=? AND day<?
                 UNION SELECT day FROM episode_daily WHERE tenant_id=? AND day<? UNION SELECT day FROM focus_daily WHERE tenant_id=? AND day<?
-                UNION SELECT day FROM app_usage_daily WHERE tenant_id=? AND day<?) x', [$tenant, $agg, $tenant, $agg, $tenant, $agg, $tenant, $agg])['n'];
+                UNION SELECT day FROM app_usage_daily WHERE tenant_id=? AND day<?) x',
+                [$tenant, $agg, $tenant, $agg, $tenant, $agg, $tenant, $agg])['n'];
             foreach (self::targets($cut) as [, $table, $where, $args]) {
                 $rows[$table] = 0;
                 if ($mode === 'dry_run') {
@@ -109,6 +125,7 @@ final class RetentionWorker
                 if (!$complete) { break; }
             }
             $rows['device_locations'] = (new DeviceLocations($this->db))->purge($tenant,$batch,$deadline);
+            $rows['page_usage_daily'] = $this->purgePages($tenant, $raw, $batch, $deadline);
         } catch (\Throwable $e) {
             $complete = false;
             $error = mb_substr(get_class($e) . ($e instanceof \PDOException ? ' ' . ($e->errorInfo[0] ?? $e->getCode()) . '/' . ($e->errorInfo[1] ?? '') : '') . ': ' . CronRun::clean($e->getMessage()), 0, 200);

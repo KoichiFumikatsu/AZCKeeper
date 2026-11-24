@@ -1,5 +1,5 @@
 {
-  "source_sha256": "2f37ec5e1ca17d7f3eb2c304f86cd83eeceac6f6c91c934457db4406ed453d2b",
+  "source_sha256": "408dfd595e73bab6af02adb7365448d5a237d2c6e568b4f4828cbc689bbe8a28",
   "paths": {
     "/me": {
       "get": {
@@ -23759,7 +23759,7 @@
         ],
         "operationId": "getAppClassification",
         "summary": "Clasificación de aplicaciones",
-        "description": "Base de la plataforma, clasificación de la empresa, excepciones por área o cargo y uso de los últimos 30 días.",
+        "description": "Base de la plataforma, clasificación de la empresa, excepciones por área o cargo, uso de los últimos 30 días y páginas de navegador por revisar de los últimos 7 (solo con actividad.titulos_ver).",
         "security": [
           {
             "portalBearer": []
@@ -23847,7 +23847,7 @@
         ],
         "operationId": "putAppClassification",
         "summary": "Clasificar aplicación o sitio",
-        "description": "Clasificación de la empresa; \"unclassified\" vuelve a la base. Recalcula los últimos 30 días.",
+        "description": "Clasificación de la empresa; \"unclassified\" vuelve a la base. Recalcula los últimos 30 días. La página sin reconocer no se clasifica (422 reserved_site).",
         "security": [
           {
             "adminSession": [],
@@ -26692,7 +26692,8 @@
       "additionalProperties": false,
       "required": [
         "apps",
-        "sites"
+        "sites",
+        "pages_review"
       ],
       "properties": {
         "apps": {
@@ -26707,7 +26708,8 @@
               "company_category",
               "active_seconds_30d",
               "people_30d",
-              "overrides"
+              "overrides",
+              "classifiable"
             ],
             "properties": {
               "key": {
@@ -26765,6 +26767,10 @@
               "people_30d": {
                 "type": "integer",
                 "minimum": 0
+              },
+              "classifiable": {
+                "type": "boolean",
+                "description": "false solo en «Página sin reconocer» (2026-11-24): páginas de navegador cuyo título no corresponde a ningún sitio. Siempre cuentan como sin clasificar, aunque el navegador esté clasificado; clasificar esa clave responde 422 reserved_site. Se resuelve agregando el sitio (POST /app-sites)."
               },
               "overrides": {
                 "type": "array",
@@ -26844,6 +26850,83 @@
               }
             }
           }
+        },
+        "pages_review": {
+          "description": "Páginas por revisar (2026-11-24): páginas de navegador sin sitio reconocido en los últimos 7 días, por el nombre de la página (último segmento del título sin el nombre del navegador). null si la cuenta no tiene actividad.titulos_ver. Solo cuenta lo recibido desde que existe, de personas con «Sitios web visitados».",
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "active_seconds",
+                "browser_seconds",
+                "pages",
+                "others"
+              ],
+              "properties": {
+                "active_seconds": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Tiempo en uso de todas las páginas sin reconocer."
+                },
+                "browser_seconds": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Tiempo en uso en navegadores del mismo periodo."
+                },
+                "pages": {
+                  "type": "array",
+                  "maxItems": 100,
+                  "description": "Solo nombres usados por 3 o más personas, los 100 de más tiempo en uso.",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "name",
+                      "active_seconds",
+                      "people"
+                    ],
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "maxLength": 120
+                      },
+                      "active_seconds": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "people": {
+                        "type": "integer",
+                        "minimum": 3
+                      }
+                    }
+                  }
+                },
+                "others": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "description": "Las demás, sumadas y sin nombre.",
+                  "required": [
+                    "names",
+                    "active_seconds"
+                  ],
+                  "properties": {
+                    "names": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "active_seconds": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       }
     },
@@ -36349,7 +36432,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "Sitio reconocido por el título de la página; «Página sin reconocer» si ninguno coincide (2026-11-24, cuenta como sin clasificar). null si no es navegador, no hay título, la persona no tiene «Sitios web visitados» o es anterior."
         },
         "started_at": {
           "type": "string",
@@ -36401,7 +36485,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "Sitio reconocido por el título de la página; «Página sin reconocer» si ninguno coincide (2026-11-24, cuenta como sin clasificar). null si no es navegador, no hay título, la persona no tiene «Sitios web visitados» o es anterior."
         },
         "active_seconds": {
           "type": "integer",

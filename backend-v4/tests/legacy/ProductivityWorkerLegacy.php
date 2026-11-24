@@ -4,6 +4,7 @@ namespace Keeper;
 
 // Copia congelada de src/ProductivityWorker.php en a28623c (una transaccion larga por dia, rollup_days FOR UPDATE al
 // empezar). Solo para pruebas: comparar resultados con el calculo nuevo y reproducir el deadlock con un envio.
+// Unico cambio (2026-11-24): la regla de la pagina sin reconocer, igual que en el calculo nuevo; se compara el metodo, no la regla.
 final class ProductivityWorkerLegacy
 {
     public const VERSION='activity-b1-1';
@@ -50,8 +51,8 @@ final class ProductivityWorkerLegacy
                       COALESCE(FLOOR(call_seconds*FLOOR(active_seconds*b/duration)/NULLIF(active_seconds,0))-FLOOR(call_seconds*FLOOR(active_seconds*a/duration)/NULLIF(active_seconds,0)),0) calls
                     FROM (SELECT e.user_id,e.user_assignment_id,e.device_id,e.event_id,e.process_name,
                       -- Sistema (Keeper, pantalla de bloqueo) es de la base de la plataforma y manda sobre empresa y excepciones.
-                      IF(kp.category='system','system',COALESCE(op.category,oa.category,NULLIF(kt.category,'unclassified'),NULLIF(kp.category,'unclassified'),
-                        IF(e.site IS NULL,NULL,COALESCE(NULLIF(bt.category,'unclassified'),NULLIF(bp.category,'unclassified'))),'unclassified')) category,e.active_seconds,e.idle_seconds,e.call_seconds,
+                      IF(kp.category='system','system',IF(e.site=?,'unclassified',COALESCE(op.category,oa.category,NULLIF(kt.category,'unclassified'),NULLIF(kp.category,'unclassified'),
+                        IF(e.site IS NULL,NULL,COALESCE(NULLIF(bt.category,'unclassified'),NULLIF(bp.category,'unclassified'))),'unclassified'))) category,e.active_seconds,e.idle_seconds,e.call_seconds,
                       GREATEST(e.started_at,c.starts_at) first_at,LEAST(e.ended_at,c.ends_at) last_at,
                       TIMESTAMPDIFF(MICROSECOND,e.started_at,e.ended_at) duration,
                       TIMESTAMPDIFF(MICROSECOND,e.started_at,GREATEST(e.started_at,c.starts_at)) a,
@@ -65,7 +66,7 @@ final class ProductivityWorkerLegacy
                     LEFT JOIN app_classification bt ON bt.tenant_id=e.tenant_id AND bt.process_name=e.process_name
                     LEFT JOIN app_classification bp ON bp.tenant_id=0x00000000000040008000000000000001 AND bp.process_name=e.process_name
                     WHERE e.tenant_id=? AND e.event_date BETWEEN DATE_SUB(?,INTERVAL 2 DAY) AND DATE_ADD(?,INTERVAL 1 DAY)
-                      AND e.started_at<c.ends_at AND e.ended_at>c.starts_at) x",[$tenant,$day,$day]);
+                      AND e.started_at<c.ends_at AND e.ended_at>c.starts_at) x",[Ingest::UNKNOWN_SITE,$tenant,$day,$day]);
                 // Las ventanas de sistema (0056) no cuentan en ninguna medida de ventanas: ni uso por app, ni productividad,
                 // distraccion o sin clasificar, ni rachas de focus, cambios de contexto o constancia. Se quitan aqui para que
                 // un vistazo a Keeper entre dos ratos de Word no corte la racha ni cuente dos cambios.

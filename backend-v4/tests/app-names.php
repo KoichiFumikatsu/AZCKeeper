@@ -96,7 +96,7 @@ function appNamesTests(Database $db): void
     $odevice = $db->one('SELECT id FROM devices WHERE tenant_id=? AND user_id=?', [$ot, $o['ag808']['id']])['id']; $oda = Util::bin(Util::uuid());
     $oua = $db->one('SELECT id FROM user_assignments WHERE tenant_id=? AND user_id=?', [$ot, $o['ag808']['id']])['id'];
     $db->run("INSERT INTO device_assignments (tenant_id,id,device_id,user_id,starts_at,reason) VALUES (?,?,?,?,UTC_TIMESTAMP(6)-INTERVAL 3 DAY,'test')", [$ot, $oda, $odevice, $o['ag808']['id']]);
-    foreach (['WINWORD' => 0, 'SearchHost' => 400] as $process => $offset) {
+    foreach (['WINWORD' => 0, 'notepad' => 400] as $process => $offset) {
         $db->run('INSERT INTO episodes (tenant_id,device_id,event_id,user_id,device_assignment_id,user_assignment_id,event_date,started_at,ended_at,process_name,active_seconds,idle_seconds,body_hash) VALUES (?,?,?,?,?,?,?,?,?,?,300,60,?)',
             [$ot, $odevice, Util::bin(Util::uuid()), $o['ag808']['id'], $oda, $oua, gmdate('Y-m-d', $start + $offset), gmdate('Y-m-d H:i:s', $start + $offset), gmdate('Y-m-d H:i:s', $start + $offset + 360), $process, random_bytes(32)]);
     }
@@ -111,8 +111,8 @@ function appNamesTests(Database $db): void
         check($portal === $panel, 'portal answers like the panel: ' . $path);
         return $portal;
     };
-    check($byProcess($both('/reports/apps' . $range)['data']) == ['WINWORD' => 'Word', 'SearchHost' => 'Búsqueda de Windows'], 'portal apps report carries the names');
-    check($byProcess($both("/users/$person/windows" . $range)['data']) == ['WINWORD' => 'Word', 'SearchHost' => 'Búsqueda de Windows'], 'portal windows carry the names');
+    check($byProcess($both('/reports/apps' . $range)['data']) == ['WINWORD' => 'Word', 'notepad' => 'Bloc de notas'], 'portal apps report carries the names');
+    check($byProcess($both("/users/$person/windows" . $range)['data']) == ['WINWORD' => 'Word', 'notepad' => 'Bloc de notas'], 'portal windows carry the names');
     $timelineDays = array_unique([gmdate('Y-m-d', $start), $local]);
     foreach ($timelineDays as $timelineDay) { $both("/users/$person/timeline?day=$timelineDay"); }
     $detections = $both('/reports/suspicious-apps' . $range)['data'];

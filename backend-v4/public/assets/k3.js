@@ -3324,6 +3324,20 @@ async function classificationPage() {
   const render = () => {
     $('page-content').replaceChildren();
     const apps = data.apps;
+    // Páginas por revisar (2026-11-24): null sin el permiso de ver títulos. Con sitio creado ya se reconocen en lo nuevo.
+    const review = data.pages_review;
+    if (review?.active_seconds) {
+      const made = p => data.sites.find(x => p.name.toLocaleLowerCase('es').includes(x.pattern.toLocaleLowerCase('es')));
+      const pending = review.pages.filter(p => !made(p)).length;
+      const notice = el('p', `${pending === 1 ? '1 página' : `${pending} páginas`} por revisar, ${pct(review.browser_seconds ? 100 * review.active_seconds / review.browser_seconds : null)} del tiempo en navegador (7 días).`, 'notice'); notice.setAttribute('role', 'status'); $('page-content').append(notice);
+      const s = surface('Páginas por revisar');
+      s.append(el('p', `Páginas del navegador que ningún sitio reconoce: cuentan como sin clasificar. Se listan las que usan 3 o más personas; las demás (${review.others.names}) suman ${(review.others.active_seconds / 3600).toFixed(1)} h. Al crear el sitio se reconoce lo que entre desde ese momento.`, 'help'));
+      table(s, 'Páginas por revisar', [['Página', p => p.name], ['Uso (7 días)', p => `${(p.active_seconds / 3600).toFixed(1)} h · ${p.people} personas`],
+        ['Sitio', p => {
+          const site = made(p); if (site) return `Sitio creado: ${site.name}`;
+          const b = el('button', 'Crear sitio', 'link-button'); b.type = 'button'; b.setAttribute('aria-label', `Crear sitio ${p.name}`); b.addEventListener('click', () => siteEditor(p.name)); return b;
+        }]], review.pages);
+    }
     const used = apps.filter(a => a.active_seconds_30d > 0 && effective(a) !== 'system');
     const totalUse = used.reduce((s, a) => s + a.active_seconds_30d, 0);
     const unclassUse = used.filter(a => effective(a) === 'unclassified').reduce((s, a) => s + a.active_seconds_30d, 0);
@@ -3338,6 +3352,7 @@ async function classificationPage() {
       ['En la empresa', a => {
         // Sistema es fijo para la empresa; la plataforma puede ponerlo (en su propia base).
         if (a.base_category === 'system' && !platform) return 'Sistema (fijo)';
+        if (!a.classifiable) return 'Sin clasificar (fijo)';
         const sel = el('select'); [['', `Usar la base${a.base_category ? ` (${CATEGORY[a.base_category][0]})` : ''}`], ['productive', 'Productiva'], ['neutral', 'Neutra'], ['unproductive', 'Poco productiva'], ...(platform ? [['system', 'Sistema']] : [])].forEach(([v, t]) => sel.append(new Option(t, v)));
         sel.value = a.company_category && a.company_category !== 'unclassified' ? a.company_category : '';
         sel.addEventListener('change', async () => { sel.disabled = true; try { data = await api('PUT', '/app-classification', { body: { key: a.key, category: sel.value || 'unclassified' } }); render(); done(); } catch (e) { fail(e); sel.disabled = false; } });
@@ -3345,7 +3360,7 @@ async function classificationPage() {
       }],
       ['Resultado', a => { const [t, tone] = CATEGORY[effective(a)]; return badge(t, tone); }],
       ['Excepciones', a => {
-        if (effective(a) === 'system') return '—';
+        if (effective(a) === 'system' || !a.classifiable) return '—';
         const box = el('div');
         a.overrides.forEach(o => {
           const line = el('div', `${o.area_id ? `Área ${n.get(o.area_id) || '—'}` : `Cargo ${n.get(o.position_id) || '—'}`}: ${CATEGORY[o.category][0]} `);
@@ -3357,9 +3372,9 @@ async function classificationPage() {
         return box;
       }]], apps, { filters: [['Resultado', a => CATEGORY[effective(a)][0]], ['Tipo', a => a.key.startsWith('site:') ? 'Sitio web' : 'Aplicación']] });
     const w = surface('Sitios reconocidos en el navegador');
-    w.append(el('p', 'Keeper reconoce el sitio por el título de la ventana del navegador y guarda solo el nombre del sitio, nunca el título. Funciona desde que se agrega; el historial anterior queda como "navegador".', 'help'));
+    w.append(el('p', 'Keeper reconoce el sitio por el título de la ventana del navegador y guarda el nombre del sitio y el título (si el plan de la persona incluye «Sitios web visitados»). Una página que no se reconoce queda «sin clasificar». Funciona desde que se agrega; lo anterior no cambia.', 'help'));
     table(w, 'Sitios', [['Sitio', x => x.name], ['Se reconoce si el título contiene', x => x.pattern], ['Origen', x => x.origin === 'base' ? 'Base de Keeper' : 'Empresa']], data.sites);
-    const addSite = el('button', 'Agregar sitio'); addSite.type = 'button'; addSite.addEventListener('click', siteEditor); w.append(addSite);
+    const addSite = el('button', 'Agregar sitio'); addSite.type = 'button'; addSite.addEventListener('click', () => siteEditor()); w.append(addSite);
   };
   const exception = a => {
     const { dialog, body, ok, show } = dialogShell(`Excepción para ${appName(a)}`);
@@ -3375,10 +3390,11 @@ async function classificationPage() {
     });
     dialog.showModal();
   };
-  const siteEditor = () => {
+  const siteEditor = (name = '') => {
     const { dialog, body, ok, show } = dialogShell('Agregar sitio');
     const nm = labeled(body, 'Nombre del sitio', el('input'), 'Ej.: Sistema de casos'); nm.maxLength = 80;
     const pat = labeled(body, 'El título de la ventana contiene', el('input'), 'Ej.: Casos - AZC. Sin distinguir mayúsculas.'); pat.maxLength = 120;
+    nm.value = name.slice(0, 80); pat.value = name;
     const cat = el('select'); [['productive', 'Productiva'], ['neutral', 'Neutra'], ['unproductive', 'Poco productiva']].forEach(([v, t]) => cat.append(new Option(t, v))); labeled(body, 'Clasificación', cat);
     dialog.querySelector('form').addEventListener('submit', async ev => {
       ev.preventDefault(); if (nm.value.trim().length < 1 || pat.value.trim().length < 2) { show('Escribe el nombre y el texto a reconocer.'); return; }

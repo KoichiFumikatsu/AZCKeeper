@@ -8,6 +8,11 @@ namespace Keeper;
 final class AppClassification
 {
     public const CATEGORIES = ['productive', 'neutral', 'unproductive', 'unclassified', 'system'];
+    /** Clave de la pagina sin reconocer (Ingest::UNKNOWN_SITE): siempre sin clasificar, nadie la puede clasificar. */
+    private const UNKNOWN_KEY = 'site:' . Ingest::UNKNOWN_SITE;
+    /** Paginas por revisar (decision del dueno 2026-11-24): por privacidad, solo nombres de 3 o mas personas; hasta 100. */
+    private const REVIEW_PEOPLE = 3;
+    private const REVIEW_LIMIT = 100;
     private string $tenant; private string $platform;
     public function __construct(private Database $db, private array $c, private AdminAccess $access, private Request $r)
     {
@@ -30,7 +35,7 @@ final class AppClassification
     private function overview(): array
     {
         $apps = [];
-        $put = function (string $key, array $values) use (&$apps): void { $apps[$key] = ($apps[$key] ?? ['key' => $key, 'label' => null, 'base_category' => null, 'company_category' => null, 'active_seconds_30d' => 0, 'people_30d' => 0, 'overrides' => []]) + []; foreach ($values as $k => $v) { $apps[$key][$k] = $v; } };
+        $put = function (string $key, array $values) use (&$apps): void { $apps[$key] = ($apps[$key] ?? ['key' => $key, 'label' => null, 'base_category' => null, 'company_category' => null, 'active_seconds_30d' => 0, 'people_30d' => 0, 'overrides' => [], 'classifiable' => $key !== self::UNKNOWN_KEY]) + []; foreach ($values as $k => $v) { $apps[$key][$k] = $v; } };
         foreach ($this->db->run('SELECT process_name,category,label FROM app_classification WHERE tenant_id=?', [$this->platform])->fetchAll() as $r) { $put($r['process_name'], ['base_category' => $r['category'], 'label' => $r['label']]); }
         foreach ($this->db->run('SELECT process_name,category,label FROM app_classification WHERE tenant_id=?', [$this->tenant])->fetchAll() as $r) { $put($r['process_name'], ['company_category' => $r['category']] + ($r['label'] ? ['label' => $r['label']] : [])); }
         // Uso real de los ultimos 30 dias: lo que la gente usa aparece aunque nadie lo haya clasificado. Sale de app_usage_daily
@@ -48,10 +53,36 @@ final class AppClassification
         // sitios no cambian (la clave site:<sitio> ya trae su nombre). Ni la clave ni las categorias cambian.
         $names = new AppNames($this->db, $this->tenant);
         foreach ($apps as &$a) { if ($a['label'] === null && !str_starts_with($a['key'], 'site:')) { $a['label'] = $names->label($a['key']); } } unset($a);
+        if (isset($apps[self::UNKNOWN_KEY])) { $apps[self::UNKNOWN_KEY]['label'] = Ingest::UNKNOWN_SITE; }
         usort($apps, static fn ($a, $b) => $b['active_seconds_30d'] <=> $a['active_seconds_30d'] ?: strcmp($a['key'], $b['key']));
         $sites = array_map(fn ($s) => ['name' => $s['name'], 'pattern' => $s['pattern'], 'origin' => $s['tenant_id'] === $this->platform ? 'base' : 'company'],
             $this->db->run('SELECT * FROM app_sites WHERE tenant_id IN (?,?) AND active=TRUE ORDER BY name', [$this->tenant, $this->platform])->fetchAll());
-        return AdminApi::response(['apps' => array_values($apps), 'sites' => $sites]);
+        return AdminApi::response(['apps' => array_values($apps), 'sites' => $sites, 'pages_review' => $this->review()]);
+    }
+
+    /**
+     * Paginas de navegador sin reconocer de los ultimos 7 dias (page_usage_daily, 0075), las de mas tiempo primero, y en
+     * others la suma de todas las demas, sin nombre. null sin actividad.titulos_ver: el nombre sale del titulo de la ventana.
+     */
+    private function review(): ?array
+    {
+        if (!$this->access->has('actividad.titulos_ver')) { return null; }
+        $rows = $this->db->run('SELECT page,a,p,COUNT(*) OVER () names,SUM(a) OVER () total FROM (SELECT page,SUM(active_seconds) a,COUNT(DISTINCT user_id) p FROM page_usage_daily
+            WHERE tenant_id=? AND day>=UTC_DATE()-INTERVAL 7 DAY GROUP BY page) x ORDER BY p>=? DESC,a DESC,page LIMIT ?', [$this->tenant, self::REVIEW_PEOPLE, self::REVIEW_LIMIT])->fetchAll();
+        $pages = array_map(static fn (array $r): array => ['name' => $r['page'], 'active_seconds' => (int) $r['a'], 'people' => (int) $r['p']],
+            array_values(array_filter($rows, static fn (array $r): bool => (int) $r['p'] >= self::REVIEW_PEOPLE)));
+        // Tiempo en navegador del mismo periodo: con sitio (solo lo tienen los navegadores) o el navegador solo.
+        $browsers = [...Ingest::BROWSERS, ...array_map(static fn (string $b): string => "$b.exe", Ingest::BROWSERS)];
+        $browser = $this->db->one("SELECT SUM(active_seconds) a FROM app_usage_daily WHERE tenant_id=? AND day>=UTC_DATE()-INTERVAL 7 DAY AND (app_key LIKE 'site:%' OR app_key IN (" . implode(',', array_fill(0, count($browsers), '?')) . '))', [$this->tenant, ...$browsers]);
+        $total = (int) ($rows[0]['total'] ?? 0);
+        return ['active_seconds' => $total, 'browser_seconds' => (int) $browser['a'], 'pages' => $pages,
+            'others' => ['names' => (int) ($rows[0]['names'] ?? 0) - count($pages), 'active_seconds' => $total - array_sum(array_column($pages, 'active_seconds'))]];
+    }
+
+    /** La pagina sin reconocer no se clasifica; la misma comparacion de la base (sin mayusculas ni tildes). */
+    private function reserved(string $value, string $reserved): void
+    {
+        if ($this->db->one('SELECT ?=? same', [trim($value), $reserved])['same']) { throw new ApiError(422, 'validation_failed', [], 'reserved_site'); }
     }
 
     private function dirty(): void
@@ -63,6 +94,7 @@ final class AppClassification
     /** Clasificacion de la empresa para una app o sitio; "unclassified" la quita (vuelve a la base). */
     private function classify(object $b): array
     {
+        $this->reserved($b->key, self::UNKNOWN_KEY);
         // Sistema (0056: Keeper, pantalla de bloqueo) queda fuera de todas las medidas; solo la plataforma lo pone, en la base.
         if ($b->category === 'system' && $this->tenant !== $this->platform) { throw new ApiError(422, 'validation_failed', [], 'system_platform_only'); }
         if ($b->category === 'unclassified') { $this->db->run('DELETE FROM app_classification WHERE tenant_id=? AND process_name=?', [$this->tenant, $b->key]); }
@@ -75,6 +107,7 @@ final class AppClassification
     }
     private function override(object $b): array
     {
+        $this->reserved($b->key, self::UNKNOWN_KEY);
         $area = $b->area_id === null ? null : Util::bin($b->area_id); $position = $b->position_id === null ? null : Util::bin($b->position_id);
         if (($area === null) === ($position === null)) { throw new ApiError(422, 'validation_failed', [], 'one_target'); }
         foreach ([['area', $area], ['position', $position]] as [$kind, $unit]) {
@@ -96,6 +129,7 @@ final class AppClassification
     /** Sitio propio de la empresa (p. ej. el sistema de gestion de casos en el navegador). */
     private function site(object $b): array
     {
+        $this->reserved($b->name, Ingest::UNKNOWN_SITE);
         $this->db->run('INSERT INTO app_sites (tenant_id,id,name,pattern) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE pattern=VALUES(pattern),active=TRUE', [$this->tenant, Util::bin(Util::uuid()), $b->name, $b->pattern]);
         if (isset($b->category) && $b->category !== 'unclassified') {
             $this->db->run('INSERT INTO app_classification (tenant_id,id,process_name,category,label) VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE category=VALUES(category),label=VALUES(label)', [$this->tenant, Util::bin(Util::uuid()), 'site:' . $b->name, $b->category, $b->name]);

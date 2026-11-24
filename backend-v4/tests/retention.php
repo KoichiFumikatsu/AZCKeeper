@@ -3,8 +3,9 @@ declare(strict_types=1);
 use Keeper\{Database,RetentionWorker,Util};
 
 // Retención aplicada (2026-10-07): la revisión nocturna cuenta lo que quedó fuera de los plazos y solo lo borra donde
-// el cliente la tiene encendida; nunca lo que aún puede llegar tarde, nunca auditoría ni nada fuera de las 10 tablas
-// (0074: el uso por app app_usage_daily y su control app_usage_days, con el plazo de episode_daily y rollup_days).
+// el cliente la tiene encendida; nunca lo que aún puede llegar tarde, nunca auditoría ni nada fuera de las 11 tablas
+// (0074: el uso por app app_usage_daily y su control app_usage_days, con el plazo de episode_daily y rollup_days; 0075: las
+// páginas sin reconocer page_usage_daily, siempre con el del detalle).
 
 /** Filas viejas (80 días), dentro de la ventana de llegada tardía (35/41 días) y recientes (1 día) de un cliente. */
 function retentionSeed(Database $db): array
@@ -33,6 +34,7 @@ function retentionSeed(Database $db): array
             VALUES (?,?,?,?,?,'app','productive',50,10,1,'retention',UTC_TIMESTAMP(),UTC_TIMESTAMP())", [$t, $day, $u['id'], $ua, $device]);
         $db->run('INSERT INTO rollup_days (tenant_id,day,dirty,input_revision,calculated_revision) VALUES (?,?,FALSE,1,1)', [$t, $day]);
         $db->run("INSERT INTO app_usage_daily (tenant_id,day,user_id,app_key,active_seconds) VALUES (?,?,?,'app',50)", [$t, $day, $u['id']]);
+        $db->run("INSERT INTO page_usage_daily (tenant_id,day,user_id,page,active_seconds) VALUES (?,?,?,'Gestor',50)", [$t, $day, $u['id']]);
         $db->run('INSERT INTO app_usage_days (tenant_id,day,data_through) VALUES (?,?,UTC_TIMESTAMP(6))', [$t, $day]);
         $db->run("INSERT INTO client_logs (tenant_id,device_id,event_id,at,level,code,component,body_hash) VALUES (?,?,?,?,'info','retention.probe','Test',?)",
             [$t, $device, Util::bin(Util::uuid()), "$day 10:00:00", random_bytes(32)]);
@@ -47,7 +49,7 @@ function retentionCounts(Database $db, string $t): array
 {
     $old = gmdate('Y-m-d', time() - 60 * 86400); $out = [];
     foreach (['episodes' => 'event_date', 'episode_ingest_keys' => 'event_date', 'activity_snapshots' => 'day', 'episode_daily' => 'day', 'focus_daily' => 'day', 'day_summary' => 'day', 'rollup_days' => 'day',
-        'app_usage_daily' => 'day', 'app_usage_days' => 'day', 'client_logs' => 'at'] as $table => $col) {
+        'app_usage_daily' => 'day', 'page_usage_daily' => 'day', 'app_usage_days' => 'day', 'client_logs' => 'at'] as $table => $col) {
         $r = $db->one("SELECT SUM($col<?) o,SUM($col>=?) k FROM $table WHERE tenant_id=?", [$old, $old, $t]);
         $out[$table] = [(int) $r['o'], (int) $r['k']];
     }
@@ -70,7 +72,7 @@ function retentionTests(Database $db): void
     $a = retentionSeed($db); $b = retentionSeed($db);
     $ta = $a['tenant_id']; $tb = $b['tenant_id']; $ida = Util::id($ta);
     $seeded = ['episodes' => [1, 2], 'episode_ingest_keys' => [1, 2], 'activity_snapshots' => [1, 2], 'episode_daily' => [1, 2], 'focus_daily' => [1, 2], 'day_summary' => [1, 2], 'rollup_days' => [1, 2],
-        'app_usage_daily' => [1, 2], 'app_usage_days' => [1, 2], 'client_logs' => [1, 2]];
+        'app_usage_daily' => [1, 2], 'page_usage_daily' => [1, 2], 'app_usage_days' => [1, 2], 'client_logs' => [1, 2]];
     $initialA = retentionCounts($db, $ta); $initialB = retentionCounts($db, $tb);
     check(array_intersect_key($initialA, $seeded) === $seeded && array_intersect_key($initialB, $seeded) === $seeded, 'retention seed: one old row and two kept rows per table');
     check((int) $db->one('SELECT enforce FROM retention_settings WHERE tenant_id=?', [$ta])['enforce'] === 0, 'enforce defaults OFF');
@@ -80,9 +82,11 @@ function retentionTests(Database $db): void
     $dry = $worker->run($ta)[0];
     check($dry['mode'] === 'dry_run' && $dry['error'] === null && $dry['complete'] === true, 'dry run recorded: ' . Util::json($dry));
     check($dry['raw_rows'] === 2 && $dry['raw_days'] === 1 && $dry['aggregate_rows'] === 4 && $dry['aggregate_days'] === 1 && $dry['log_rows'] === 1
-        && $dry['tables']['episode_ingest_keys'] === 1 && $dry['tables']['rollup_days'] === 1 && $dry['tables']['app_usage_daily'] === 1 && $dry['tables']['app_usage_days'] === 1,
+        && $dry['tables']['episode_ingest_keys'] === 1 && $dry['tables']['rollup_days'] === 1 && $dry['tables']['app_usage_daily'] === 1 && $dry['tables']['page_usage_daily'] === 1 && $dry['tables']['app_usage_days'] === 1,
         'dry run counts only what is past its window (late-arrival rows excluded)');
-    check(retentionCounts($db, $ta) === $initialA, 'dry run deletes nothing');
+    // Los nombres de pagina (0075) se borran a los 90 dias tambien con la retencion apagada, como la ubicacion.
+    check(retentionCounts($db, $ta) === array_replace($initialA, ['page_usage_daily' => [0, 2]]), 'dry run deletes nothing but old page names');
+    check($worker->run($ta)[0]['tables']['page_usage_daily'] === 0, 'old page names are purged once');
     $row = $db->one('SELECT * FROM retention_runs WHERE tenant_id=? ORDER BY started_at DESC LIMIT 1', [$ta]);
     check($row['mode'] === 'dry_run' && $row['finished_at'] !== null && (int) $row['raw_rows'] === 2 && (int) $row['log_rows'] === 1 && $row['error'] === null
         && json_decode($row['table_rows'], true)['episodes'] === 1, 'dry run row: mode, counts per kind and per table');
@@ -136,7 +140,7 @@ function retentionTests(Database $db): void
     $res = json_decode($out, true)[0] ?? [];
     check($code === 0 && $err === '' && $res['mode'] === 'applied' && $res['complete'] === true, 'applied CLI run: ' . $out . $err);
     check($res['raw_rows'] === 2 && $res['aggregate_rows'] === 4 && $res['log_rows'] === 1 && $res['tables']['episode_ingest_keys'] === 1 && $res['tables']['rollup_days'] === 1
-        && $res['tables']['app_usage_daily'] === 1 && $res['tables']['app_usage_days'] === 1, 'applied run reports what it deleted');
+        && $res['tables']['app_usage_daily'] === 1 && $res['tables']['page_usage_daily'] === 0 && $res['tables']['app_usage_days'] === 1, 'applied run reports what it deleted');
     $after = retentionCounts($db, $ta);
     foreach ($seeded as $table => $_) { check($after[$table] === [0, 2], "enforce deleted only old $table (late-arrival and recent kept)"); }
     foreach (['audit_log', 'users', 'devices', 'device_assignments', 'user_assignments', 'org_units', 'principals', 'retention_settings'] as $table) { check($after[$table] === $beforeApply[$table], "$table untouched"); }
@@ -150,7 +154,7 @@ function retentionTests(Database $db): void
     $all = $worker->run();
     $byTenant = array_column($all, null, 'tenant_id');
     check(isset($byTenant[Util::id($tb)]) && $byTenant[Util::id($tb)]['mode'] === 'dry_run' && $byTenant[Util::id($tb)]['raw_rows'] === 2, 'full run: OFF tenant counted');
-    check(array_intersect_key(retentionCounts($db, $tb), $seeded) === $seeded && !array_filter($all, fn ($r) => $r['error'] !== null), 'full run: OFF tenants keep everything, no errors');
+    check(array_intersect_key(retentionCounts($db, $tb), $seeded) === array_replace($seeded, ['page_usage_daily' => [0, 2]]) && !array_filter($all, fn ($r) => $r['error'] !== null), 'full run: OFF tenants keep everything but old page names, no errors');
 
     // 7) Un cliente que falla: STDERR con el cliente, salida 1, error anotado y visible.
     $db->run("INSERT INTO client_logs (tenant_id,device_id,event_id,at,level,code,component,body_hash) VALUES (?,?,?,UTC_TIMESTAMP(6)-INTERVAL 80 DAY,'info','retention.probe','Test',?)", [$ta, $a['device'], Util::bin(Util::uuid()), random_bytes(32)]);

@@ -84,18 +84,40 @@ final class Ingest
     {
         return $this->functions ??= PersonPlans::functions($this->db, $this->c['tenant_id'], $this->c['user_id']);
     }
-    private const BROWSERS = ['chrome', 'msedge', 'firefox', 'brave', 'opera', 'vivaldi', 'iexplore'];
+    public const BROWSERS = ['chrome', 'msedge', 'firefox', 'brave', 'opera', 'vivaldi', 'iexplore'];
+    /**
+     * Valor reservado de episodes.site: pagina con titulo que ningun sitio reconoce (decision del dueno 2026-11-24). Cuenta
+     * como sin clasificar, sin heredar la categoria del navegador (ProductivityWorker), y nadie la puede clasificar
+     * (AppClassification). Sin la funcion sitios, o sin pagina en el titulo, site sigue NULL: se clasifica por el navegador.
+     */
+    public const UNKNOWN_SITE = 'Página sin reconocer';
+    // Nombre del navegador al final del titulo. Edge agrega el perfil y las otras pestanas, y pone un U+200B antes de «Edge».
+    private const BROWSER_SUFFIX = '/(?:(?:\s+y\s+\d+\s+páginas?\s+más)?(?:^|\s)\s*[-–—]\s+|^\s*)(?:(?:(?!\s[-–—]\s).)+:\s+)?Microsoft[\s\x{200B}]+Edge[\s\x{200B}]*$'
+        . '|(?:(?:^|\s)\s*[-–—]\s+|^\s*)(?:Google\s+Chrome(?:\s+\((?:Incógnito|Incognito)\))?|(?:Navegación\s+privada\s+de\s+)?Mozilla\s+Firefox(?:\s+Private\s+Browsing)?|Opera|Brave|Vivaldi|Internet\s+Explorer)\s*$/ui';
+    /** Titulo de la pagina: el de la ventana sin el nombre del navegador (solo como sufijo, una vez). Vacio si no hay pagina. */
+    public static function pageTitle(?string $title): string
+    {
+        $page = preg_replace(self::BROWSER_SUFFIX, '', $title ?? '', 1) ?? $title;
+        return preg_replace('/^[\s\x{200B}]+|[\s\x{200B}]+$/u', '', $page) ?? trim($page);
+    }
+    /** Nombre de la pagina: ultimo segmento del titulo sin navegador, separado por « - », « | », « – » o « — ». */
+    public static function pageName(string $page): string
+    {
+        $parts = array_filter(array_map('trim', preg_split('/\s[-–—|]\s/u', $page) ?: [$page]), static fn (string $p): bool => $p !== '');
+        return $parts === [] ? '' : end($parts);
+    }
     private ?array $sites = null;
     /**
-     * Sitio del navegador reconocido por el titulo de la ventana (p. ej. "Facebook"), para clasificar productividad
-     * (decision 2026-10-01). Patrones mas largos primero.
+     * Sitio del navegador reconocido por el titulo de la pagina (p. ej. "Facebook"), para clasificar productividad
+     * (decision 2026-10-01). Patrones mas largos primero. Sin el nombre del navegador: «Google Chrome» hacia que casi toda
+     * ventana de Chrome fuera el sitio «Google» (2026-11-24).
      */
     private function site(string $process, ?string $title): ?string
     {
-        if ($title === null || $title === '' || !in_array(strtolower(preg_replace('/\.exe$/i', '', $process)), self::BROWSERS, true)) { return null; }
+        if (!in_array(strtolower(preg_replace('/\.exe$/i', '', $process)), self::BROWSERS, true) || ($page = self::pageTitle($title)) === '') { return null; }
         $this->sites ??= $this->db->run('SELECT name,pattern FROM app_sites WHERE active=TRUE AND tenant_id IN (?,?) ORDER BY tenant_id=? DESC,CHAR_LENGTH(pattern) DESC', [$this->c['tenant_id'], Util::bin('00000000-0000-4000-8000-000000000001'), $this->c['tenant_id']])->fetchAll();
-        foreach ($this->sites as $site) { if (mb_stripos($title, $site['pattern']) !== false) { return $site['name']; } }
-        return null;
+        foreach ($this->sites as $site) { if (mb_stripos($page, $site['pattern']) !== false) { return $site['name']; } }
+        return self::UNKNOWN_SITE;
     }
     public function episode(object $e): array
     {
