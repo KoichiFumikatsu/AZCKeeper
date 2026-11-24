@@ -647,21 +647,14 @@ export async function coordinator(ctx) {
       const tab = (key, title) => { const p = panel(panels, title); p.id = `panel-${key}`; return p; };
       if (activeTab === 'indicadores' && act.data) {
         rows(act.data); const days = act.data.data, t = act.data.totals; if (!t) throw invalid(); const punctual = days.filter(d => ['a_tiempo', 'temprano', 'tarde'].includes(d.status));
-        // Las cinco tarjetas caben en una fila (Koichi 2026-11-14), así que los valores van cortos. Primera actividad: con el
-        // período de un solo día basta la hora («8:44 a. m.»); con varios días lleva delante la fecha en pequeño («13/11»).
-        // La fecha completa queda al pasar el cursor. Sin días laborables dice «Sin jornada» (antes «…en el período»).
+        // Primera actividad en corto («13/11, 8:44 a. m.», sin año; la fecha completa queda al pasar el cursor) para que quepa en una línea de la tarjeta compacta.
         const firstSeen = days.map(d => d.first_activity).filter(Boolean).sort()[0];
-        let firstShort = time(firstSeen);
-        if (firstSeen) {
-          const part = options => new Intl.DateTimeFormat('es-CO', { timeZone: ctx.timezone, ...options }).format(new Date(firstSeen));
-          firstShort = el('span'); firstShort.title = time(firstSeen);
-          if (shiftDay(range.from, 1) !== range.to) firstShort.append(el('span', part({ day: 'numeric', month: 'numeric' }), 'metric-date'));
-          firstShort.append(part({ hour: 'numeric', minute: '2-digit' }));
-        }
+        const firstShort = firstSeen ? el('span', new Intl.DateTimeFormat('es-CO', { timeZone: ctx.timezone, day: 'numeric', month: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(firstSeen))) : time(firstSeen);
+        if (firstSeen) firstShort.title = time(firstSeen);
         // Nada llegó de su equipo en el período (2026-11-24): «Sin datos» y desde cuándo, en vez de ceros que parecen no trabajo.
         const blank = t.days_reported === 0;
         if (blank) kpis.append(el('p', noDataText(act.data.contact, time), 'notice'));
-        metrics(kpis, [['Primera actividad', firstShort],['Horas activas', days.length && !blank ? hours(t.active_seconds) : 'Sin datos'], ['Productividad', blank ? 'Sin datos' : ratio(t.productivity_percent, false), FORMULA_HELP], ['Focus', blank ? 'Sin datos' : ratio(t.focus_score, false), 'Tiempo productivo más tiempo en apps neutras o sin clasificar ÷ jornada esperada.'], ['Puntualidad', punctual.length ? percent(punctual.filter(d => d.status !== 'tarde').length * 100 / punctual.length) : 'Sin dato', 'Sobre días laborables con actividad']]);
+        metrics(kpis, [['Primera actividad', firstShort],['Horas activas', days.length && !blank ? hours(t.active_seconds) : 'Sin datos'], ['Productividad', blank ? 'Sin datos' : ratio(t.productivity_percent), FORMULA_HELP], ['Focus', blank ? 'Sin datos' : ratio(t.focus_score), 'Tiempo productivo más tiempo en apps neutras o sin clasificar ÷ jornada esperada.'], ['Puntualidad', punctual.length ? percent(punctual.filter(d => d.status !== 'tarde').length * 100 / punctual.length) : 'Sin dato', 'Sobre días laborables con actividad']]);
         const summary = tab('indicadores', 'Tiempo del período');
         tip(summary, 'Las llamadas ya forman parte del tiempo en uso. La entrada simulada está incluida en inactivo. «Sin dato» indica que el agente no midió la franja completa.', 'el tiempo del período');
         if (schedules.data) { const s = schedules.data.find(s => s.id === (u.effective_schedule_id || u.schedule_id)); details(summary, [['Horario', s ? `${s.name} · ${s.start_local}–${s.end_local} · ${s.timezone}` : 'Sin horario disponible'], ['Días', s ? s.days.map(d => ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'][d - 1]).join(', ') : 'Sin dato']]); } else dependency(summary, schedules, 'Horario');
