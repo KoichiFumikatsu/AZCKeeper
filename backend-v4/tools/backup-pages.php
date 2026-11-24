@@ -4,8 +4,8 @@ declare(strict_types=1);
 /**
  * Copia mensual de los nombres de pagina sin reconocer (page_usage_daily, 0075) antes de que la retencion los borre
  * (decision del dueno 2026-11-24: 90 dias y copia cada mes). Una linea JSON por fila, comprimida, solo legible por la cuenta.
- * Puede traer nombres de clientes: la carpeta no debe ser publica. No borra nada ni toca otras tablas; repetirla reemplaza
- * el archivo del mismo mes. No decide cuanto viven las copias.
+ * Puede traer nombres de clientes: la carpeta no debe ser publica. No borra datos ni toca otras tablas; repetirla reemplaza
+ * el archivo del mismo mes. Las copias viven 6 meses: al terminar bien borra las de meses anteriores, solo las suyas.
  *
  * Uso (cuenta keeper): php tools/backup-pages.php <carpeta> [AAAA-MM]   (sin mes: el anterior, UTC)
  */
@@ -32,4 +32,11 @@ foreach ($db->run('SELECT tenant_id FROM tenants WHERE deleted_at IS NULL ORDER 
 }
 gzclose($gz);
 if (!rename($part, $file)) { fwrite(STDERR, "No se pudo guardar la copia\n"); exit(1); }
-echo json_encode(['month' => $month, 'rows' => $rows, 'file' => basename($file), 'bytes' => filesize($file)]), "\n";
+$oldest = (new DateTimeImmutable(gmdate('Y-m-01')))->modify('-6 month')->format('Y-m'); $deleted = 0;
+foreach (scandir($dir) as $name) {
+    if (preg_match('/^paginas-(\d{4}-\d{2})\.jsonl\.gz$/D', $name, $m) && $m[1] < $oldest) {
+        if (!unlink("$dir/$name")) { fwrite(STDERR, "No se pudo borrar la copia vencida $name\n"); exit(1); }
+        $deleted++;
+    }
+}
+echo json_encode(['month' => $month, 'rows' => $rows, 'file' => basename($file), 'bytes' => is_file($file) ? filesize($file) : 0, 'deleted' => $deleted]), "\n";

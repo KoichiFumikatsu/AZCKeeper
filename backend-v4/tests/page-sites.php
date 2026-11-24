@@ -206,6 +206,14 @@ function pageSitesTests(Database $db): void
     $line = json_decode(gzfile("$dir/paginas-$month.jsonl.gz")[0], true);
     check(array_keys($line) === ['tenant_id', 'day', 'user_id', 'page', 'active_seconds'], 'backup keeps tenant, day, person, page and time');
     check($backup([$dir, '2026-13'])[0] === 2 && $backup([])[0] === 2, 'backup rejects a bad month or no folder');
+    // Vida de las copias: 6 meses (decision del dueno 2026-11-24). Solo borra sus propios archivos y solo si la copia salio bien.
+    $ago = static fn (int $n): string => (new DateTimeImmutable(gmdate('Y-m-01')))->modify("-$n month")->format('Y-m');
+    $old = "$dir/paginas-{$ago(7)}.jsonl.gz"; $kept = "$dir/paginas-{$ago(6)}.jsonl.gz"; $other = "$dir/otro-{$ago(20)}.jsonl.gz";
+    foreach ([$old, $kept, $other] as $f) { file_put_contents($f, 'x'); }
+    check($backup([$dir, '2026-13'])[0] === 2 && is_file($old), 'a failed backup deletes no copy');
+    [$code, $res] = $backup([$dir, $month]);
+    check($code === 0 && $res['deleted'] === 1 && !is_file($old) && is_file($kept) && is_file($other) && is_file("$dir/paginas-$month.jsonl.gz"), 'copies older than 6 months are deleted, the rest stay ' . json_encode([$code, $res]));
+    check($backup([$dir, $month])[1]['deleted'] === 0, 'old copies are deleted once');
     array_map('unlink', glob("$dir/*")); rmdir($dir);
     echo 'PASS page sites (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
 }
