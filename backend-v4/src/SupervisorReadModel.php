@@ -162,13 +162,14 @@ final class SupervisorReadModel
         }
         return [$facts,$restricted];
     }
+    /** La jornada es la del calendario (workday_seconds): workday_expected_seconds es 0 en un dia sin datos y se confundiria con «sin jornada». */
     private function activityDto(?array $r,array $availability): array
     {
-        if ($availability['status']==='available') { $availability=SupervisorSignals::availability($r===null?'unavailable':((int)$r['workday_expected_seconds']===0?'no_workday':(!$r['measured']?'no_measurement':'available')),$r===null?'no_calendar_or_assignment':null); }
+        if ($availability['status']==='available') { $availability=SupervisorSignals::availability($r===null?'unavailable':((int)$r['workday_seconds']===0?'no_workday':(!$r['measured']?'no_measurement':'available')),$r===null?'no_calendar_or_assignment':null); }
         $measured=$r!==null && (bool)$r['measured'] && in_array($availability['status'],['available','no_workday'],true);
         return ['active_seconds'=>$measured?(int)$r['active_seconds']:null,'idle_seconds'=>$measured?(int)$r['idle_seconds']:null,'locked_seconds'=>$measured && $r['locked_seconds']!==null?(int)$r['locked_seconds']:null,
             'productivity_percent'=>$measured?ProductivityFormula::percents($r)['productivity_percent']:null,
-            'workday_productive_seconds'=>$measured?(int)$r['workday_productive_seconds']:null,'workday_expected_seconds'=>$r!==null && in_array($availability['status'],['available','no_measurement','no_workday'],true)?(int)$r['workday_expected_seconds']:null,
+            'workday_productive_seconds'=>$measured?(int)$r['workday_productive_seconds']:null,'workday_expected_seconds'=>$r!==null && in_array($availability['status'],['available','no_measurement','no_workday'],true)?(int)$r['workday_seconds']:null,
             'measured'=>$measured,'availability'=>$availability,'data_through'=>$measured?self::dateTime($r['data_through']):null,'calculated_at'=>$measured?self::dateTime($r['calculated_at']):null];
     }
     private function tenantFacts(array $c,?string $day=null,?string $user=null): array
@@ -207,7 +208,7 @@ final class SupervisorReadModel
             $arrival=['first_at'=>null,'source'=>null,'scheduled_at'=>null,'deadline_at'=>null,'margin_minutes'=>null,'late'=>null,'availability'=>$pa];
             $schedule=['day'=>$scheduleDay,'availability'=>$pa,'start_at'=>null,'end_at'=>null,'margin_minutes'=>null,'work_periods'=>[],'lunch'=>null,'absences'=>[]];
             if ($pa['status']==='available') {
-                $signal=SupervisorSignals::arrival(['first_at'=>self::timestamp($row['first_activity']),'scheduled_at'=>self::timestamp($row['scheduled_at_utc']),'J'=>(int)$row['workday_expected_seconds'],'margin_minutes'=>(int)$row['margin_minutes']]);
+                $signal=SupervisorSignals::arrival(['first_at'=>self::timestamp($row['first_activity']),'scheduled_at'=>self::timestamp($row['scheduled_at_utc']),'J'=>(int)$row['workday_seconds'],'margin_minutes'=>(int)$row['margin_minutes']]);
                 foreach (['first_at','scheduled_at','deadline_at'] as $key) { $signal[$key]=$signal[$key]===null?null:gmdate('Y-m-d\TH:i:s\Z',$signal[$key]); }
                 $arrival=array_replace($arrival,$signal,['source'=>$row['arrival_source']]);
                 $periods=$scheduleRow['work_periods'];
@@ -260,7 +261,7 @@ final class SupervisorReadModel
                 $set=[];
                 foreach ($reader->readRows($a,$b,['current_scope'=>true,'user_ids'=>$batch['ids']]) as $row) {
                     $id=$row['user_id']; $set[$id]??=['measured'=>true,'P'=>0,'J'=>0,'days'=>0]; $set[$id]['days']++;
-                    if ((int)$row['workday_expected_seconds']<=0) { continue; }
+                    if ((int)$row['workday_seconds']<=0) { continue; }
                     $set[$id]['measured']=$set[$id]['measured'] && $row['measured'];
                     $set[$id]['P']+=(int)$row['workday_productive_seconds']; $set[$id]['J']+=(int)$row['workday_expected_seconds'];
                 }

@@ -106,7 +106,7 @@ final class ExternalApi
             $out=[]; foreach (['id','firm_id','area_id','site_id'] as $key) { $out[$key]=Util::id($row[$key]); }
             $metric=$stats[$row['id']]??null;
             return $out+['display_name'=>$row['display_name'],'role_labels'=>array_slice($labels[$row['id']]??[],0,30),'plan_id'=>$row['plan_id']===null?null:Util::id($row['plan_id']),
-                'last_seen_at'=>$row['last_seen_at']===null?null:Util::time($row['last_seen_at']),'focus_score'=>ExternalMetrics::score($metric),'productivity_percent'=>$metric===null?null:ExternalMetrics::percent($metric)];
+                'last_seen_at'=>$row['last_seen_at']===null?null:Util::time($row['last_seen_at']),'focus_score'=>ExternalMetrics::score($metric),'productivity_percent'=>$metric===null?null:ExternalMetrics::percent($metric)]+ExternalMetrics::coverage($metric);
         },$rows);
     }
     private function team(): array
@@ -136,7 +136,7 @@ final class ExternalApi
             return ['user_id'=>Util::id($r['id']),'display_name'=>$r['display_name'],'online'=>$r['last_seen_at']!==null && strtotime($r['last_seen_at'].' UTC')>=time()-300,'utilization_percent'=>$expected>0?min(100,round(100*(int)$s['active_seconds']/$expected,2)):null];
         },$preview);
         return ['tenant_id'=>Util::id($this->tenant),'generated_at'=>Util::now(),'data_through'=>$report['data_through'],'timezone'=>$this->c['timezone'],'online_members'=>(int)$counts['online'],'total_members'=>(int)$counts['total'],
-            'active_seconds'=>(int)($total['active_seconds']??0),'focus_score'=>ExternalMetrics::score($total),'productivity_percent'=>$total===null?null:ExternalMetrics::percent($total),
+            'active_seconds'=>(int)($total['active_seconds']??0),'focus_score'=>ExternalMetrics::score($total),'productivity_percent'=>$total===null?null:ExternalMetrics::percent($total)]+ExternalMetrics::coverage($total)+[
             'weekly_output'=>$report['series'],'workload_by_area'=>array_map(fn($r)=>['area_id'=>Util::id($r['bucket']),'active_seconds'=>(int)$r['active_seconds']],$areas),'roster'=>$roster];
     }
     private function devices(): array

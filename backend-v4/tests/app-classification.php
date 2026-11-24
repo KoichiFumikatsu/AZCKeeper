@@ -64,5 +64,7 @@ function appClassificationTests(Database $db): void
     foreach (['db' => $db, 'c' => ['tenant_id' => $tenant]] as $prop => $value) { $class->getProperty($prop)->setValue($ingest, $value); }
     $site = (new ReflectionMethod($ingest, 'site'));
     check($site->invoke($ingest, 'chrome', '(3) Facebook - Google Chrome') === 'Facebook' && $site->invoke($ingest, 'WINWORD', 'Facebook.docx') === null && $site->invoke($ingest, 'msedge', 'Documentos de Google - Informe') === 'Google Docs', 'site label derived from title only for browsers');
+    // 2026-11-24: el nombre del navegador no es parte de la pagina.
+    check($site->invoke($ingest, 'chrome', 'Expediente 12 - Google Chrome') === Keeper\Ingest::UNKNOWN_SITE && $site->invoke($ingest, 'chrome', 'Google - Google Chrome') === 'Google' && $site->invoke($ingest, 'chrome', 'Google Chrome') === null, 'browser name is not the page');
     echo 'PASS app classification (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
 }

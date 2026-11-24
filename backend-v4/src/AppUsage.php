@@ -15,17 +15,43 @@ namespace Keeper;
  * ascendente, antes de app_usage_daily) y guarda data_through: el instante desde el cual los datos escritos ya incluian todo
  * lo confirmado. Una escritura con datos de antes no pisa la fecha: lo que llego despues dejo su dia local pendiente y ese
  * recalculo, con datos mas nuevos, la escribe.
+ *
+ * Con el mismo recorrido deja las paginas de navegador sin reconocer por fecha, persona y nombre de pagina (page_usage_daily,
+ * 0075), de donde sale «paginas por revisar» de GET /app-classification (2026-11-24).
  */
 final class AppUsage
 {
-    /** Paso sin transaccion ni bloqueos (lectura consistente): suma por fecha, persona y clave en una tabla temporal. */
+    /** Largo de page_usage_daily.page (0075): el mismo del texto que reconoce un sitio (app_sites.pattern). */
+    private const PAGE_LENGTH = 120;
+
+    /**
+     * Paso sin transaccion ni bloqueos (lectura consistente): suma por fecha, persona y clave en una tabla temporal, y en
+     * {$table}_pages el tiempo de las paginas sin reconocer por nombre de pagina (page_usage_daily, 0075).
+     */
     public static function collect(Database $db, string $tenant, string $from, string $to, string $table): void
     {
-        $db->run("DROP TEMPORARY TABLE IF EXISTS $table");
-        $db->run("CREATE TEMPORARY TABLE $table ENGINE=InnoDB AS
-            SELECT e.event_date day,e.user_id,IF(e.site IS NULL,e.process_name,CONCAT('site:',e.site)) app_key,SUM(e.active_seconds) active_seconds
+        foreach (["{$table}_raw", "{$table}_pages", $table] as $x) { $db->run("DROP TEMPORARY TABLE IF EXISTS $x"); }
+        // Un solo recorrido de episodes; el titulo solo separa las paginas sin reconocer (Ingest::UNKNOWN_SITE).
+        $db->run("CREATE TEMPORARY TABLE {$table}_raw ENGINE=InnoDB AS
+            SELECT e.event_date day,e.user_id,IF(e.site IS NULL,e.process_name,CONCAT('site:',e.site)) app_key,IF(e.site=?,e.window_title,NULL) title,SUM(e.active_seconds) active_seconds
             FROM episodes e FORCE INDEX (episode_rollup_day) WHERE e.tenant_id=? AND e.event_date BETWEEN ? AND ?
-            GROUP BY e.event_date,e.user_id,app_key", [$tenant, $from, $to]);
+            GROUP BY e.event_date,e.user_id,app_key,title", [Ingest::UNKNOWN_SITE, $tenant, $from, $to]);
+        $db->run("CREATE TEMPORARY TABLE $table ENGINE=InnoDB AS SELECT day,user_id,app_key,SUM(active_seconds) active_seconds FROM {$table}_raw GROUP BY day,user_id,app_key");
+        $db->run("CREATE TEMPORARY TABLE {$table}_pages ENGINE=InnoDB AS SELECT day,user_id,page,active_seconds FROM page_usage_daily LIMIT 0");
+        // El nombre de la pagina sale en PHP, con la misma funcion del ingreso; una fecha por vez, sin cargar los titulos de todas.
+        foreach (array_column($db->run("SELECT DISTINCT day FROM {$table}_raw WHERE title IS NOT NULL ORDER BY day")->fetchAll(), 'day') as $day) {
+            $pages = [];
+            foreach ($db->run("SELECT user_id,title,active_seconds FROM {$table}_raw WHERE day=? AND title IS NOT NULL", [$day]) as $r) {
+                $key = $r['user_id'] . mb_substr(Ingest::pageName(Ingest::pageTitle($r['title'])), 0, self::PAGE_LENGTH);
+                $pages[$key] = ($pages[$key] ?? 0) + (int) $r['active_seconds'];
+            }
+            foreach (array_chunk($pages, 500, true) as $chunk) {
+                $args = [];
+                foreach ($chunk as $key => $seconds) { array_push($args, $day, substr((string) $key, 0, 16), substr((string) $key, 16), $seconds); }
+                $db->run("INSERT INTO {$table}_pages (day,user_id,page,active_seconds) VALUES " . implode(',', array_fill(0, count($chunk), '(?,?,?,?)')), $args);
+            }
+        }
+        $db->run("DROP TEMPORARY TABLE {$table}_raw");
     }
 
     /**
@@ -45,6 +71,9 @@ final class AppUsage
         $in = implode(',', array_fill(0, count($fresh), '?'));
         $db->run("DELETE FROM app_usage_daily WHERE tenant_id=? AND day IN ($in)", [$tenant, ...$fresh]);
         $rows = $db->run("INSERT INTO app_usage_daily (tenant_id,day,user_id,app_key,active_seconds) SELECT ?,day,user_id,app_key,active_seconds FROM $table WHERE day IN ($in)", [$tenant, ...$fresh])->rowCount();
+        // Nombres que solo cambian en mayusculas o tildes son la misma pagina (intercalacion de la columna).
+        $db->run("DELETE FROM page_usage_daily WHERE tenant_id=? AND day IN ($in)", [$tenant, ...$fresh]);
+        $db->run("INSERT INTO page_usage_daily (tenant_id,day,user_id,page,active_seconds) SELECT ?,day,user_id,page,SUM(active_seconds) FROM {$table}_pages WHERE day IN ($in) GROUP BY day,user_id,page", [$tenant, ...$fresh]);
         return ['days' => $fresh, 'rows' => $rows];
     }
 }

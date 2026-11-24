@@ -67,6 +67,7 @@ require __DIR__ . '/time-change-lock.php';
 require __DIR__ . '/locations.php';
 require __DIR__ . '/panel-read-locks.php';
 require __DIR__ . '/no-data.php';
+require __DIR__ . '/page-sites.php';
 
 use Keeper\{Config, Database, Util, Validator};
 
@@ -194,8 +195,9 @@ try {
     check(hash_file('sha256', dirname(__DIR__, 2) . '/docs/architecture/openapi-v4.yaml') === $contract['source_sha256'], 'OpenAPI extract current');
     $db = new Database();
     if (getenv('KEEPER_TEST_SUPERVISOR_ONLY')==='1') { supervisorTests($db); echo "SUPERVISOR SMOKE PASS: $checks assertions\n"; exit(0); }
-    if (getenv('KEEPER_TEST_PANEL_READ_ONLY')==='1') { panelReadLockTests($db); noDataTests($db); echo "PANEL READ SMOKE PASS: $checks assertions
+    if (getenv('KEEPER_TEST_PANEL_READ_ONLY')==='1') { panelReadLockTests($db); noDataTests($db); noDataPercentTests($db); echo "PANEL READ SMOKE PASS: $checks assertions
 "; exit(0); }
+    if (getenv('KEEPER_TEST_SITES_ONLY')==='1') { pageSitesTests($db); appClassificationTests($db); appUsageTests($db); windowTitlesTests($db); retentionTests($db); productivityBatchTests($db); echo "SITES SMOKE PASS: $checks assertions\n"; exit(0); }
     if (getenv('KEEPER_TEST_LOCATION_ONLY')==='1') { locationTests($db); echo "LOCATION SMOKE PASS: $checks assertions\n"; exit(0); }
     if (getenv('KEEPER_TEST_ACTIVITY_ONLY')==='1') { activityMigrationTests($db); echo "A1 SMOKE PASS: $checks assertions\n"; exit(0); }
     if (getenv('KEEPER_TEST_UNLOCK_PIN_ONLY')==='1') { unlockPinTests($db); echo "UNLOCK PIN SMOKE PASS: $checks assertions\n"; exit(0); }
@@ -494,6 +496,7 @@ try {
     appUsageTests($db);
     appNamesTests($db);
     windowTitlesTests($db);
+    pageSitesTests($db);
     productivityFormulaTests($db);
     holidaySplitTests($db);
     daySummaryTests($db);
@@ -556,6 +559,7 @@ try {
     authLockTests($db);
     panelReadLockTests($db);
     noDataTests($db);
+    noDataPercentTests($db);
     echo "SMOKE PASS: $checks assertions\n";
 } catch (Throwable $e) {
     fwrite(STDERR, $e instanceof PDOException ? 'Database fixture failure SQLSTATE=' . $e->getCode() . ' driver=' . ($e->errorInfo[1]??0) . "\n" : $e->getMessage() . "\n");

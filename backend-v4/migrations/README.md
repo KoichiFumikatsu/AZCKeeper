@@ -87,7 +87,7 @@ Los DTO, `*Input`, `*Create`, `*Patch`, `*Page`, ACK y respuestas HTTP no requie
 | Device, PublicKey, EnrollmentTicket, Challenge, DeviceToken, Sync | `devices`, `device_assignments`, `device_keys`, `enrollments`, `device_challenges`, `device_sessions`, `device_signature_nonces`, `device_sync_state` |
 | Command, CommandResult, SecurityReport, LogEntry | `device_command`, `device_command_results`, `security_reports`, `client_logs` |
 | Policy, Rule, EffectivePolicy | `policy_documents`, `policy_versions`, `policy_rules`, `policy_assignments`, `effective_policies` |
-| Episode, ActivitySnapshot, productividad/dashboard | `episodes`, `episode_ingest_keys`, `activity_snapshots`, `episode_daily`, `day_summary`, `focus_daily`, `app_classification`, `app_usage_daily`, `app_usage_days`, `rollup_days`, `retention_settings` |
+| Episode, ActivitySnapshot, productividad/dashboard | `episodes`, `episode_ingest_keys`, `activity_snapshots`, `episode_daily`, `day_summary`, `focus_daily`, `app_classification`, `app_usage_daily`, `page_usage_daily`, `app_usage_days`, `rollup_days`, `retention_settings` |
 | CheckIn, Location | `doors`, `check_ins` |
 | Tier, Subscription | `modules`, `tier`, `tier_module`, `firma_module_override`, `subscriptions` |
 | Integration, IntegrationSecret, AccessToken | `scopes`, `integrations`, `integration_scopes`, `api_keys`, `oauth_clients`, `oauth_access_tokens`, `oauth_token_scopes` |

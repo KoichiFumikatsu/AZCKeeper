@@ -7,7 +7,7 @@ import { enhance } from './tablekit.js';
 import { applyNavAccess, loadAccess, allowed, canSeeOnboarding } from './nav-access.js';
 import { scopeSummary, sameAccess, scopeConditions, scopeChips, SCOPE_RULE, TEAM_LABEL } from './access-scope.js';
 import { wireDialog, confirmBox, noticeBox, feedback } from './dialogs.js';
-import { coordinator } from './coordinator.js';
+import { coordinator, coverageText } from './coordinator.js';
 import { canConfigureHardening, loadHardeningAccess, loadHardeningSettings, hardeningSummary, openHardeningSettings, withReauth, canceled } from './hardening-settings.js';
 import { LOG_COMPONENTS } from './log-components.js';
 import { codeNode } from './result-codes.js';
@@ -28,8 +28,8 @@ const page = document.body.dataset.page;
 const el = (tag, text, className) => { const n = document.createElement(tag); if (text !== undefined && text !== null) n.textContent = text; if (className) n.className = className; return n; };
 const when = v => v ? new Intl.DateTimeFormat('es-CO', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(v)) : 'Sin registro';
 const pct = v => v === null || v === undefined || Number.isNaN(v) ? 'Sin dato' : `${new Intl.NumberFormat('es-CO', { maximumFractionDigits: 1 }).format(v)} %`;
-// Productividad sobre la jornada esperada (fórmula 2026-10-09): sin jornada en el período no hay porcentaje.
-const jornadaPct = (productive, expected) => expected > 0 ? pct(Math.min(100, 100 * productive / expected)) : 'Sin jornada en el período';
+// Productividad sobre la jornada esperada: sin jornada en el período, o con jornada y sin datos del equipo (2026-11-24), no hay porcentaje.
+const jornadaPct = (productive, expected, days = 0) => expected > 0 ? pct(Math.min(100, 100 * productive / expected)) : days > 0 ? 'Sin datos' : 'Sin jornada en el período';
 const kinds = { firm: 'Firma', company: 'Empresa interna', site: 'Sede', area: 'Área', position: 'Cargo' };
 // Paises de las sedes (las remotas son "Remoto - <pais>"): de ahi sale el calendario de festivos de cada persona.
 const COUNTRIES = [['CO', 'Colombia'], ['US', 'Estados Unidos'], ['HN', 'Honduras'], ['MX', 'México'], ['PE', 'Perú'], ['EC', 'Ecuador'], ['PA', 'Panamá'], ['CR', 'Costa Rica'], ['GT', 'Guatemala'], ['SV', 'El Salvador'], ['ES', 'España'], ['DO', 'República Dominicana'], ['NI', 'Nicaragua'], ['VE', 'Venezuela'], ['BO', 'Bolivia'], ['CL', 'Chile'], ['AR', 'Argentina'], ['UY', 'Uruguay'], ['PY', 'Paraguay'], ['BR', 'Brasil'], ['PR', 'Puerto Rico'], ['CA', 'Canadá']];
@@ -201,13 +201,16 @@ async function sites() {
     const members = users.filter(u => u.site_id === site.id && u.status === 'active');
     const devs = members.flatMap(u => byUser.get(u.id) || []);
     // Productividad de la sede: tiempo productivo ÷ jornada esperada de sus personas (fórmula 2026-10-09), sumando, no promediando.
-    const sum = members.reduce((acc, u) => { const t = totals.get(u.id); if (t) { acc.active += t.active_seconds; acc.productive += t.workday_productive_seconds || 0; acc.expected += t.workday_expected_seconds || 0; } return acc; }, { active: 0, productive: 0, expected: 0 });
-    return { site, members: members.length, devices: devs.length, online: devs.filter(online).length, productive: sum.productive, expected: sum.expected, productivity: sum.expected ? Math.min(100, 100 * sum.productive / sum.expected) : null, hours: sum.active / 3600 };
+    const sum = members.reduce((acc, u) => { const t = totals.get(u.id); if (t) { acc.active += t.active_seconds; acc.productive += t.workday_productive_seconds || 0; acc.expected += t.workday_expected_seconds || 0; acc.days += t.person_days_expected || 0; acc.reported += t.person_days_reported || 0; } return acc; }, { active: 0, productive: 0, expected: 0, days: 0, reported: 0 });
+    return { site, members: members.length, devices: devs.length, online: devs.filter(online).length, productive: sum.productive, expected: sum.expected, days: sum.days, reported: sum.reported, productivity: sum.expected ? Math.min(100, 100 * sum.productive / sum.expected) : null, hours: sum.active / 3600 };
   });
   const allDevs = (devices || []).filter(d => d.status === 'active');
+  // Cuántos entraron en el porcentaje (días-persona de los 7 días); sin los conteos, nada.
+  const counted = (days, reported) => coverageText({ person_days_expected: days, person_days_reported: reported, no_data_percent: 100 * (days - reported) / days }, 7);
+  const add = field => rows.reduce((a, r) => a + r[field], 0);
   kpis([['Sedes activas', String(siteList.length)], ['Personas', String(users.filter(u => u.status === 'active').length)],
     ['Equipos en línea', devices ? `${allDevs.filter(online).length} / ${allDevs.length}` : 'Sin acceso', 'Con señal en los últimos 5 minutos'],
-    ['Productividad (7 días)', people ? jornadaPct(rows.reduce((a, r) => a + r.productive, 0), rows.reduce((a, r) => a + r.expected, 0)) : 'Sin acceso', 'Tiempo en apps productivas ÷ jornada esperada (horario menos almuerzo, festivos y ausencias)']]);
+    ['Productividad (7 días)', people ? jornadaPct(add('productive'), add('expected'), add('days')) : 'Sin acceso', `Tiempo en apps productivas ÷ jornada esperada (horario menos almuerzo, festivos y ausencias). ${counted(add('days'), add('reported'))}`]]);
   const action = $('page-action'); action.textContent = 'Crear sede'; action.hidden = false;
   action.addEventListener('click', () => {
     const { dialog, body, ok, show } = dialogShell('Crear sede');
@@ -232,10 +235,10 @@ async function sites() {
   for (const r of rows) {
     const s = surface(r.site.name, cards); mountSiteLocation(s, r.site.id); s.append(el('p', 'Operación de sede', 'eyebrow'));
     const big = el('p', devices ? `${r.online} ` : '—', 'kpi-inline'); big.append(el('small', devices ? `en línea / ${r.devices}` : 'sin acceso a equipos')); s.append(big);
-    s.append(el('p', `${placeOf(r.site)} · ${r.members} personas · productividad ${jornadaPct(r.productive, r.expected)}`, 'help'));
+    s.append(el('p', `${placeOf(r.site)} · ${r.members} personas · productividad ${jornadaPct(r.productive, r.expected, r.days)}`, 'help')); if (counted(r.days, r.reported)) s.append(el('p', counted(r.days, r.reported), 'help'));
   }
   table(surface('Detalle por sede'), 'Sedes', [['Sede', r => r.site.name], ['Ciudad', r => r.site.city || '—'], ['País', r => countryName(r.site.country_code)], ['Personas', r => String(r.members)], ['Equipos', r => String(r.devices)],
-    ['En línea', r => devices ? String(r.online) : '—'], ['Uso real, horas (7 días)', r => people ? r.hours.toFixed(1) : '—'], ['Productividad', r => people ? jornadaPct(r.productive, r.expected) : '—']], rows);
+    ['En línea', r => devices ? String(r.online) : '—'], ['Uso real, horas (7 días)', r => people ? r.hours.toFixed(1) : '—'], ['Productividad', r => people ? jornadaPct(r.productive, r.expected, r.days) : '—']], rows);
 }
 
 // Organización: una pestaña por tipo, activas por defecto y "+ Nueva …" con el tipo de la pestaña (revisión UX ORG-1/3/4/5).
@@ -3321,6 +3324,20 @@ async function classificationPage() {
   const render = () => {
     $('page-content').replaceChildren();
     const apps = data.apps;
+    // Páginas por revisar (2026-11-24): null sin el permiso de ver títulos. Con sitio creado ya se reconocen en lo nuevo.
+    const review = data.pages_review;
+    if (review?.active_seconds) {
+      const made = p => data.sites.find(x => p.name.toLocaleLowerCase('es').includes(x.pattern.toLocaleLowerCase('es')));
+      const pending = review.pages.filter(p => !made(p)).length;
+      const notice = el('p', `${pending === 1 ? '1 página' : `${pending} páginas`} por revisar, ${pct(review.browser_seconds ? 100 * review.active_seconds / review.browser_seconds : null)} del tiempo en navegador (7 días).`, 'notice'); notice.setAttribute('role', 'status'); $('page-content').append(notice);
+      const s = surface('Páginas por revisar');
+      s.append(el('p', `Páginas del navegador que ningún sitio reconoce: cuentan como sin clasificar. Se listan las que usan 3 o más personas; las demás (${review.others.names}) suman ${(review.others.active_seconds / 3600).toFixed(1)} h. Al crear el sitio se reconoce lo que entre desde ese momento.`, 'help'));
+      table(s, 'Páginas por revisar', [['Página', p => p.name], ['Uso (7 días)', p => `${(p.active_seconds / 3600).toFixed(1)} h · ${p.people} personas`],
+        ['Sitio', p => {
+          const site = made(p); if (site) return `Sitio creado: ${site.name}`;
+          const b = el('button', 'Crear sitio', 'link-button'); b.type = 'button'; b.setAttribute('aria-label', `Crear sitio ${p.name}`); b.addEventListener('click', () => siteEditor(p.name)); return b;
+        }]], review.pages);
+    }
     const used = apps.filter(a => a.active_seconds_30d > 0 && effective(a) !== 'system');
     const totalUse = used.reduce((s, a) => s + a.active_seconds_30d, 0);
     const unclassUse = used.filter(a => effective(a) === 'unclassified').reduce((s, a) => s + a.active_seconds_30d, 0);
@@ -3335,6 +3352,7 @@ async function classificationPage() {
       ['En la empresa', a => {
         // Sistema es fijo para la empresa; la plataforma puede ponerlo (en su propia base).
         if (a.base_category === 'system' && !platform) return 'Sistema (fijo)';
+        if (!a.classifiable) return 'Sin clasificar (fijo)';
         const sel = el('select'); [['', `Usar la base${a.base_category ? ` (${CATEGORY[a.base_category][0]})` : ''}`], ['productive', 'Productiva'], ['neutral', 'Neutra'], ['unproductive', 'Poco productiva'], ...(platform ? [['system', 'Sistema']] : [])].forEach(([v, t]) => sel.append(new Option(t, v)));
         sel.value = a.company_category && a.company_category !== 'unclassified' ? a.company_category : '';
         sel.addEventListener('change', async () => { sel.disabled = true; try { data = await api('PUT', '/app-classification', { body: { key: a.key, category: sel.value || 'unclassified' } }); render(); done(); } catch (e) { fail(e); sel.disabled = false; } });
@@ -3342,7 +3360,7 @@ async function classificationPage() {
       }],
       ['Resultado', a => { const [t, tone] = CATEGORY[effective(a)]; return badge(t, tone); }],
       ['Excepciones', a => {
-        if (effective(a) === 'system') return '—';
+        if (effective(a) === 'system' || !a.classifiable) return '—';
         const box = el('div');
         a.overrides.forEach(o => {
           const line = el('div', `${o.area_id ? `Área ${n.get(o.area_id) || '—'}` : `Cargo ${n.get(o.position_id) || '—'}`}: ${CATEGORY[o.category][0]} `);
@@ -3354,9 +3372,9 @@ async function classificationPage() {
         return box;
       }]], apps, { filters: [['Resultado', a => CATEGORY[effective(a)][0]], ['Tipo', a => a.key.startsWith('site:') ? 'Sitio web' : 'Aplicación']] });
     const w = surface('Sitios reconocidos en el navegador');
-    w.append(el('p', 'Keeper reconoce el sitio por el título de la ventana del navegador y guarda solo el nombre del sitio, nunca el título. Funciona desde que se agrega; el historial anterior queda como "navegador".', 'help'));
+    w.append(el('p', 'Keeper reconoce el sitio por el título de la ventana del navegador y guarda el nombre del sitio y el título (si el plan de la persona incluye «Sitios web visitados»). Una página que no se reconoce queda «sin clasificar». Funciona desde que se agrega; lo anterior no cambia.', 'help'));
     table(w, 'Sitios', [['Sitio', x => x.name], ['Se reconoce si el título contiene', x => x.pattern], ['Origen', x => x.origin === 'base' ? 'Base de Keeper' : 'Empresa']], data.sites);
-    const addSite = el('button', 'Agregar sitio'); addSite.type = 'button'; addSite.addEventListener('click', siteEditor); w.append(addSite);
+    const addSite = el('button', 'Agregar sitio'); addSite.type = 'button'; addSite.addEventListener('click', () => siteEditor()); w.append(addSite);
   };
   const exception = a => {
     const { dialog, body, ok, show } = dialogShell(`Excepción para ${appName(a)}`);
@@ -3372,10 +3390,11 @@ async function classificationPage() {
     });
     dialog.showModal();
   };
-  const siteEditor = () => {
+  const siteEditor = (name = '') => {
     const { dialog, body, ok, show } = dialogShell('Agregar sitio');
     const nm = labeled(body, 'Nombre del sitio', el('input'), 'Ej.: Sistema de casos'); nm.maxLength = 80;
     const pat = labeled(body, 'El título de la ventana contiene', el('input'), 'Ej.: Casos - AZC. Sin distinguir mayúsculas.'); pat.maxLength = 120;
+    nm.value = name.slice(0, 80); pat.value = name;
     const cat = el('select'); [['productive', 'Productiva'], ['neutral', 'Neutra'], ['unproductive', 'Poco productiva']].forEach(([v, t]) => cat.append(new Option(t, v))); labeled(body, 'Clasificación', cat);
     dialog.querySelector('form').addEventListener('submit', async ev => {
       ev.preventDefault(); if (nm.value.trim().length < 1 || pat.value.trim().length < 2) { show('Escribe el nombre y el texto a reconocer.'); return; }

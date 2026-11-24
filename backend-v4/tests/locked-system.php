@@ -82,5 +82,16 @@ function lockedSystemTests(Database $db): void
     $overview = expect(adminRequest($company, 'GET', '/app-classification'), 200, 'classification overview');
     $keeper = array_values(array_filter($overview['apps'], fn ($a) => $a['key'] === 'Keeper.Session'))[0] ?? null;
     check(($keeper['base_category'] ?? null) === 'system' && $keeper['company_category'] === 'productive', 'overview shows system base');
+    // Ventanas propias de Windows (0076): no suman a nada, y quedar al frente sin nadie no quita la inactividad, que sale del
+    // resumen del agente (teclado y raton), no de la ventana.
+    $sums = fn () => $db->one('SELECT active_seconds,idle_seconds,locked_seconds,window_active_seconds,productive_seconds,unproductive_seconds,unclassified_seconds FROM day_summary WHERE tenant_id=? AND day=? AND user_id=?', [$tenant, $day, $u['id']]);
+    $beforeWindows = $sums();
+    $episode('PickerHost', 10); $episode('ShellHost', 5); $episode('SearchHost', 2);
+    $db->run('UPDATE rollup_days SET dirty=TRUE,input_revision=input_revision+1,finalized_at=NULL WHERE tenant_id=? AND day=?', [$tenant, $day]);
+    (new ProductivityWorker($db))->run(Util::id($tenant), 40, 60);
+    check($sums() === $beforeWindows && (int) $beforeWindows['idle_seconds'] > 0, 'Windows own windows change neither the totals nor the inactive time ' . json_encode([$beforeWindows, $sums()]));
+    check($db->one("SELECT COUNT(*) n FROM episode_daily WHERE tenant_id=? AND day=? AND process_name IN ('PickerHost','ShellHost','SearchHost')", [$tenant, $day])['n'] == 0, 'Windows own windows not in per-app daily usage');
+    check((int) $db->one("SELECT COUNT(*) n FROM app_classification WHERE tenant_id=? AND category='system'", [Util::bin(Keeper\AdminAuth::PLATFORM)])['n'] === 21, 'base system list: Keeper, lock screen and 16 Windows processes');
+    check($db->one('SELECT category FROM app_classification WHERE tenant_id=? AND process_name=?', [Util::bin(Keeper\AdminAuth::PLATFORM), 'explorer'])['category'] === 'neutral', 'file explorer is real use and stays neutral');
     echo 'PASS locked/system (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
 }

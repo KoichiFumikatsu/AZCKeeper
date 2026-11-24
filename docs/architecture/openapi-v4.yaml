@@ -15542,8 +15542,8 @@ paths:
       - admin
       operationId: getAppClassification
       summary: Clasificación de aplicaciones
-      description: Base de la plataforma, clasificación de la empresa, excepciones por área o cargo y uso de los últimos 30
-        días.
+      description: Base de la plataforma, clasificación de la empresa, excepciones por área o cargo, uso de los últimos 30
+        días y páginas de navegador por revisar de los últimos 7 (solo con actividad.titulos_ver).
       security:
       - portalBearer: []
       - adminSession: []
@@ -15598,7 +15598,8 @@ paths:
       - admin
       operationId: putAppClassification
       summary: Clasificar aplicación o sitio
-      description: Clasificación de la empresa; "unclassified" vuelve a la base. Recalcula los últimos 30 días.
+      description: Clasificación de la empresa; "unclassified" vuelve a la base. Recalcula los últimos 30 días. La página sin
+        reconocer no se clasifica (422 reserved_site).
       security:
       - adminSession: []
         csrfToken: []
@@ -17414,6 +17415,9 @@ components:
           anyOf:
           - type: string
           - type: 'null'
+          description: >-
+            Sitio reconocido por el título de la página; «Página sin reconocer» si ninguno coincide (2026-11-24, cuenta como
+            sin clasificar). null si no es navegador, no hay título, la persona no tiene «Sitios web visitados» o es anterior.
         active_seconds:
           type: integer
           minimum: 0
@@ -17490,6 +17494,9 @@ components:
           anyOf:
           - type: string
           - type: 'null'
+          description: >-
+            Sitio reconocido por el título de la página; «Página sin reconocer» si ninguno coincide (2026-11-24, cuenta como
+            sin clasificar). null si no es navegador, no hay título, la persona no tiene «Sitios web visitados» o es anterior.
         started_at:
           type: string
           format: date-time
@@ -18144,6 +18151,7 @@ components:
       required:
       - apps
       - sites
+      - pages_review
       properties:
         apps:
           type: array
@@ -18158,6 +18166,7 @@ components:
             - active_seconds_30d
             - people_30d
             - overrides
+            - classifiable
             properties:
               key:
                 type: string
@@ -18195,6 +18204,12 @@ components:
               people_30d:
                 type: integer
                 minimum: 0
+              classifiable:
+                type: boolean
+                description: >-
+                  false solo en «Página sin reconocer» (2026-11-24): páginas de navegador cuyo título no corresponde a ningún
+                  sitio. Siempre cuentan como sin clasificar, aunque el navegador esté clasificado; clasificar esa clave
+                  responde 422 reserved_site. Se resuelve agregando el sitio (POST /app-sites).
               overrides:
                 type: array
                 items:
@@ -18244,6 +18259,64 @@ components:
                 enum:
                 - base
                 - company
+        pages_review:
+          description: >-
+            Páginas por revisar (2026-11-24): páginas de navegador sin sitio reconocido en los últimos 7 días, por el nombre
+            de la página (último segmento del título sin el nombre del navegador). null si la cuenta no tiene
+            actividad.titulos_ver. Solo cuenta lo recibido desde que existe, de personas con «Sitios web visitados».
+          anyOf:
+          - type: object
+            additionalProperties: false
+            required:
+            - active_seconds
+            - browser_seconds
+            - pages
+            - others
+            properties:
+              active_seconds:
+                type: integer
+                minimum: 0
+                description: Tiempo en uso de todas las páginas sin reconocer.
+              browser_seconds:
+                type: integer
+                minimum: 0
+                description: Tiempo en uso en navegadores del mismo periodo.
+              pages:
+                type: array
+                maxItems: 100
+                description: Solo nombres usados por 3 o más personas, los 100 de más tiempo en uso.
+                items:
+                  type: object
+                  additionalProperties: false
+                  required:
+                  - name
+                  - active_seconds
+                  - people
+                  properties:
+                    name:
+                      type: string
+                      maxLength: 120
+                    active_seconds:
+                      type: integer
+                      minimum: 0
+                    people:
+                      type: integer
+                      minimum: 3
+              others:
+                type: object
+                additionalProperties: false
+                description: Las demás, sumadas y sin nombre.
+                required:
+                - names
+                - active_seconds
+                properties:
+                  names:
+                    type: integer
+                    minimum: 0
+                  active_seconds:
+                    type: integer
+                    minimum: 0
+          - type: 'null'
     AppClassificationInput:
       type: object
       additionalProperties: false
@@ -20141,6 +20214,9 @@ components:
           - context_switches
           - deep_work_seconds
           - distraction_seconds
+          - person_days_expected
+          - person_days_reported
+          - no_data_percent
           properties:
             active_seconds:
               type: integer
@@ -20169,7 +20245,7 @@ components:
               - type: 'null'
               description: >-
                 Distracción = 100 − focus = (jornada esperada − productivo − neutral) ÷ jornada esperada × 100: apps poco
-                productivas, equipo sin uso o lejos del equipo en horario. null = sin jornada en el período.
+                productivas, equipo sin uso o lejos del equipo en horario. null = sin jornada con datos en el período.
             unclassified_percent:
               anyOf:
               - type: number
@@ -20189,8 +20265,8 @@ components:
                 Productividad (decisión 2026-10-09) = tiempo en uso en apps y sitios productivos ÷ jornada esperada × 100,
                 entre 0 y 100. Jornada esperada = horario de los días laborables menos almuerzo y ausencias aprobadas, solo la
                 parte ya transcurrida; festivos, días sin horario y ausencias de día completo quedan fuera. Un día laborable
-                sin actividad cuenta como 0. Un período suma tiempos y jornadas (no promedia los días). null = sin jornada en
-                el período.
+                en que no llegó nada del equipo no entra (decisión 2026-11-24; con datos y sin uso cuenta como 0). Un período suma
+                tiempos y jornadas (no promedia los días). null = sin jornada con datos en el período.
             focus_seconds:
               type: integer
               minimum: 0
@@ -20206,8 +20282,8 @@ components:
               description: >-
                 Focus (decisión 2026-10-09) = (tiempo productivo + tiempo neutral) ÷ jornada esperada × 100, entre 0 y 100; lo
                 sin clasificar cuenta como neutral. Estar lejos del equipo en horario cuenta en contra salvo ausencia
-                registrada. null = sin jornada en el período. El focus anterior (bloques de 25 min) es focus_seconds, «Trabajo
-                profundo».
+                registrada. Los días en que no llegó nada del equipo no entran. null = sin jornada con datos en el período. El
+                focus anterior (bloques de 25 min) es focus_seconds, «Trabajo profundo».
             context_switches:
               type: integer
               minimum: 0
@@ -20286,6 +20362,27 @@ components:
               description: Días del período en que llegó algo del equipo (reported).
               type: integer
               minimum: 0
+            person_days_expected:
+              type: integer
+              minimum: 0
+              description: >-
+                Días-persona laborables (jornada esperada mayor que 0, con la parte ya transcurrida); en un solo día son
+                personas.
+            person_days_reported:
+              type: integer
+              minimum: 0
+              description: >-
+                De los días-persona laborables, en cuántos llegó algo del equipo: los únicos que entran en productividad, focus y
+                distracción.
+            no_data_percent:
+              anyOf:
+              - type: number
+                minimum: 0
+                maximum: 100
+              - type: 'null'
+              description: >-
+                Porcentaje de días-persona laborables sin datos del equipo = (person_days_expected − person_days_reported) ÷
+                person_days_expected × 100. null = sin días-persona laborables.
             days_with_activity:
               type: integer
               minimum: 0
@@ -20294,7 +20391,7 @@ components:
               minimum: 0
               description: >-
                 Jornada esperada (J) en segundos: horario de los días laborables menos almuerzo y ausencias aprobadas, solo la
-                parte ya transcurrida. 0 = sin jornada.
+                parte ya transcurrida. Los días en que no llegó nada del equipo no suman. 0 = sin jornada con datos.
             workday_productive_seconds:
               type: integer
               minimum: 0
@@ -24644,6 +24741,9 @@ components:
       - idle_seconds
       - focus_score
       - productivity_percent
+      - person_days_expected
+      - person_days_reported
+      - no_data_percent
       properties:
         day:
           type: string
@@ -24663,8 +24763,8 @@ components:
           description: >-
             Focus (decisión 2026-10-09) = (tiempo productivo + tiempo neutral) ÷ jornada esperada × 100, entre 0 y 100; lo
             sin clasificar cuenta como neutral. Estar lejos del equipo en horario cuenta en contra salvo ausencia
-            registrada. null = sin jornada en el período. El focus anterior (bloques de 25 min) es focus_seconds, «Trabajo
-            profundo».
+            registrada. Los días en que no llegó nada del equipo no entran. null = sin jornada con datos en el período. El
+            focus anterior (bloques de 25 min) es focus_seconds, «Trabajo profundo».
         window_active_seconds:
           type: integer
           minimum: 0
@@ -24680,7 +24780,7 @@ components:
           - type: 'null'
           description: >-
             Distracción = 100 − focus = (jornada esperada − productivo − neutral) ÷ jornada esperada × 100: apps poco
-            productivas, equipo sin uso o lejos del equipo en horario. null = sin jornada en el período.
+            productivas, equipo sin uso o lejos del equipo en horario. null = sin jornada con datos en el período.
         unclassified_percent:
           anyOf:
           - type: number
@@ -24700,8 +24800,8 @@ components:
             Productividad (decisión 2026-10-09) = tiempo en uso en apps y sitios productivos ÷ jornada esperada × 100,
             entre 0 y 100. Jornada esperada = horario de los días laborables menos almuerzo y ausencias aprobadas, solo la
             parte ya transcurrida; festivos, días sin horario y ausencias de día completo quedan fuera. Un día laborable
-            sin actividad cuenta como 0. Un período suma tiempos y jornadas (no promedia los días). null = sin jornada en
-            el período.
+            en que no llegó nada del equipo no entra (decisión 2026-11-24; con datos y sin uso cuenta como 0). Un período suma
+            tiempos y jornadas (no promedia los días). null = sin jornada con datos en el período.
         simulated_seconds:
           anyOf:
           - type: integer
@@ -24718,12 +24818,33 @@ components:
           description: >-
             Tiempo con el equipo bloqueado (Windows o Keeper); no cuenta como en uso ni como inactivo.
             null = ningún equipo de la persona lo midió (agente anterior a 4.0.24).
+        person_days_expected:
+          type: integer
+          minimum: 0
+          description: >-
+            Días-persona laborables (jornada esperada mayor que 0, con la parte ya transcurrida); en un solo día son
+            personas.
+        person_days_reported:
+          type: integer
+          minimum: 0
+          description: >-
+            De los días-persona laborables, en cuántos llegó algo del equipo: los únicos que entran en productividad, focus y
+            distracción.
+        no_data_percent:
+          anyOf:
+          - type: number
+            minimum: 0
+            maximum: 100
+          - type: 'null'
+          description: >-
+            Porcentaje de días-persona laborables sin datos del equipo = (person_days_expected − person_days_reported) ÷
+            person_days_expected × 100. null = sin días-persona laborables.
         workday_expected_seconds:
           type: integer
           minimum: 0
           description: >-
             Jornada esperada (J) en segundos: horario de los días laborables menos almuerzo y ausencias aprobadas, solo la
-            parte ya transcurrida. 0 = sin jornada.
+            parte ya transcurrida. Los días en que no llegó nada del equipo no suman. 0 = sin jornada con datos.
         workday_productive_seconds:
           type: integer
           minimum: 0
@@ -24753,6 +24874,9 @@ components:
       - calculation_version
       - coverage_percent
       - series
+      - person_days_expected
+      - person_days_reported
+      - no_data_percent
       properties:
         tenant_id:
           type: string
@@ -24798,8 +24922,8 @@ components:
             Productividad (decisión 2026-10-09) = tiempo en uso en apps y sitios productivos ÷ jornada esperada × 100,
             entre 0 y 100. Jornada esperada = horario de los días laborables menos almuerzo y ausencias aprobadas, solo la
             parte ya transcurrida; festivos, días sin horario y ausencias de día completo quedan fuera. Un día laborable
-            sin actividad cuenta como 0. Un período suma tiempos y jornadas (no promedia los días). null = sin jornada en
-            el período.
+            en que no llegó nada del equipo no entra (decisión 2026-11-24; con datos y sin uso cuenta como 0). Un período suma
+            tiempos y jornadas (no promedia los días). null = sin jornada con datos en el período.
         focus_score:
           anyOf:
           - type: number
@@ -24809,8 +24933,8 @@ components:
           description: >-
             Focus (decisión 2026-10-09) = (tiempo productivo + tiempo neutral) ÷ jornada esperada × 100, entre 0 y 100; lo
             sin clasificar cuenta como neutral. Estar lejos del equipo en horario cuenta en contra salvo ausencia
-            registrada. null = sin jornada en el período. El focus anterior (bloques de 25 min) es focus_seconds, «Trabajo
-            profundo».
+            registrada. Los días en que no llegó nada del equipo no entran. null = sin jornada con datos en el período. El
+            focus anterior (bloques de 25 min) es focus_seconds, «Trabajo profundo».
         distraction_percent:
           anyOf:
           - type: number
@@ -24819,13 +24943,34 @@ components:
           - type: 'null'
           description: >-
             Distracción = 100 − focus = (jornada esperada − productivo − neutral) ÷ jornada esperada × 100: apps poco
-            productivas, equipo sin uso o lejos del equipo en horario. null = sin jornada en el período.
+            productivas, equipo sin uso o lejos del equipo en horario. null = sin jornada con datos en el período.
+        person_days_expected:
+          type: integer
+          minimum: 0
+          description: >-
+            Días-persona laborables (jornada esperada mayor que 0, con la parte ya transcurrida); en un solo día son
+            personas.
+        person_days_reported:
+          type: integer
+          minimum: 0
+          description: >-
+            De los días-persona laborables, en cuántos llegó algo del equipo: los únicos que entran en productividad, focus y
+            distracción.
+        no_data_percent:
+          anyOf:
+          - type: number
+            minimum: 0
+            maximum: 100
+          - type: 'null'
+          description: >-
+            Porcentaje de días-persona laborables sin datos del equipo = (person_days_expected − person_days_reported) ÷
+            person_days_expected × 100. null = sin días-persona laborables.
         workday_expected_seconds:
           type: integer
           minimum: 0
           description: >-
             Jornada esperada (J) en segundos: horario de los días laborables menos almuerzo y ausencias aprobadas, solo la
-            parte ya transcurrida. 0 = sin jornada.
+            parte ya transcurrida. Los días en que no llegó nada del equipo no suman. 0 = sin jornada con datos.
         workday_productive_seconds:
           type: integer
           minimum: 0
@@ -24852,6 +24997,9 @@ components:
       - weekly_output
       - workload_by_area
       - roster
+      - person_days_expected
+      - person_days_reported
+      - no_data_percent
       properties:
         tenant_id:
           type: string
@@ -24885,8 +25033,8 @@ components:
           description: >-
             Focus (decisión 2026-10-09) = (tiempo productivo + tiempo neutral) ÷ jornada esperada × 100, entre 0 y 100; lo
             sin clasificar cuenta como neutral. Estar lejos del equipo en horario cuenta en contra salvo ausencia
-            registrada. null = sin jornada en el período. El focus anterior (bloques de 25 min) es focus_seconds, «Trabajo
-            profundo».
+            registrada. Los días en que no llegó nada del equipo no entran. null = sin jornada con datos en el período. El
+            focus anterior (bloques de 25 min) es focus_seconds, «Trabajo profundo».
         productivity_percent:
           anyOf:
           - type: number
@@ -24897,8 +25045,29 @@ components:
             Productividad (decisión 2026-10-09) = tiempo en uso en apps y sitios productivos ÷ jornada esperada × 100,
             entre 0 y 100. Jornada esperada = horario de los días laborables menos almuerzo y ausencias aprobadas, solo la
             parte ya transcurrida; festivos, días sin horario y ausencias de día completo quedan fuera. Un día laborable
-            sin actividad cuenta como 0. Un período suma tiempos y jornadas (no promedia los días). null = sin jornada en
-            el período.
+            en que no llegó nada del equipo no entra (decisión 2026-11-24; con datos y sin uso cuenta como 0). Un período suma
+            tiempos y jornadas (no promedia los días). null = sin jornada con datos en el período.
+        person_days_expected:
+          type: integer
+          minimum: 0
+          description: >-
+            Días-persona laborables (jornada esperada mayor que 0, con la parte ya transcurrida); en un solo día son
+            personas.
+        person_days_reported:
+          type: integer
+          minimum: 0
+          description: >-
+            De los días-persona laborables, en cuántos llegó algo del equipo: los únicos que entran en productividad, focus y
+            distracción.
+        no_data_percent:
+          anyOf:
+          - type: number
+            minimum: 0
+            maximum: 100
+          - type: 'null'
+          description: >-
+            Porcentaje de días-persona laborables sin datos del equipo = (person_days_expected − person_days_reported) ÷
+            person_days_expected × 100. null = sin días-persona laborables.
         weekly_output:
           type: array
           items:
@@ -24970,8 +25139,8 @@ components:
                 description: >-
                   Focus (decisión 2026-10-09) = (tiempo productivo + tiempo neutral) ÷ jornada esperada × 100, entre 0 y 100; lo
                   sin clasificar cuenta como neutral. Estar lejos del equipo en horario cuenta en contra salvo ausencia
-                  registrada. null = sin jornada en el período. El focus anterior (bloques de 25 min) es focus_seconds, «Trabajo
-                  profundo».
+                  registrada. Los días en que no llegó nada del equipo no entran. null = sin jornada con datos en el período. El
+                  focus anterior (bloques de 25 min) es focus_seconds, «Trabajo profundo».
           maxItems: 20
         away_members:
           type: integer
@@ -25009,6 +25178,9 @@ components:
       - last_seen_at
       - focus_score
       - productivity_percent
+      - person_days_expected
+      - person_days_reported
+      - no_data_percent
       properties:
         id:
           type: string
@@ -25050,8 +25222,29 @@ components:
           description: >-
             Focus (decisión 2026-10-09) = (tiempo productivo + tiempo neutral) ÷ jornada esperada × 100, entre 0 y 100; lo
             sin clasificar cuenta como neutral. Estar lejos del equipo en horario cuenta en contra salvo ausencia
-            registrada. null = sin jornada en el período. El focus anterior (bloques de 25 min) es focus_seconds, «Trabajo
-            profundo».
+            registrada. Los días en que no llegó nada del equipo no entran. null = sin jornada con datos en el período. El
+            focus anterior (bloques de 25 min) es focus_seconds, «Trabajo profundo».
+        person_days_expected:
+          type: integer
+          minimum: 0
+          description: >-
+            Días-persona laborables (jornada esperada mayor que 0, con la parte ya transcurrida); en un solo día son
+            personas.
+        person_days_reported:
+          type: integer
+          minimum: 0
+          description: >-
+            De los días-persona laborables, en cuántos llegó algo del equipo: los únicos que entran en productividad, focus y
+            distracción.
+        no_data_percent:
+          anyOf:
+          - type: number
+            minimum: 0
+            maximum: 100
+          - type: 'null'
+          description: >-
+            Porcentaje de días-persona laborables sin datos del equipo = (person_days_expected − person_days_reported) ÷
+            person_days_expected × 100. null = sin días-persona laborables.
         productivity_percent:
           anyOf:
           - type: number
@@ -25062,8 +25255,8 @@ components:
             Productividad (decisión 2026-10-09) = tiempo en uso en apps y sitios productivos ÷ jornada esperada × 100,
             entre 0 y 100. Jornada esperada = horario de los días laborables menos almuerzo y ausencias aprobadas, solo la
             parte ya transcurrida; festivos, días sin horario y ausencias de día completo quedan fuera. Un día laborable
-            sin actividad cuenta como 0. Un período suma tiempos y jornadas (no promedia los días). null = sin jornada en
-            el período.
+            en que no llegó nada del equipo no entra (decisión 2026-11-24; con datos y sin uso cuenta como 0). Un período suma
+            tiempos y jornadas (no promedia los días). null = sin jornada con datos en el período.
     MemberDashboard:
       type: object
       additionalProperties: false
@@ -26770,7 +26963,7 @@ components:
           - type: 'null'
           description: >-
             Distracción = 100 − focus = (jornada esperada − productivo − neutral) ÷ jornada esperada × 100: apps poco
-            productivas, equipo sin uso o lejos del equipo en horario. null = sin jornada en el período.
+            productivas, equipo sin uso o lejos del equipo en horario. null = sin jornada con datos en el período.
         unclassified_percent:
           anyOf:
           - type: number
@@ -26790,8 +26983,8 @@ components:
             Productividad (decisión 2026-10-09) = tiempo en uso en apps y sitios productivos ÷ jornada esperada × 100,
             entre 0 y 100. Jornada esperada = horario de los días laborables menos almuerzo y ausencias aprobadas, solo la
             parte ya transcurrida; festivos, días sin horario y ausencias de día completo quedan fuera. Un día laborable
-            sin actividad cuenta como 0. Un período suma tiempos y jornadas (no promedia los días). null = sin jornada en
-            el período.
+            en que no llegó nada del equipo no entra (decisión 2026-11-24; con datos y sin uso cuenta como 0). Un período suma
+            tiempos y jornadas (no promedia los días). null = sin jornada con datos en el período.
         focus_seconds:
           type: integer
           minimum: 0
@@ -26807,8 +27000,8 @@ components:
           description: >-
             Focus (decisión 2026-10-09) = (tiempo productivo + tiempo neutral) ÷ jornada esperada × 100, entre 0 y 100; lo
             sin clasificar cuenta como neutral. Estar lejos del equipo en horario cuenta en contra salvo ausencia
-            registrada. null = sin jornada en el período. El focus anterior (bloques de 25 min) es focus_seconds, «Trabajo
-            profundo».
+            registrada. Los días en que no llegó nada del equipo no entran. null = sin jornada con datos en el período. El
+            focus anterior (bloques de 25 min) es focus_seconds, «Trabajo profundo».
         context_switches:
           type: integer
           minimum: 0
@@ -26944,7 +27137,7 @@ components:
           minimum: 0
           description: >-
             Jornada esperada (J) en segundos: horario de los días laborables menos almuerzo y ausencias aprobadas, solo la
-            parte ya transcurrida. 0 = sin jornada.
+            parte ya transcurrida. Los días en que no llegó nada del equipo no suman. 0 = sin jornada con datos.
         workday_productive_seconds:
           type: integer
           minimum: 0
@@ -26995,6 +27188,9 @@ components:
           - context_switches
           - deep_work_seconds
           - distraction_seconds
+          - person_days_expected
+          - person_days_reported
+          - no_data_percent
           properties:
             active_seconds:
               type: integer
@@ -27023,7 +27219,7 @@ components:
               - type: 'null'
               description: >-
                 Distracción = 100 − focus = (jornada esperada − productivo − neutral) ÷ jornada esperada × 100: apps poco
-                productivas, equipo sin uso o lejos del equipo en horario. null = sin jornada en el período.
+                productivas, equipo sin uso o lejos del equipo en horario. null = sin jornada con datos en el período.
             unclassified_percent:
               anyOf:
               - type: number
@@ -27043,8 +27239,8 @@ components:
                 Productividad (decisión 2026-10-09) = tiempo en uso en apps y sitios productivos ÷ jornada esperada × 100,
                 entre 0 y 100. Jornada esperada = horario de los días laborables menos almuerzo y ausencias aprobadas, solo la
                 parte ya transcurrida; festivos, días sin horario y ausencias de día completo quedan fuera. Un día laborable
-                sin actividad cuenta como 0. Un período suma tiempos y jornadas (no promedia los días). null = sin jornada en
-                el período.
+                en que no llegó nada del equipo no entra (decisión 2026-11-24; con datos y sin uso cuenta como 0). Un período suma
+                tiempos y jornadas (no promedia los días). null = sin jornada con datos en el período.
             focus_seconds:
               type: integer
               minimum: 0
@@ -27060,8 +27256,8 @@ components:
               description: >-
                 Focus (decisión 2026-10-09) = (tiempo productivo + tiempo neutral) ÷ jornada esperada × 100, entre 0 y 100; lo
                 sin clasificar cuenta como neutral. Estar lejos del equipo en horario cuenta en contra salvo ausencia
-                registrada. null = sin jornada en el período. El focus anterior (bloques de 25 min) es focus_seconds, «Trabajo
-                profundo».
+                registrada. Los días en que no llegó nada del equipo no entran. null = sin jornada con datos en el período. El
+                focus anterior (bloques de 25 min) es focus_seconds, «Trabajo profundo».
             context_switches:
               type: integer
               minimum: 0
@@ -27140,6 +27336,27 @@ components:
               description: Días del período en que llegó algo del equipo (reported).
               type: integer
               minimum: 0
+            person_days_expected:
+              type: integer
+              minimum: 0
+              description: >-
+                Días-persona laborables (jornada esperada mayor que 0, con la parte ya transcurrida); en un solo día son
+                personas.
+            person_days_reported:
+              type: integer
+              minimum: 0
+              description: >-
+                De los días-persona laborables, en cuántos llegó algo del equipo: los únicos que entran en productividad, focus y
+                distracción.
+            no_data_percent:
+              anyOf:
+              - type: number
+                minimum: 0
+                maximum: 100
+              - type: 'null'
+              description: >-
+                Porcentaje de días-persona laborables sin datos del equipo = (person_days_expected − person_days_reported) ÷
+                person_days_expected × 100. null = sin días-persona laborables.
             days_with_activity:
               type: integer
               minimum: 0
@@ -27148,7 +27365,7 @@ components:
               minimum: 0
               description: >-
                 Jornada esperada (J) en segundos: horario de los días laborables menos almuerzo y ausencias aprobadas, solo la
-                parte ya transcurrida. 0 = sin jornada.
+                parte ya transcurrida. Los días en que no llegó nada del equipo no suman. 0 = sin jornada con datos.
             workday_productive_seconds:
               type: integer
               minimum: 0
