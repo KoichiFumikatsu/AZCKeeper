@@ -13,22 +13,47 @@ namespace Keeper;
  *   N = segundos en uso en apps neutrales; lo SIN CLASIFICAR cuenta como neutral. N = uso medido en ventanas - P - D,
  *       con D = uso en apps poco productivas. Dias importados de K3 (sin ventanas): uso total - P - D.
  *   Productividad = P / J        Focus = (P + N) / J        Distraccion = 100 - Focus = (J - P - N) / J
- * Un dia laborable sin actividad cuenta (J>0, P=N=0 => 0 %), nunca «sin dato». Un periodo suma tiempos y jornadas de
- * todos sus dias antes de dividir (no promedia porcentajes diarios). Cada porcentaje queda entre 0 y 100; J=0 => null
- * («Sin jornada en el periodo»). El focus anterior (bloques de 25 min o mas: focus_seconds, deep_work_*) sigue en la
- * base y en la API, y el panel lo llama «Trabajo profundo».
+ * Un dia-persona laborable en que NO llego nada del equipo (REPORTED) no entra: J=P=N=0 (decision de Koichi 2026-11-24,
+ * reemplaza «un dia laborable sin actividad cuenta, nunca sin dato» del 2026-10-09). Con datos y sin uso si cuenta: 0 %.
+ * Al lado de los porcentajes van siempre los dias-persona laborables, cuantos entraron y el porcentaje sin datos
+ * (coverage). Un periodo suma tiempos y jornadas de todos sus dias antes de dividir (no promedia porcentajes diarios).
+ * Cada porcentaje queda entre 0 y 100; J=0 => null (sin jornada, o con jornada y sin datos: lo dice coverage). El focus
+ * anterior (bloques de 25 min o mas: focus_seconds, deep_work_*) sigue en la base y en la API, y el panel lo llama
+ * «Trabajo profundo».
  */
 final class ProductivityFormula
 {
     /** Campos de jornada que cada fila (persona, dia) lleva y que un periodo suma. */
     public const FIELDS = ['workday_expected_seconds', 'workday_productive_seconds', 'workday_neutral_seconds'];
 
-    /** Partes de jornada de un dia de una persona. Dia sin jornada: todo 0 (fuera del periodo). */
-    public static function day(int $workday, int $productive, int $windowActive, int $unproductive): array
+    /** Dias-persona laborables (J>0) y, de esos, con datos; en un solo dia son personas. */
+    public const COUNTS = ['person_days_expected', 'person_days_reported'];
+
+    /**
+     * Llego algo del equipo ese dia (condicion SQL; d = day_summary, ed = episode_daily agregado por dia y persona): la
+     * unica definicion de «con datos» (measured y reported). day_summary tiene una fila en 0 para todas las personas, asi
+     * que solo hay dato si llego un resumen (muestras o tiempo) o ventanas. Un dia importado de K3 solo existe si K3
+     * recibio algo del equipo.
+     */
+    public const REPORTED = "(ed.user_id IS NOT NULL OR d.sample_count IS NOT NULL OR d.window_active_seconds IS NOT NULL OR d.first_activity IS NOT NULL
+                OR COALESCE(d.active_seconds,0)+COALESCE(d.idle_seconds,0)+COALESCE(d.locked_seconds,0)>0 OR COALESCE(d.calculation_version,'') LIKE 'k3-import-%')";
+
+    /** Partes de jornada de un dia de una persona. Dia sin jornada o sin datos ($measured): todo 0 (fuera del periodo). */
+    public static function day(int $workday, bool $measured, int $productive, int $windowActive, int $unproductive): array
     {
-        if ($workday <= 0) { return array_fill_keys(self::FIELDS, 0); }
+        $counts = ['person_days_expected' => (int) ($workday > 0), 'person_days_reported' => (int) ($workday > 0 && $measured)];
+        if (!$counts['person_days_reported']) { return array_fill_keys(self::FIELDS, 0) + $counts; }
         return ['workday_expected_seconds' => $workday, 'workday_productive_seconds' => max(0, $productive),
-            'workday_neutral_seconds' => max(0, $windowActive - $productive - $unproductive)];
+            'workday_neutral_seconds' => max(0, $windowActive - $productive - $unproductive)] + $counts;
+    }
+
+    /** Cuantos dias-persona laborables hay, cuantos entraron en los porcentajes y que parte quedo sin datos (filas o sumas). */
+    public static function coverage(array $rows): array
+    {
+        $out = [];
+        foreach (self::COUNTS as $field) { $out[$field] = (int) array_sum(array_column($rows, $field)); }
+        $expected = $out['person_days_expected'];
+        return $out + ['no_data_percent' => $expected > 0 ? round(100 * ($expected - $out['person_days_reported']) / $expected, 2) : null];
     }
 
     /** Porcentajes de un periodo (o un dia) a partir de sus sumas de jornada. */
@@ -42,7 +67,7 @@ final class ProductivityFormula
 
     /**
      * Tabla temporal workday_facts: una fila por (dia, persona) del calendario de las asignaciones en alcance, con los
-     * dias sin actividad incluidos (en cero). La usan /reports/productivity y la API externa; /users/{id}/activity,
+     * dias sin datos incluidos (en cero y fuera de la jornada, pero contados). La usan /reports/productivity y la API externa; /users/{id}/activity,
      * /reports/people y el tablero arman la suya (ActivityReports) con las mismas columnas de jornada.
      * $where: condiciones extra sobre a (user_assignments) y u (users), empezando por " AND".
      */
@@ -84,20 +109,22 @@ final class ProductivityFormula
 
     /** Por (dia, persona): la jornada es la mayor de sus asignaciones del dia (un cambio de ficha no la duplica). */
     private const FACTS_SELECT = "SELECT g.*,
-        IF(g.workday_seconds>0,g.productive_seconds,0) workday_productive_seconds,
-        IF(g.workday_seconds>0,GREATEST(0,CAST(g.window_active_seconds AS SIGNED)-CAST(g.productive_seconds AS SIGNED)-CAST(g.unproductive_seconds AS SIGNED)),0) workday_neutral_seconds
-        FROM (SELECT day,user_id,COALESCE(MAX(IF(measured,area_id,NULL)),MAX(area_id)) area_id,MAX(measured) measured,
+        IF(g.measured,g.workday_seconds,0) workday_expected_seconds,
+        IF(g.measured AND g.workday_seconds>0,g.productive_seconds,0) workday_productive_seconds,
+        IF(g.measured AND g.workday_seconds>0,GREATEST(0,CAST(g.window_active_seconds AS SIGNED)-CAST(g.productive_seconds AS SIGNED)-CAST(g.unproductive_seconds AS SIGNED)),0) workday_neutral_seconds,
+        IF(g.workday_seconds>0,1,0) person_days_expected,IF(g.measured AND g.workday_seconds>0,1,0) person_days_reported
+        FROM (SELECT day,user_id,COALESCE(MAX(IF(calculated_at IS NOT NULL,area_id,NULL)),MAX(area_id)) area_id,MAX(measured) measured,
           MAX(workday_seconds) workday_seconds,MAX(expected_seconds) expected_seconds,SUM(active_seconds) active_seconds,SUM(idle_seconds) idle_seconds,
           SUM(productive_seconds) productive_seconds,SUM(window_active_seconds) window_active_seconds,SUM(unproductive_seconds) unproductive_seconds,
           SUM(unclassified_seconds) unclassified_seconds,SUM(simulated_seconds) simulated_seconds,SUM(locked_seconds) locked_seconds,
           SUM(summary_active_seconds) summary_active_seconds,SUM(summary_expected_seconds) summary_expected_seconds,MIN(calculated_at) calculated_at,MIN(data_through) data_through,GROUP_CONCAT(DISTINCT versions) versions,GROUP_CONCAT(DISTINCT focus_version) focus_versions
         FROM workday_raw GROUP BY day,user_id) g";
 
-    /** Primero por asignacion (MariaDB no agrupa bien sobre las subconsultas correlacionadas del calendario). */
+    /** Primero por asignacion (MariaDB no agrupa bien sobre las subconsultas correlacionadas del calendario). calculated_at: hay calculo, con datos o sin ellos. */
     private static function rawSelect(string $where): string
     {
         return 'SELECT c.day,a.user_id,a.area_id,' . ActivityCalendar::workday() . ' workday_seconds,' . ActivityCalendar::expected() . " expected_seconds,
-            d.user_id IS NOT NULL OR ed.user_id IS NOT NULL measured,IF(d.user_id IS NULL,0,d.active_seconds) summary_active_seconds,COALESCE(d.expected_seconds,0) summary_expected_seconds,
+            " . self::REPORTED . " measured,IF(d.user_id IS NULL,0,d.active_seconds) summary_active_seconds,COALESCE(d.expected_seconds,0) summary_expected_seconds,
             COALESCE(d.active_seconds,ed.active_seconds,0) active_seconds,COALESCE(d.idle_seconds,ed.idle_seconds,0) idle_seconds,
             COALESCE(d.productive_seconds,ed.productive_seconds,0) productive_seconds,
             COALESCE(d.window_active_seconds,d.active_seconds,ed.active_seconds,0) window_active_seconds,
@@ -128,8 +155,8 @@ final class ProductivityFormula
             SUM($x.window_active_seconds) window_active_seconds,SUM($x.unproductive_seconds) unproductive_seconds,SUM($x.unclassified_seconds) unclassified_seconds,
             SUM($x.simulated_seconds) simulated_seconds,SUM($x.locked_seconds) locked_seconds,SUM($x.expected_seconds) expected_seconds,
             SUM($x.summary_active_seconds) summary_active_seconds,SUM($x.summary_expected_seconds) summary_expected_seconds,
-            SUM($x.workday_seconds) workday_expected_seconds,SUM($x.workday_productive_seconds) workday_productive_seconds,SUM($x.workday_neutral_seconds) workday_neutral_seconds,
-            MAX($x.measured) measured,MIN($x.calculated_at) calculated_at,MIN($x.data_through) data_through,
+            SUM($x.workday_expected_seconds) workday_expected_seconds,SUM($x.workday_productive_seconds) workday_productive_seconds,SUM($x.workday_neutral_seconds) workday_neutral_seconds,
+            SUM($x.person_days_expected) person_days_expected,SUM($x.person_days_reported) person_days_reported,MIN($x.calculated_at) calculated_at,MIN($x.data_through) data_through,
             GROUP_CONCAT(DISTINCT $x.versions) versions,GROUP_CONCAT(DISTINCT $x.focus_versions) focus_versions";
     }
 
@@ -139,7 +166,7 @@ final class ProductivityFormula
         $jornada = [];
         foreach (self::FIELDS as $field) { $jornada[$field] = (int) $row[$field]; }
         $w = (int) $row['window_active_seconds'];
-        return ['day' => $day, 'active_seconds' => (int) $row['active_seconds'], 'idle_seconds' => (int) $row['idle_seconds']] + self::percents($jornada) + $jornada + [
+        return ['day' => $day, 'active_seconds' => (int) $row['active_seconds'], 'idle_seconds' => (int) $row['idle_seconds']] + self::percents($jornada) + $jornada + self::coverage([$row]) + [
             'unclassified_percent' => $w > 0 && $row['unclassified_seconds'] !== null ? min(100, round(100 * (int) $row['unclassified_seconds'] / $w, 2)) : null,
             'simulated_seconds' => $row['simulated_seconds'] === null ? null : (int) $row['simulated_seconds'],
             'locked_seconds' => $row['locked_seconds'] === null ? null : (int) $row['locked_seconds']];

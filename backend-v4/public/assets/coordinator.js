@@ -11,16 +11,36 @@ const fmt = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 1 });
 const numeric = v => typeof v === 'number' && Number.isFinite(v);
 const percent = v => numeric(v) ? `${fmt.format(v)} %` : 'Sin dato';
 const hours = v => numeric(v) ? `${fmt.format(v / 3600)} h` : 'Sin dato';
-// Productividad, focus y distracción (decisión 2026-10-09): el servidor solo responde null cuando no hubo jornada
-// esperada (festivos, fines de semana, ausencias de día completo o días que aún no empiezan).
-const ratio = (v, period = true) => numeric(v) ? percent(v) : (period ? 'Sin jornada en el período' : 'Sin jornada');
-const FORMULA_HELP = 'Productividad = tiempo en apps productivas ÷ jornada esperada. Focus = (tiempo productivo + tiempo en apps neutras o sin clasificar) ÷ jornada esperada. Distracción = lo que falta para 100 %: apps poco productivas, equipo sin uso o lejos del equipo en horario. Jornada esperada = horario de los días laborables menos almuerzo, festivos y ausencias registradas; hoy cuenta solo hasta ahora. Un día laborable sin actividad cuenta como 0 %.';
+// Productividad, focus y distracción: el servidor responde null cuando no hubo jornada esperada (festivos, fines de semana,
+// ausencias de día completo o días que aún no empiezan) o cuando la hubo y no llegó nada del equipo (2026-11-24: esos días no
+// entran). counts es la fila con person_days_expected, que distingue los dos casos.
+const ratio = (v, period = true, counts = null) => numeric(v) ? percent(v) : counts?.person_days_expected > 0 ? 'Sin datos' : (period ? 'Sin jornada en el período' : 'Sin jornada');
+/** Cuántos entraron en los porcentajes de un grupo: en un solo día son personas; en varios, días-persona. Sin los campos, vacío. */
+export function coverageText(c, days) {
+  if (!(c?.person_days_expected > 0)) return '';
+  const counted = `${fmt.format(c.person_days_reported)} de ${fmt.format(c.person_days_expected)}`;
+  return `${days === 1 ? `Solo quienes se conectaron: ${counted}` : `Solo los días en que se conectaron: ${counted} días-persona`}. Sin datos: ${percent(c.no_data_percent)}`;
+}
+export const daysBetween = (from, to) => Math.round((Date.parse(to) - Date.parse(from)) / 86400000);
+// Número de un grupo con ese texto debajo.
+function withCoverage(value, text) {
+  if (!text) return value;
+  const box = document.createDocumentFragment(); box.append(value, el('p', text, 'metric-note')); return box;
+}
+// Columna «Con datos» de las tablas de grupos, solo si el servidor manda los conteos.
+const countsColumn = list => list.some(r => r.person_days_expected !== undefined) ? [['Con datos', r => r.person_days_expected > 0 ? `${fmt.format(r.person_days_reported)} de ${fmt.format(r.person_days_expected)}` : '—']] : [];
+const FORMULA_HELP = 'Productividad = tiempo en apps productivas ÷ jornada esperada. Focus = (tiempo productivo + tiempo en apps neutras o sin clasificar) ÷ jornada esperada. Distracción = lo que falta para 100 %: apps poco productivas, equipo sin uso o lejos del equipo en horario. Jornada esperada = horario de los días laborables menos almuerzo, festivos y ausencias registradas; hoy cuenta solo hasta ahora. Un día laborable en que no llegó nada del equipo no entra.';
 // Varias filas (personas, días o semanas) se combinan sumando tiempos y jornadas, nunca promediando porcentajes.
 function jornada(list) {
   const s = list.reduce((a, r) => ({ j: a.j + (r.workday_expected_seconds || 0), p: a.p + (r.workday_productive_seconds || 0), n: a.n + (r.workday_neutral_seconds || 0) }), { j: 0, p: 0, n: 0 });
-  if (!s.j) return { productivity_percent: null, focus_score: null, distraction_percent: null, workday_expected_seconds: 0, workday_productive_seconds: s.p, workday_neutral_seconds: s.n };
+  const counts = {};
+  if (list.some(r => r.person_days_expected !== undefined)) {
+    const [expected, reported] = ['person_days_expected', 'person_days_reported'].map(k => list.reduce((a, r) => a + (r[k] || 0), 0));
+    Object.assign(counts, { person_days_expected: expected, person_days_reported: reported, no_data_percent: expected ? 100 * (expected - reported) / expected : null });
+  }
+  if (!s.j) return { productivity_percent: null, focus_score: null, distraction_percent: null, workday_expected_seconds: 0, workday_productive_seconds: s.p, workday_neutral_seconds: s.n, ...counts };
   const focus = Math.min(100, 100 * (s.p + s.n) / s.j);
-  return { productivity_percent: Math.min(100, 100 * s.p / s.j), focus_score: focus, distraction_percent: 100 - focus, workday_expected_seconds: s.j, workday_productive_seconds: s.p, workday_neutral_seconds: s.n };
+  return { productivity_percent: Math.min(100, 100 * s.p / s.j), focus_score: focus, distraction_percent: 100 - focus, workday_expected_seconds: s.j, workday_productive_seconds: s.p, workday_neutral_seconds: s.n, ...counts };
 }
 const names = { tenant: 'Empresa', global: 'Global', site: 'Sede', area: 'Área', user: 'Persona', device: 'Equipo', active: 'Activo', inactive: 'Inactivo', revoked: 'Revocado', decommissioned: 'Retirado', a_tiempo: 'A tiempo', tarde: 'Tarde', temprano: 'Temprano', actividad_sin_hora: 'Actividad sin hora registrada', sin_actividad: 'Sin actividad', sin_conectarse: 'Sin conectarse hoy', no_laborable: 'No laborable', allow: 'Permitir', deny: 'Denegar', require: 'Exigir', instalado: 'Instalado', enrolado: 'Enrolado', escrow_ok: 'Respaldo verificado', degradado: 'Degradado', pendiente_reinicio: 'Pendiente de reinicio', completo: 'Completo', excepcion: 'Excepción' };
 const label = v => names[v] || v || 'Sin dato';
@@ -76,7 +96,7 @@ function csvButton(parent, name, columns, records) {
   }; parent.append(button);
 }
 function chart(parent, series, unit = 'día', compact = false) {
-  if (!series.some(r => numeric(r.productivity_percent) || numeric(r.focus_score))) { empty(parent, 'Sin jornada en el período: no hay días laborables para dibujar la tendencia.'); return; }
+  if (!series.some(r => numeric(r.productivity_percent) || numeric(r.focus_score))) { empty(parent, 'Sin jornada con datos en el período: no hay días para dibujar la tendencia.'); return; }
   const svgEl = (tag, attrs = {}, text) => { const n = document.createElementNS('http://www.w3.org/2000/svg', tag); Object.entries(attrs).forEach(([k, v]) => n.setAttribute(k, v)); if (text !== undefined) n.textContent = text; return n; };
   // Modo compacto (ficha de persona, Koichi 2026-11-13): más bajo y dibujado al ancho real del marco, para que no haya
   // desplazamiento horizontal ni se encoja el texto; se redibuja si el marco cambia de ancho. El modo normal no cambia.
@@ -99,12 +119,12 @@ function chart(parent, series, unit = 'día', compact = false) {
   };
   if (!compact) {
     draw(760);
-    parent.append(frame, el('p', `Línea continua índigo oscuro: productividad (%) · Línea discontinua índigo claro: focus (%). Cada punto representa ${unit === 'día' ? 'un día' : 'una semana'}; los huecos son días sin jornada (festivos, fines de semana, ausencias).`, 'help'));
+    parent.append(frame, el('p', `Línea continua índigo oscuro: productividad (%) · Línea discontinua índigo claro: focus (%). Cada punto representa ${unit === 'día' ? 'un día' : 'una semana'}; los huecos son días sin jornada (festivos, fines de semana, ausencias) o sin datos.`, 'help'));
     return;
   }
   const legend = el('p', undefined, 'chart-legend');
   for (const [cls, text] of [['productivity', 'Productividad (%)'], ['focus', 'Focus (%)']]) { const item = el('span', undefined, 'legend-item'), key = el('span', undefined, `legend-key ${cls}`); key.setAttribute('aria-hidden', 'true'); item.append(key, text); legend.append(item); }
-  legend.append(el('span', `Cada punto es ${unit === 'día' ? 'un día' : 'una semana'}; los huecos son días sin jornada.`));
+  legend.append(el('span', `Cada punto es ${unit === 'día' ? 'un día' : 'una semana'}; los huecos son días sin jornada o sin datos.`));
   parent.append(frame, legend);
   const width = () => frame.clientWidth > 0 ? Math.max(280, Math.round(frame.clientWidth)) : 760;
   let last = width(); draw(last);
@@ -280,7 +300,7 @@ export async function coordinator(ctx) {
     };
   }
   function selected(controls) { return Object.fromEntries(Object.entries(controls).filter(([, v]) => v.value).map(([k, v]) => [k, v.value])); }
-  const productColumns = [['Día', 'day'], ['En uso', r => hours(r.active_seconds)], ['Encendido sin uso', r => hours(r.idle_seconds)], ['Bloqueado (h)', r => numeric(r.locked_seconds) ? fmt.format(r.locked_seconds / 3600) : 'Sin dato'], ['Jornada esperada', r => hours(r.workday_expected_seconds)], ['Productividad', r => ratio(r.productivity_percent, false)], ['Focus', r => ratio(r.focus_score, false)], ['Distracción', r => ratio(r.distraction_percent, false)], ['Entrada simulada (h)', r => numeric(r.simulated_seconds) ? fmt.format(r.simulated_seconds / 3600) : 'Sin dato']];
+  const productColumns = [['Día', 'day'], ['En uso', r => hours(r.active_seconds)], ['Encendido sin uso', r => hours(r.idle_seconds)], ['Bloqueado (h)', r => numeric(r.locked_seconds) ? fmt.format(r.locked_seconds / 3600) : 'Sin dato'], ['Jornada esperada', r => hours(r.workday_expected_seconds)], ['Productividad', r => ratio(r.productivity_percent, false, r)], ['Focus', r => ratio(r.focus_score, false, r)], ['Distracción', r => ratio(r.distraction_percent, false, r)], ['Entrada simulada (h)', r => numeric(r.simulated_seconds) ? fmt.format(r.simulated_seconds / 3600) : 'Sin dato']];
   // Agente 4.0.22+: entrada que Windows registra sin teclado ni ratón físicos (jiggler, DWService); ya va en "sin uso".
   function simulatedNotice(p, seconds) {
     if (numeric(seconds) && seconds > 1800) p.append(el('p', `Entrada simulada en el período: ${hours(seconds)}. Windows registró actividad sin teclado ni ratón físicos (un "mouse jiggler" o control remoto como DWService); ese tiempo se cuenta como encendido sin uso, no como uso real.`, 'notice'));
@@ -295,11 +315,12 @@ export async function coordinator(ctx) {
     // Del período: el servidor suma tiempos y jornadas de todos los días antes de dividir (no promedia días).
     const period = numeric(data.workday_expected_seconds) ? data : jornada(series);
     const productiveH = hours(period.workday_productive_seconds), focusH = hours((period.workday_productive_seconds || 0) + (period.workday_neutral_seconds || 0)), expectedH = hours(period.workday_expected_seconds);
+    const counted = coverageText(data, daysBetween(data.from, data.to));
     // Etiquetas con su formula: "horas activas" se leia como "equipo encendido" y la cobertura no se entendia.
     metrics(p, [['Uso real', series.length ? hours(series.reduce((a, r) => a + r.active_seconds, 0)) : 'Sin datos', `Suma del período: tiempo con teclado o ratón en uso. Equipo encendido y registrando: ${series.length ? hours(series.reduce((a, r) => a + r.active_seconds + r.idle_seconds, 0)) : 'sin datos'}.`],
-      ['Productividad del período', ratio(period.productivity_percent), `Tiempo en apps y sitios productivos (${productiveH}) ÷ jornada esperada (${expectedH}). Suma de todo el período, no promedio de días. Jornada esperada = horario de los días laborables menos almuerzo, festivos y ausencias registradas; un día laborable sin actividad cuenta como 0 %.`],
-      ['Focus del período', ratio(period.focus_score), `Tiempo productivo más tiempo en apps neutras o sin clasificar (${focusH}) ÷ jornada esperada (${expectedH}). Estar lejos del equipo en horario baja el focus, salvo ausencia registrada.`],
-      ['Distracción del período', ratio(period.distraction_percent), 'Lo que falta para 100 % de focus: tiempo en apps poco productivas, con el equipo sin uso o lejos del equipo durante la jornada.'],
+      ['Productividad del período', withCoverage(ratio(period.productivity_percent, true, data), counted), `Tiempo en apps y sitios productivos (${productiveH}) ÷ jornada esperada (${expectedH}). Suma de todo el período, no promedio de días. Jornada esperada = horario de los días laborables menos almuerzo, festivos y ausencias registradas; un día laborable en que no llegó nada del equipo no entra.`],
+      ['Focus del período', withCoverage(ratio(period.focus_score, true, data), counted), `Tiempo productivo más tiempo en apps neutras o sin clasificar (${focusH}) ÷ jornada esperada (${expectedH}). Estar lejos del equipo en horario baja el focus, salvo ausencia registrada.`],
+      ['Distracción del período', ratio(period.distraction_percent, true, data), 'Lo que falta para 100 % de focus: tiempo en apps poco productivas, con el equipo sin uso o lejos del equipo durante la jornada.'],
       ['Registro vs. jornada', series.length ? percent(data.coverage_percent) : 'Sin datos', 'Tiempo con el equipo encendido y Keeper registrando ÷ horas de jornada esperadas (horario menos festivos y ausencias). Bajo = equipos apagados o sin reportar.']]);
     simulatedNotice(p, series.reduce((a, r) => a + (numeric(r.simulated_seconds) ? r.simulated_seconds : 0), 0));
     const measured = series.filter(r => numeric(r.unclassified_percent)); const unclassified = measured.length ? measured.reduce((a, r) => a + r.unclassified_percent, 0) / measured.length : null;
@@ -354,7 +375,7 @@ export async function coordinator(ctx) {
         if (run !== cycle || !alive()) return;
         const arrivals = el('ul', undefined, 'arrival-counts');
         for (const [state, name] of [['a_tiempo', 'A tiempo'], ['tarde', 'Tarde'], ['temprano', 'Temprano'], ['sin_actividad', 'Sin actividad']]) arrivals.append(el('li', `${name}: ${presence ? rows(presence).filter(r => r.status === state).length : 'No disponible'}`));
-        metrics(body, [['Activos / total', `${current.online_members} / ${current.total_members}`], ['Sedes activas', `${current.active_sites ?? '—'} / ${current.total_sites ?? '—'}`, 'Activas / total'], ['Productividad en tiempo real', ratio(current.productivity_percent), 'Hoy, sobre la jornada transcurrida hasta ahora · consulta cada 60 segundos'], ['Focus en tiempo real', ratio(current.focus_score), 'Hoy, sobre la jornada transcurrida hasta ahora · sujeto al cálculo de productividad'], ['Llegadas', arrivals], ['Horas de hoy', hours(current.active_seconds)], ['Primer ingreso', presence ? time(rows(presence).map(r => r.first_activity).filter(Boolean).sort()[0]) : 'No disponible']]);
+        metrics(body, [['Activos / total', `${current.online_members} / ${current.total_members}`], ['Sedes activas', `${current.active_sites ?? '—'} / ${current.total_sites ?? '—'}`, 'Activas / total'], ['Productividad en tiempo real', withCoverage(ratio(current.productivity_percent, true, current), coverageText(current, 1)), 'Hoy, sobre la jornada transcurrida hasta ahora · consulta cada 60 segundos'], ['Focus en tiempo real', withCoverage(ratio(current.focus_score, true, current), coverageText(current, 1)), 'Hoy, sobre la jornada transcurrida hasta ahora · sujeto al cálculo de productividad'], ['Llegadas', arrivals], ['Horas de hoy', hours(current.active_seconds)], ['Primer ingreso', presence ? time(rows(presence).map(r => r.first_activity).filter(Boolean).sort()[0]) : 'No disponible']]);
         await section(body, 'Problemas reportados', async p => {
           const problems = await api('GET', '/dashboard/problems');
           pagedTable(p, 'Problemas en tu alcance', [['Problema', r => link(r.label, r.device_id ? `/equipo.php?id=${r.device_id}` : r.user_id ? `/miembro.php?id=${r.user_id}` : '/admin/salud.php')], ['Persona', r => r.display_name || 'Empresa'], ['Equipo', r => r.hostname || '—']], rows(problems), 20);
@@ -364,10 +385,11 @@ export async function coordinator(ctx) {
         pagedTable(live, 'Personal y equipos', [['Persona', memberLink], ['Equipo', r => r.devices || 'Sin equipo activo'], ['Conexión', r => connectionLabel(r.connection_status)], ['Última señal', r => time(r.last_seen_at)]], data.roster, 20);
         if (data.total_members > data.roster.length) live.append(link(`Ver las ${data.total_members} personas`, '/usuarios.php'));
         const pulse = panel(body, 'Productividad y focus del período'); chart(pulse, data.weekly_output); pulse.append(el('p', FORMULA_HELP, 'help'));
+        const counted = coverageText(data, daysBetween(range.from, range.to)); if (counted) pulse.append(el('p', counted, 'help'));
         pulse.append(link('Ver detalle de productividad', '/reportes.php'));
         const ranked = rows(await report('people', range, f)).sort((a, b) => b.totals.active_seconds - a.totals.active_seconds).slice(0, 5);
         const top = panel(body, 'Top personas del período');
-        pagedTable(top, 'Personas por tiempo en uso', [['Persona', memberLink], ['Tiempo en uso', r => hours(r.totals.active_seconds)], ['Productividad', r => ratio(r.totals.productivity_percent)], ['Focus', r => ratio(r.totals.focus_score)]], ranked);
+        pagedTable(top, 'Personas por tiempo en uso', [['Persona', memberLink], ['Tiempo en uso', r => hours(r.totals.active_seconds)], ['Productividad', r => ratio(r.totals.productivity_percent, true, r.totals)], ['Focus', r => ratio(r.totals.focus_score, true, r.totals)]], ranked);
         await apps(body, range, f);
       } catch (e) { if (run === cycle) error(body, e); }
       finally { if (run === cycle) submit.disabled = false; }
@@ -399,7 +421,7 @@ export async function coordinator(ctx) {
         const cols = [['Persona', memberLink]];
         if (![401, 403].includes(org.error?.status)) cols.push(['Área', u => orgName(org, u.area_id)], ['Sede', u => orgName(org, u.site_id)]);
         if (devices.data) cols.push(['Equipos', u => devices.data.filter(d => d.user_id === u.id && d.status === 'active').map(d => d.hostname).join(', ') || 'Sin equipo activo']);
-        if (visible) cols.push(['Productividad', u => u.pending ? 'Consultando…' : u.failure ? (u.failure.status === 403 ? 'No disponible' : `Error: ${errorMessage(u.failure)}`) : (u.metric ? ratio(u.metric.totals.productivity_percent) : 'Sin dato')], ['Focus', u => u.pending ? 'Consultando…' : u.metric ? ratio(u.metric.totals.focus_score) : 'Sin dato'], ['Última actividad (7 días)', u => u.metric ? time(u.metric.last_activity) : 'No disponible']);
+        if (visible) cols.push(['Productividad', u => u.pending ? 'Consultando…' : u.failure ? (u.failure.status === 403 ? 'No disponible' : `Error: ${errorMessage(u.failure)}`) : (u.metric ? ratio(u.metric.totals.productivity_percent, true, u.metric.totals) : 'Sin dato')], ['Focus', u => u.pending ? 'Consultando…' : u.metric ? ratio(u.metric.totals.focus_score, true, u.metric.totals) : 'Sin dato'], ['Última actividad (7 días)', u => u.metric ? time(u.metric.last_activity) : 'No disponible']);
         pagedTable(grid, 'Directorio de personas', cols, enriched);
       }; draw();
       if (reportsDenied) return;
@@ -531,7 +553,7 @@ export async function coordinator(ctx) {
           ['Ajustes del cliente', '/ajustes.php', 'Margen de puntualidad: cuántos minutos después de la entrada se considera «Tarde».']]);
       } else {
         const overview = el('div'), trendBox = el('div'), rankBox = el('div'), appsBox = el('div'); indicators.append(overview, trendBox, rankBox, appsBox);
-        const overviewSection = () => section(overview, 'Productividad', async p => { const data = await fresh('productivity', range, values); const list = productivity(p, data); const daily = el('details'); daily.append(el('summary', 'Ver serie diaria y exportar')); p.append(daily); pagedTable(daily, 'Serie diaria', productColumns, list); csvButton(daily, `productividad-${from}-${last}`, productColumns, list); });
+        const overviewSection = () => section(overview, 'Productividad', async p => { const data = await fresh('productivity', range, values); const list = productivity(p, data), columns = [...productColumns, ...countsColumn(list)]; const daily = el('details'); daily.append(el('summary', 'Ver serie diaria y exportar')); p.append(daily); pagedTable(daily, 'Serie diaria', columns, list); csvButton(daily, `productividad-${from}-${last}`, columns, list); });
         const rankSection = () => section(rankBox, 'Ranking individual', async p => {
             const data = rows(await fresh('people', range, values)).map(r => ({ ...r, ...r.totals, area: areaOf(r.user_id) }));
             const average = field => { const measured = data.map(r => r[field]).filter(numeric); return measured.length ? measured.reduce((a, b) => a + b, 0) / measured.length : null; };
@@ -542,7 +564,7 @@ export async function coordinator(ctx) {
             ]); order.querySelector('option').remove(); order.value = 'productivity_percent';
             const direction = selector(bar, 'Orden', 'ranking-direction', [{ id: 'desc', name: 'Mayor a menor' }, { id: 'asc', name: 'Menor a mayor' }]); direction.querySelector('option').remove(); direction.value = 'desc';
             const view = el('div'); p.append(bar, view);
-            const columns = [['Persona', memberLink], ['Área actual', 'area'], ['Productividad', r => ratio(r.productivity_percent)], ['Focus', r => ratio(r.focus_score)], ['Constancia', r => percent(r.constancy_pct)], ['Trabajo profundo', r => hours(r.deep_work_seconds)], ['Cambios', 'context_switches'], ['Días con actividad', 'days_with_activity']];
+            const columns = [['Persona', memberLink], ['Área actual', 'area'], ['Productividad', r => ratio(r.productivity_percent, true, r)], ['Focus', r => ratio(r.focus_score, true, r)], ['Constancia', r => percent(r.constancy_pct)], ['Trabajo profundo', r => hours(r.deep_work_seconds)], ['Cambios', 'context_switches'], ['Días con actividad', 'days_with_activity']];
             const draw = () => {
               const key = order.value, sign = direction.value === 'asc' ? 1 : -1;
               const sorted = [...data].sort((a, b) => a[key] == null ? (b[key] == null ? 0 : 1) : b[key] == null ? -1 : sign * (typeof a[key] === 'string' ? a[key].localeCompare(b[key], 'es') : a[key] - b[key]));
@@ -551,8 +573,8 @@ export async function coordinator(ctx) {
             const areas = new Map();
             for (const r of data) { if (!areas.has(r.area)) areas.set(r.area, { area: r.area, people: 0, active: 0, rows: [] }); const a = areas.get(r.area); a.people++; a.active += r.active_seconds; a.rows.push(r); }
             // Por área: suma de tiempos ÷ suma de jornadas de sus personas (no promedio de porcentajes).
-            const ranked = [...areas.values()].map(a => { const j = jornada(a.rows); return { ...a, productivity: j.productivity_percent, score: j.focus_score }; }).sort((a, b) => (b.productivity ?? -1) - (a.productivity ?? -1));
-            pagedTable(p, 'Ranking por área actual', [['Área', 'area'], ['Personas', 'people'], ['Tiempo en uso', a => hours(a.active)], ['Productividad', a => ratio(a.productivity)], ['Focus', a => ratio(a.score)]], ranked, 25);
+            const ranked = [...areas.values()].map(a => { const j = jornada(a.rows); return { ...a, ...j, productivity: j.productivity_percent, score: j.focus_score }; }).sort((a, b) => (b.productivity ?? -1) - (a.productivity ?? -1));
+            pagedTable(p, 'Ranking por área actual', [['Área', 'area'], ['Personas', 'people'], ['Tiempo en uso', a => hours(a.active)], ['Productividad', a => ratio(a.productivity, true, a)], ['Focus', a => ratio(a.score, true, a)], ...countsColumn(ranked)], ranked, 25);
             p.append(el('p', `${FORMULA_HELP} «Trabajo profundo» es el tiempo productivo en bloques de 25 minutos o más. El área corresponde a la asignación actual. Constancia solo se muestra cuando existe una medición; no se sustituye por cero.`, 'help'));
           });
         const trendSection = () => section(trendBox, 'Tendencia de 8 semanas', async p => {
@@ -563,16 +585,16 @@ export async function coordinator(ctx) {
               const day = shiftDay(start, i * 7), end = shiftDay(day, 7), days = daily.filter(d => d.day >= day && d.day < end);
               weekly.push({ day, ...jornada(days) });
             }
-            p.append(el('p', `Ocho períodos de siete días hasta ${dayText(last)}. Cada punto suma los tiempos y la jornada esperada de esa semana (no promedia sus días); los huecos son semanas sin jornada.`, 'help'));
+            p.append(el('p', `Ocho períodos de siete días hasta ${dayText(last)}. Cada punto suma los tiempos y la jornada esperada de esa semana (no promedia sus días); los huecos son semanas sin jornada o sin datos.`, 'help'));
             chart(p, weekly, 'semana');
-            pagedTable(p, 'Por semana', [['Semana desde', 'day'], ['Jornada esperada', r => hours(r.workday_expected_seconds)], ['Productividad', r => ratio(r.productivity_percent)], ['Focus', r => ratio(r.focus_score)]], weekly);
+            pagedTable(p, 'Por semana', [['Semana desde', 'day'], ['Jornada esperada', r => hours(r.workday_expected_seconds)], ['Productividad', r => ratio(r.productivity_percent, true, r)], ['Focus', r => ratio(r.focus_score, true, r)], ...countsColumn(weekly)], weekly);
           });
         // Indicadores pide de a dos consultas como máximo: productividad y ranking, después la tendencia y al final las aplicaciones.
         loaders.indicadores = async () => { await Promise.all([overviewSection(), rankSection()]); await trendSection(); await apps(appsBox, range, values, true, fresh); };
         // Capa 2: lo que hizo cada persona en UN día (la misma consulta del ranking, pedida para ese día).
         loaders.dia = () => section(dayTab, 'Productividad por día y persona', async p => {
             const columns = [['Persona', memberLink], ['Área actual', 'area'], ['En uso', r => hours(r.active_seconds)], ['Encendido sin uso', r => hours(r.idle_seconds)], ['Jornada esperada', r => hours(r.workday_expected_seconds)],
-              ['Productividad', r => ratio(r.productivity_percent, false)], ['Focus', r => ratio(r.focus_score, false)], ['Trabajo profundo', r => hours(r.deep_work_seconds)], ['Cambios', 'context_switches'], ['Último evento', r => time(r.last_activity)]];
+              ['Productividad', r => ratio(r.productivity_percent, false, r)], ['Focus', r => ratio(r.focus_score, false, r)], ['Trabajo profundo', r => hours(r.deep_work_seconds)], ['Cambios', 'context_switches'], ['Último evento', r => time(r.last_activity)]];
             const load = async day => rows(await fresh('people', { from: day, to: shiftDay(day, 1) }, values)).map(r => ({ ...r, ...r.totals, area: areaOf(r.user_id) })).sort((a, b) => a.display_name.localeCompare(b.display_name, 'es'));
             const first = await load(last);
             const bar = el('div', undefined, 'toolbar'); const pick = dayPicker(bar, 'report-day');
@@ -661,7 +683,7 @@ export async function coordinator(ctx) {
         // Nada llegó de su equipo en el período (2026-11-24): «Sin datos» y desde cuándo, en vez de ceros que parecen no trabajo.
         const blank = t.days_reported === 0;
         if (blank) kpis.append(el('p', noDataText(act.data.contact, time), 'notice'));
-        metrics(kpis, [['Primera actividad', firstShort],['Horas activas', days.length && !blank ? hours(t.active_seconds) : 'Sin datos'], ['Productividad', blank ? 'Sin datos' : ratio(t.productivity_percent, false), FORMULA_HELP], ['Focus', blank ? 'Sin datos' : ratio(t.focus_score, false), 'Tiempo productivo más tiempo en apps neutras o sin clasificar ÷ jornada esperada.'], ['Puntualidad', punctual.length ? percent(punctual.filter(d => d.status !== 'tarde').length * 100 / punctual.length) : 'Sin dato', 'Sobre días laborables con actividad']]);
+        metrics(kpis, [['Primera actividad', firstShort],['Horas activas', days.length && !blank ? hours(t.active_seconds) : 'Sin datos'], ['Productividad', blank ? 'Sin datos' : ratio(t.productivity_percent, false, t), FORMULA_HELP], ['Focus', blank ? 'Sin datos' : ratio(t.focus_score, false, t), 'Tiempo productivo más tiempo en apps neutras o sin clasificar ÷ jornada esperada.'], ['Puntualidad', punctual.length ? percent(punctual.filter(d => d.status !== 'tarde').length * 100 / punctual.length) : 'Sin dato', 'Sobre días laborables con actividad']]);
         const summary = tab('indicadores', 'Tiempo del período');
         tip(summary, 'Las llamadas ya forman parte del tiempo en uso. La entrada simulada está incluida en inactivo. «Sin dato» indica que el agente no midió la franja completa.', 'el tiempo del período');
         if (schedules.data) { const s = schedules.data.find(s => s.id === (u.effective_schedule_id || u.schedule_id)); details(summary, [['Horario', s ? `${s.name} · ${s.start_local}–${s.end_local} · ${s.timezone}` : 'Sin horario disponible'], ['Días', s ? s.days.map(d => ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'][d - 1]).join(', ') : 'Sin dato']]); } else dependency(summary, schedules, 'Horario');
@@ -690,7 +712,7 @@ export async function coordinator(ctx) {
         const daily = tab('dia', 'Actividad diaria');
         tip(daily, 'Una fila por día del período. Las llamadas son parte del tiempo activo; no se suman de nuevo.', 'la actividad diaria');
         const columns = [...productColumns, ['Horario laboral', r => hours(r.work_hours_active_seconds)], ['Almuerzo', r => hours(r.lunch_active_seconds)], ['Fuera de horario', r => hours(r.after_hours_active_seconds)], ['Llamadas', r => hours(r.call_seconds)], ['Primer ingreso', r => time(r.first_activity)], ['Último evento', r => time(r.last_activity)]]
-          .map(([name, value]) => ['Día', 'Jornada esperada', 'Primer ingreso', 'Último evento'].includes(name) ? [name, value] : [name, r => r.reported === false ? 'Sin datos' : cellValue(r, value)]);
+          .map(([name, value]) => ['Día', 'Primer ingreso', 'Último evento'].includes(name) ? [name, value] : [name, r => r.reported === false ? 'Sin datos' : cellValue(r, value)]);
         pagedTable(daily, 'Actividad diaria', columns, act.data.data);
         csvButton(daily, `actividad-${id}-${range.from}`, columns, act.data.data);
         const presence = tab('presencia', 'Llegada y salida');

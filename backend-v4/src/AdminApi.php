@@ -1141,7 +1141,7 @@ final class AdminApi
         if (isset($_GET['company_id'])) { $id=Util::bin($_GET['company_id']); $this->org($id,'company'); $this->access->requireFilter('company',$id); $filters.=' AND a.company_id=?'; $fargs[]=$id; }
         if (isset($_GET['country'])) { $filters.=' AND EXISTS (SELECT 1 FROM org_units cs WHERE cs.tenant_id=a.tenant_id AND cs.id=a.site_id AND cs.country_code=?)'; $fargs[]=$_GET['country']; }
         if (isset($_GET['city'])) { $this->access->requireFilter('city',trim($_GET['city'])); $filters.=' AND EXISTS (SELECT 1 FROM org_units cy WHERE cy.tenant_id=a.tenant_id AND cy.id=a.site_id AND cy.city=?)'; $fargs[]=trim($_GET['city']); }
-        // Una fila por (dia, persona) del calendario, con los dias laborables sin actividad en cero (ProductivityFormula).
+        // Una fila por (dia, persona) del calendario, con los dias sin datos en cero y contados aparte (ProductivityFormula).
         $filters.=ActivityReports::activeOnly($_GET);
         ProductivityFormula::facts($this->db,$this->tenant,$from,$to," AND $scope$filters",[...$args,...$fargs]);
         try { $rows=$this->db->run('SELECT x.day,'.ProductivityFormula::sums().' FROM workday_facts x GROUP BY x.day ORDER BY x.day')->fetchAll(); }
@@ -1150,15 +1150,15 @@ final class AdminApi
         foreach ($rows as $row) {
             $series[]=ProductivityFormula::point($row,$row['day']);
             foreach (ProductivityFormula::FIELDS as $field) { $period[$field]+=(int)$row[$field]; }
-            if (!$row['measured']) { continue; }
-            // Registro vs. jornada: como antes, solo sobre los dias con datos calculados.
+            // Registro vs. jornada: como antes, solo sobre los dias calculados (tengan o no datos).
+            if ($row['calculated_at']===null) { continue; }
             $active+=(int)$row['summary_active_seconds']; $expected+=(int)$row['summary_expected_seconds'];
             $calculated=$calculated===null?$row['calculated_at']:min($calculated,$row['calculated_at']); $through=$through===null?$row['data_through']:min($through,$row['data_through']);
             foreach (explode(',',$row['versions'].','.($row['focus_versions']??'')) as $version) { if ($version!=='') { $versions[$version]=true; } }
         }
         // Periodo: suma de tiempos / suma de jornadas (no promedio de porcentajes diarios).
         return self::response(['tenant_id'=>Util::id($this->tenant),'from'=>$from,'to'=>$to,'timezone'=>$this->c['timezone'],'calculated_at'=>$calculated===null?null:Util::time($calculated),'data_through'=>$through===null?null:Util::time($through),'calculation_version'=>count($versions)===1?substr(array_key_first($versions),0,80):($versions?'mixed':'unavailable'),'coverage_percent'=>$expected>0?min(100,round(100*$active/$expected,2)):0]
-            +ProductivityFormula::percents($period)+$period+['series'=>$series]);
+            +ProductivityFormula::percents($period)+$period+ProductivityFormula::coverage($rows)+['series'=>$series]);
     }
     private function auditPage(): array
     {

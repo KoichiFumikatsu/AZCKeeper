@@ -7,7 +7,7 @@ import { enhance } from './tablekit.js';
 import { applyNavAccess, loadAccess, allowed, canSeeOnboarding } from './nav-access.js';
 import { scopeSummary, sameAccess, scopeConditions, scopeChips, SCOPE_RULE, TEAM_LABEL } from './access-scope.js';
 import { wireDialog, confirmBox, noticeBox, feedback } from './dialogs.js';
-import { coordinator } from './coordinator.js';
+import { coordinator, coverageText } from './coordinator.js';
 import { canConfigureHardening, loadHardeningAccess, loadHardeningSettings, hardeningSummary, openHardeningSettings, withReauth, canceled } from './hardening-settings.js';
 import { LOG_COMPONENTS } from './log-components.js';
 import { codeNode } from './result-codes.js';
@@ -28,8 +28,8 @@ const page = document.body.dataset.page;
 const el = (tag, text, className) => { const n = document.createElement(tag); if (text !== undefined && text !== null) n.textContent = text; if (className) n.className = className; return n; };
 const when = v => v ? new Intl.DateTimeFormat('es-CO', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(v)) : 'Sin registro';
 const pct = v => v === null || v === undefined || Number.isNaN(v) ? 'Sin dato' : `${new Intl.NumberFormat('es-CO', { maximumFractionDigits: 1 }).format(v)} %`;
-// Productividad sobre la jornada esperada (fórmula 2026-10-09): sin jornada en el período no hay porcentaje.
-const jornadaPct = (productive, expected) => expected > 0 ? pct(Math.min(100, 100 * productive / expected)) : 'Sin jornada en el período';
+// Productividad sobre la jornada esperada: sin jornada en el período, o con jornada y sin datos del equipo (2026-11-24), no hay porcentaje.
+const jornadaPct = (productive, expected, days = 0) => expected > 0 ? pct(Math.min(100, 100 * productive / expected)) : days > 0 ? 'Sin datos' : 'Sin jornada en el período';
 const kinds = { firm: 'Firma', company: 'Empresa interna', site: 'Sede', area: 'Área', position: 'Cargo' };
 // Paises de las sedes (las remotas son "Remoto - <pais>"): de ahi sale el calendario de festivos de cada persona.
 const COUNTRIES = [['CO', 'Colombia'], ['US', 'Estados Unidos'], ['HN', 'Honduras'], ['MX', 'México'], ['PE', 'Perú'], ['EC', 'Ecuador'], ['PA', 'Panamá'], ['CR', 'Costa Rica'], ['GT', 'Guatemala'], ['SV', 'El Salvador'], ['ES', 'España'], ['DO', 'República Dominicana'], ['NI', 'Nicaragua'], ['VE', 'Venezuela'], ['BO', 'Bolivia'], ['CL', 'Chile'], ['AR', 'Argentina'], ['UY', 'Uruguay'], ['PY', 'Paraguay'], ['BR', 'Brasil'], ['PR', 'Puerto Rico'], ['CA', 'Canadá']];
@@ -201,13 +201,16 @@ async function sites() {
     const members = users.filter(u => u.site_id === site.id && u.status === 'active');
     const devs = members.flatMap(u => byUser.get(u.id) || []);
     // Productividad de la sede: tiempo productivo ÷ jornada esperada de sus personas (fórmula 2026-10-09), sumando, no promediando.
-    const sum = members.reduce((acc, u) => { const t = totals.get(u.id); if (t) { acc.active += t.active_seconds; acc.productive += t.workday_productive_seconds || 0; acc.expected += t.workday_expected_seconds || 0; } return acc; }, { active: 0, productive: 0, expected: 0 });
-    return { site, members: members.length, devices: devs.length, online: devs.filter(online).length, productive: sum.productive, expected: sum.expected, productivity: sum.expected ? Math.min(100, 100 * sum.productive / sum.expected) : null, hours: sum.active / 3600 };
+    const sum = members.reduce((acc, u) => { const t = totals.get(u.id); if (t) { acc.active += t.active_seconds; acc.productive += t.workday_productive_seconds || 0; acc.expected += t.workday_expected_seconds || 0; acc.days += t.person_days_expected || 0; acc.reported += t.person_days_reported || 0; } return acc; }, { active: 0, productive: 0, expected: 0, days: 0, reported: 0 });
+    return { site, members: members.length, devices: devs.length, online: devs.filter(online).length, productive: sum.productive, expected: sum.expected, days: sum.days, reported: sum.reported, productivity: sum.expected ? Math.min(100, 100 * sum.productive / sum.expected) : null, hours: sum.active / 3600 };
   });
   const allDevs = (devices || []).filter(d => d.status === 'active');
+  // Cuántos entraron en el porcentaje (días-persona de los 7 días); sin los conteos, nada.
+  const counted = (days, reported) => coverageText({ person_days_expected: days, person_days_reported: reported, no_data_percent: 100 * (days - reported) / days }, 7);
+  const add = field => rows.reduce((a, r) => a + r[field], 0);
   kpis([['Sedes activas', String(siteList.length)], ['Personas', String(users.filter(u => u.status === 'active').length)],
     ['Equipos en línea', devices ? `${allDevs.filter(online).length} / ${allDevs.length}` : 'Sin acceso', 'Con señal en los últimos 5 minutos'],
-    ['Productividad (7 días)', people ? jornadaPct(rows.reduce((a, r) => a + r.productive, 0), rows.reduce((a, r) => a + r.expected, 0)) : 'Sin acceso', 'Tiempo en apps productivas ÷ jornada esperada (horario menos almuerzo, festivos y ausencias)']]);
+    ['Productividad (7 días)', people ? jornadaPct(add('productive'), add('expected'), add('days')) : 'Sin acceso', `Tiempo en apps productivas ÷ jornada esperada (horario menos almuerzo, festivos y ausencias). ${counted(add('days'), add('reported'))}`]]);
   const action = $('page-action'); action.textContent = 'Crear sede'; action.hidden = false;
   action.addEventListener('click', () => {
     const { dialog, body, ok, show } = dialogShell('Crear sede');
@@ -232,10 +235,10 @@ async function sites() {
   for (const r of rows) {
     const s = surface(r.site.name, cards); mountSiteLocation(s, r.site.id); s.append(el('p', 'Operación de sede', 'eyebrow'));
     const big = el('p', devices ? `${r.online} ` : '—', 'kpi-inline'); big.append(el('small', devices ? `en línea / ${r.devices}` : 'sin acceso a equipos')); s.append(big);
-    s.append(el('p', `${placeOf(r.site)} · ${r.members} personas · productividad ${jornadaPct(r.productive, r.expected)}`, 'help'));
+    s.append(el('p', `${placeOf(r.site)} · ${r.members} personas · productividad ${jornadaPct(r.productive, r.expected, r.days)}`, 'help')); if (counted(r.days, r.reported)) s.append(el('p', counted(r.days, r.reported), 'help'));
   }
   table(surface('Detalle por sede'), 'Sedes', [['Sede', r => r.site.name], ['Ciudad', r => r.site.city || '—'], ['País', r => countryName(r.site.country_code)], ['Personas', r => String(r.members)], ['Equipos', r => String(r.devices)],
-    ['En línea', r => devices ? String(r.online) : '—'], ['Uso real, horas (7 días)', r => people ? r.hours.toFixed(1) : '—'], ['Productividad', r => people ? jornadaPct(r.productive, r.expected) : '—']], rows);
+    ['En línea', r => devices ? String(r.online) : '—'], ['Uso real, horas (7 días)', r => people ? r.hours.toFixed(1) : '—'], ['Productividad', r => people ? jornadaPct(r.productive, r.expected, r.days) : '—']], rows);
 }
 
 // Organización: una pestaña por tipo, activas por defecto y "+ Nueva …" con el tipo de la pestaña (revisión UX ORG-1/3/4/5).

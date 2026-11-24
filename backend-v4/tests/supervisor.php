@@ -31,6 +31,7 @@ function supervisorTests(Database $db): void
     supervisorMultiClientTests($db);
     supervisorCalendarTests($db);
     supervisorTrendTests($db);
+    supervisorNoDataTests($db);
     supervisorCapacityTests($db);
 }
 
@@ -280,8 +281,54 @@ function supervisorTrendTests(Database $db): void
     check(abs($trend['delta_pp']-100*5400/32400)<0.0001,'trend compares weighted P/J');
     $db->run('DELETE FROM day_summary WHERE tenant_id=? AND day=?',[$t,$previous]);
     check($run("$tuesday 10:00:00")['people']===0,'trend excludes missing previous measurement');
+    // La fila en 0 que el calculo escribe para todas las personas no es una medicion (2026-11-24); con muestras si.
+    $db->run("INSERT INTO day_summary (tenant_id,day,user_id,user_assignment_id,active_seconds,idle_seconds,productive_seconds,expected_seconds,coverage_percent,calculation_version,timezone,calculated_at,data_through) VALUES (?,?,?,?,0,0,0,32400,0,'test','America/Bogota',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))",[$t,$previous,$u['id'],$assignment]);
+    check($run("$tuesday 10:00:00")['people']===0,'trend excludes a calculated day without data');
+    $db->run('UPDATE day_summary SET sample_count=12 WHERE tenant_id=? AND day=?',[$t,$previous]);
+    $trend=$run("$tuesday 10:00:00");
+    check($trend['people']===1 && $trend['previous']['workday_productive_seconds']===0 && $trend['previous']['workday_expected_seconds']===32400,'trend keeps a measured zero');
     check($run("$monday 10:00:00")['availability']['reason']==='no_closed_days','Monday excludes today');
     echo "PASS supervisor trend: equivalent closed days and common coverage\n";
+}
+
+/** Sin datos del equipo (2026-11-24): la fila en 0 del calculo es «sin medicion», no un cero medido; el resto de estados no cambia. */
+function supervisorNoDataTests(Database $db): void
+{
+    $u=secondTenant($db); $t=$u['tenant_id']; $p=sharedPlatform($db);
+    $c=array_replace(supervisorOrigin($db,$p,null,true),['timezone'=>'America/Bogota']);
+    $day=(new DateTimeImmutable('today',new DateTimeZone('America/Bogota')))->modify('-3 days')->format('Y-m-d');
+    $db->run('UPDATE user_assignments SET starts_at=? WHERE tenant_id=?',[(new DateTimeImmutable($day))->modify('-15 days')->format('Y-m-d'),$t]);
+    for ($w=1;$w<=7;$w++) { $db->run('INSERT INTO schedule_days (tenant_id,schedule_id,weekday) VALUES (?,?,?)',[$t,$u['schedule_id'],$w]); }
+    $ids=['idle'=>$u['id']];
+    foreach (['empty','off','bare'] as $who) {
+        $ids[$who]=adminMember($db,$u)['id'];
+        $db->run('INSERT INTO user_assignments (tenant_id,id,user_id,firm_id,site_id,area_id,position_id,schedule_id,starts_at) VALUES (?,?,?,?,?,?,?,?,?)',[$t,Util::bin(Util::uuid()),$ids[$who],$u['firm_id'],$u['site_id'],$u['area_id'],$u['position_id'],$u['schedule_id'],(new DateTimeImmutable($day))->modify('-15 days')->format('Y-m-d')]);
+    }
+    $rollup=static function (string $who,int $idle) use ($db,$t,$day,&$ids): void {
+        $a=$db->one('SELECT id FROM user_assignments WHERE tenant_id=? AND user_id=?',[$t,$ids[$who]])['id'];
+        $db->run("INSERT INTO day_summary (tenant_id,day,user_id,user_assignment_id,active_seconds,idle_seconds,productive_seconds,expected_seconds,coverage_percent,calculation_version,timezone,calculated_at,data_through) VALUES (?,?,?,?,0,?,0,32400,0,'test','America/Bogota',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))",[$t,$day,$ids[$who],$a,$idle]);
+        $db->run("INSERT INTO focus_daily (tenant_id,day,user_id,user_assignment_id,focus_seconds,focus_score,calculation_version,calculated_at,data_through) VALUES (?,?,?,?,0,NULL,'test',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))",[$t,$day,$ids[$who],$a]);
+    };
+    $rollup('idle',3600); $rollup('empty',0); $rollup('off',0);
+    $db->run("INSERT INTO absences (tenant_id,id,user_id,kind,starts_at,ends_at,all_day,status) VALUES (?,?,?,'permiso',?,?,1,'approved')",[$t,Util::bin(Util::uuid()),$ids['off'],"$day 13:00:00","$day 22:00:00"]);
+    // Sin datos del equipo pero con paso de entrada a las 09:30: la llegada sigue siendo tarde.
+    $db->run("INSERT INTO check_ins (tenant_id,id,event_id,source_identity,user_id,source,direction,occurred_at,latitude,longitude,accuracy_m,body_hash) VALUES (?,?,?,'fixture',?,'manual','in',?,4.1,-74.2,10,?)",[$t,Util::bin(Util::uuid()),Util::bin(Util::uuid()),$ids['empty'],"$day 14:30:00",hash('sha256','fixture',true)]);
+    $model=new Keeper\SupervisorReadModel($db,$c,['tenant_id'=>Util::id($t)]);
+    (new ReflectionProperty($model,'now'))->setValue($model,(new DateTimeImmutable("$day 16:00:00",new DateTimeZone('America/Bogota')))->getTimestamp());
+    $list=$model->overview(); $rows=array_column($list['data'],null,'user_id');
+    $of=static fn(string $who)=>$rows[Util::id($ids[$who])]['activity'];
+    check($of('idle')['availability']['status']==='available' && $of('idle')['measured'] && $of('idle')['productivity_percent']==0 && $of('idle')['workday_expected_seconds']===32400,'measured zero stays available');
+    foreach (['empty','bare'] as $who) {
+        check($of($who)['availability']['status']==='no_measurement' && !$of($who)['measured'] && $of($who)['active_seconds']===null && $of($who)['productivity_percent']===null && $of($who)['calculated_at']===null,"no data is no_measurement: $who ".json_encode($of($who)));
+        check($of($who)['workday_expected_seconds']===32400,"no_measurement keeps the calendar workday: $who");
+    }
+    check($of('off')['availability']['status']==='no_workday' && $of('off')['workday_expected_seconds']===0 && !$of('off')['measured'],'a full absence is no_workday, not no_measurement');
+    check($list['cohort']===['people'=>4,'measured_people'=>1,'no_measurement_people'=>2,'no_workday_people'=>1,'not_authorized_people'=>0],'cohort counts '.json_encode($list['cohort']));
+    check($list['kpis']['productivity']===['percent'=>0.0,'workday_productive_seconds'=>0,'workday_expected_seconds'=>32400],'productivity over measured people only '.json_encode($list['kpis']['productivity']));
+    check($rows[Util::id($ids['empty'])]['arrival']['late']===true,'arrival does not depend on the measurement');
+    $restricted=expect(adminRequest(adminFixture($db,$u,['usuarios.ver','presencia.ver']),'GET','/reports/supervisor'),200,'supervisor without reports permission');
+    check($restricted['cohort']['not_authorized_people']===$restricted['cohort']['people'] && $restricted['cohort']['no_measurement_people']===0,'not_authorized wins over no_measurement');
+    echo "PASS supervisor without data: measured, no_measurement, no_workday and not_authorized\n";
 }
 
 function supervisorAt(Database $db,array $c,string $user,string $localNow): array

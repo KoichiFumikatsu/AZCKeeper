@@ -142,9 +142,7 @@ final class ActivityReports
             $periodSelect=implode(',',array_map(static fn($field)=>"d.$field",self::PERIOD_FIELDS));
             $periodSums=implode(',',array_map(static fn($field)=>'IF(COUNT('.self::reportedPeriod($field).')=COUNT(*),SUM('.self::reportedPeriod($field).'),NULL) '.$field,self::PERIOD_FIELDS));
             $this->db->run("CREATE TEMPORARY TABLE activity_report_data ENGINE=InnoDB AS SELECT c.day,a.user_id,u.display_name,$periodSelect,
-                (d.user_id IS NOT NULL OR ed.user_id IS NOT NULL OR f.user_id IS NOT NULL) measured,
-                -- day_summary tiene una fila en 0 para todas las personas: solo hay dato si llego un resumen (muestras o tiempo) o ventanas.
-                (ed.user_id IS NOT NULL OR d.sample_count IS NOT NULL OR d.window_active_seconds IS NOT NULL OR d.first_activity IS NOT NULL OR COALESCE(d.active_seconds,0)+COALESCE(d.idle_seconds,0)+COALESCE(d.locked_seconds,0)>0) reported,
+                ".ProductivityFormula::REPORTED." measured,
                 COALESCE(d.data_through,f.data_through,ed.last_activity) data_through,COALESCE(d.calculated_at,f.calculated_at) calculated_at,
                 CASE WHEN f.first_activity_time IS NOT NULL THEN 'focus' WHEN d.first_activity IS NOT NULL THEN 'summary' WHEN ed.first_activity IS NOT NULL THEN 'episodes' ELSE 'door' END arrival_source,
                 IF(COALESCE(d.last_activity,ed.last_activity) IS NULL,'door','computer') departure_source,".ActivityCalendar::holiday()." holiday_off,".ActivityCalendar::fullAbsence()." absence_off,
@@ -161,7 +159,7 @@ final class ActivityReports
                 $scheduled scheduled_at,$scheduledLocal scheduled_start,
                 f.first_activity_time,f.productivity_pct,f.constancy_pct,COALESCE(f.deep_work_sessions,0) deep_work_sessions,
                 COALESCE(f.longest_focus_streak_seconds,0) longest_focus_streak_seconds $base",$queryArgs);
-            $rows=$this->db->run('SELECT MAX(measured) measured,MAX(reported) reported,MAX(data_through) data_through,MAX(calculated_at) calculated_at,SUBSTRING_INDEX(GROUP_CONCAT(arrival_source ORDER BY first_activity IS NULL,first_activity),CHAR(44),1) arrival_source,'.$periodSums.',day,user_id,display_name,SUM(active_seconds) active_seconds,SUM(idle_seconds) idle_seconds,
+            $rows=$this->db->run('SELECT MAX(measured) measured,MAX(data_through) data_through,MAX(calculated_at) calculated_at,SUBSTRING_INDEX(GROUP_CONCAT(arrival_source ORDER BY first_activity IS NULL,first_activity),CHAR(44),1) arrival_source,'.$periodSums.',day,user_id,display_name,SUM(active_seconds) active_seconds,SUM(idle_seconds) idle_seconds,
                 SUBSTRING_INDEX(GROUP_CONCAT(departure_source ORDER BY last_activity IS NULL,last_activity DESC),CHAR(44),1) departure_source,MAX(holiday_off) holiday_off,MAX(absence_off) absence_off,
                 SUM(call_seconds) call_seconds,SUM(productive_seconds) productive_seconds,SUM(simulated_seconds) simulated_seconds,SUM(locked_seconds) locked_seconds,SUM(focus_seconds) focus_seconds,
                 SUM(window_active_seconds) window_active_seconds,SUM(unclassified_seconds) unclassified_seconds,
@@ -173,8 +171,9 @@ final class ActivityReports
                 TIMESTAMPDIFF(SECOND,MIN(first_activity),MIN(IF(expected_seconds>0,scheduled_at,NULL))) early_seconds,
                 IF(MAX(expected_seconds)=0 OR MIN(first_activity) IS NULL,NULL,GREATEST(0,TIMESTAMPDIFF(SECOND,MIN(IF(expected_seconds>0,scheduled_at,NULL)),MIN(first_activity)))) late_seconds
                 FROM activity_report_data GROUP BY day,user_id,display_name ORDER BY day,display_name,user_id')->fetchAll();
-            // Jornada de cada (dia, persona): J, P y N de las formulas (ProductivityFormula); un periodo las suma.
-            $rows=array_map(static fn($r)=>$r+ProductivityFormula::day((int)$r['workday_seconds'],(int)$r['productive_seconds'],(int)$r['window_active_seconds'],(int)$r['unproductive_seconds']),$rows);
+            // Jornada de cada (dia, persona): J, P y N de las formulas (ProductivityFormula); un periodo las suma. La del calendario
+            // (workday_seconds) no depende de que haya datos.
+            $rows=array_map(static fn($r)=>$r+ProductivityFormula::day((int)$r['workday_seconds'],(bool)$r['measured'],(int)$r['productive_seconds'],(int)$r['window_active_seconds'],(int)$r['unproductive_seconds']),$rows);
             $periods=[];
             foreach ($this->db->run('SELECT day,user_id,work_start,work_end,lunch_start,lunch_end,assignment_start,assignment_end FROM activity_report_data ORDER BY work_start')->fetchAll() as $r) {
                 $key=bin2hex($r['user_id']).':'.$r['day'];
@@ -183,7 +182,7 @@ final class ActivityReports
                 if ($r['lunch_start']!==null) { $periods[$key]['lunch']=['start_at'=>Util::time($r['lunch_start']),'end_at'=>Util::time($r['lunch_end'])]; }
             }
             foreach ($rows as &$r) {
-                $key=bin2hex($r['user_id']).':'.$r['day']; $r['measured']=(bool)$r['measured']; $r['reported']=(bool)$r['reported'];
+                $key=bin2hex($r['user_id']).':'.$r['day']; $r['measured']=$r['reported']=(bool)$r['measured'];
                 $r['work_periods']=array_values($periods[$key]['work']??[]); $r['lunch']=$periods[$key]['lunch']??null;
                 if ($r['first_activity']===null) { $r['arrival_source']=null; }
                 // Origen de la salida (last_activity, mismo orden que la llegada): computador o puerta; null sin salida.
@@ -237,11 +236,11 @@ final class ActivityReports
                 'devices'=>$member['devices']??'','last_seen_at'=>$member['last_seen_at']===null?null:Util::time($member['last_seen_at'])];
         }
         usort($roster,static fn($a,$b)=>array_search($a['connection_status'],['online','away','offline'])<=>array_search($b['connection_status'],['online','away','offline']) ?: strcmp($a['display_name'],$b['display_name']));
-        $series=[]; foreach ($byDay as $day=>$list) { $m=$this->metrics($sum($list)); $series[]=['day'=>$day,'active_seconds'=>$m['active_seconds'],'idle_seconds'=>$m['idle_seconds'],'productivity_percent'=>$m['productivity_percent'],'focus_score'=>$m['focus_score'],'distraction_percent'=>$m['distraction_percent']]+array_intersect_key($m,array_flip(ProductivityFormula::FIELDS)); }
+        $series=[]; foreach ($byDay as $day=>$list) { $m=$this->metrics($sum($list)); $series[]=['day'=>$day,'active_seconds'=>$m['active_seconds'],'idle_seconds'=>$m['idle_seconds'],'productivity_percent'=>$m['productivity_percent'],'focus_score'=>$m['focus_score'],'distraction_percent'=>$m['distraction_percent']]+array_intersect_key($m,array_flip(ProductivityFormula::FIELDS))+ProductivityFormula::coverage($list); }
         $workload=[]; foreach ($areas as $area=>$seconds) { $workload[]=['area_id'=>$area,'active_seconds'=>$seconds]; }
         return AdminApi::response(['tenant_id'=>Util::id($this->c['tenant_id']),'from'=>$from,'to'=>$to,'generated_at'=>Util::now(),'data_through'=>null,'timezone'=>$this->c['timezone'],
             'online_members'=>$counts['online'],'away_members'=>$counts['away'],'offline_members'=>$counts['offline'],'total_members'=>count($members),'active_sites'=>count($activeSites),'total_sites'=>count($sites),
-            'active_seconds'=>$totals['active_seconds'],'idle_seconds'=>$totals['idle_seconds'],'focus_score'=>$totals['focus_score'],'productivity_percent'=>$totals['productivity_percent'],
+            'active_seconds'=>$totals['active_seconds'],'idle_seconds'=>$totals['idle_seconds'],'focus_score'=>$totals['focus_score'],'productivity_percent'=>$totals['productivity_percent']]+ProductivityFormula::coverage($rows)+[
             'weekly_output'=>$series,'workload_by_area'=>array_slice($workload,0,100),'roster'=>array_slice($roster,0,20)]);
     }
     /**
@@ -258,7 +257,7 @@ final class ActivityReports
         }
         return $out;
     }
-    /** Entrada simulada (agente 4.0.22+) y bloqueado (4.0.24+) del periodo: null si ningun dia lo midio, no cero. */
+    /** Entrada simulada (agente 4.0.22+) y bloqueado (4.0.24+) del periodo: null si ningun dia lo midio, no cero. Y los dias que se contaron. */
     private static function measured(array $rows): array
     {
         $out=[];
@@ -275,14 +274,14 @@ final class ActivityReports
         $out['constancy_pct']=$constancy?round(array_sum($constancy)/count($constancy),2):null;
         $out['days_reported']=count(array_unique(array_column(array_filter($rows,static fn($r)=>$r['reported']),'day')));
         $out['days_with_activity']=count(array_unique(array_column(array_filter($rows,static fn($r)=>(int)$r['active_seconds']>0),'day')));
-        return $out;
+        return $out+ProductivityFormula::coverage($rows);
     }
     private function metrics(array $r): array
     {
         $out=[];
         foreach (self::SUM_FIELDS as $field) { $out[$field]=(int)($r[$field]??0); }
-        // Formulas (decision 2026-10-09, ProductivityFormula): productividad = P/J, focus = (P+N)/J, distraccion =
-        // 100 - focus, sobre la jornada esperada J. focus_seconds sigue siendo el trabajo en bloques de 25 min o mas
+        // Formulas (ProductivityFormula): productividad = P/J, focus = (P+N)/J, distraccion = 100 - focus, sobre la jornada
+        // esperada J de los dias con datos (2026-11-24). focus_seconds sigue siendo el trabajo en bloques de 25 min o mas
         // («Trabajo profundo» en el panel). Sin clasificar: parte del uso medido, solo como aviso de confiabilidad.
         $out+=ProductivityFormula::percents($out);
         $out['unclassified_percent']=$out['window_active_seconds']>0?round(min(100,100*$out['unclassified_seconds']/$out['window_active_seconds']),2):null;
