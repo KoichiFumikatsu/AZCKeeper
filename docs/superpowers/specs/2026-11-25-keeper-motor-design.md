@@ -1,7 +1,7 @@
 # Keeper como motor: especificación
 
 **Fecha:** 25 de noviembre de 2026
-**Estado:** prototipo aprobado por el dueño («apruebo el prototipo»). Esta especificación espera su revisión. No hay código de producto escrito.
+**Estado:** prototipo y especificación aprobados por el dueño el 25 de noviembre, con los 4 límites, el orden de las fases y las reglas por firma en la fase 4. Sigue el plan técnico de la fase 1. No hay código de producto escrito.
 **Referencia visual:** prototipo aprobado, huella MD5 `653c9f5c1ecdfeb27ff37b30bb5e84e9`. Vive fuera del repositorio porque trae cifras reales. Si esta especificación y el prototipo se contradicen, manda el prototipo, salvo en lo que diga «cambia respecto al prototipo».
 
 ## 1. Qué se construye
@@ -14,7 +14,7 @@ Keeper trae datos de los equipos, los calcula y los entrega a LawyerDesk. El pan
 - Una sola cuenta para todas las empresas, con selector de empresa y de firma.
 - Estado de cada módulo: de dónde viene el dato, hasta qué paso llega y qué falla.
 - Controles por persona y por grupo.
-- Agente 4.0.31: llamadas, valores que se cambian desde el servidor, equipos devueltos y estado físico.
+- Agente 4.0.31: llamadas, valores que se cambian desde el servidor, equipos devueltos, estado físico y dominio de la página.
 
 **No entra**
 
@@ -134,6 +134,11 @@ Cada sección carga por separado. Si una falla, las demás se ven y esa dice qu�
 | Equipos devueltos | Hallar por qué no lograron conectarse en 5 minutos y corregirlo **antes** de publicar. Sin esa causa no sale la versión |
 | Estado físico | Pantallas, gráfica, teclado y mouse externos, corriente, batería y su vida, actualizaciones de Windows pendientes y problemas detectados. Se envía solo si algo cambió |
 | Prueba de internet | Una al día, fuera de llamadas, a una hora distinta en cada equipo |
+| Dominio de la página | El navegador de la ventana al frente: solo el sitio (`app.ejemplo.com`), nunca la dirección completa ni lo que se busca. Se usa para clasificar |
+
+**Dominios (decisión del 25 de noviembre):** un dominio que Keeper ve por primera vez entra como **productivo**. Los no productivos se marcan a mano, por empresa, y con excepción por área o cargo. WhatsApp es el ejemplo del dueño: se usa con clientes. Lo que ya estaba marcado no productivo se queda así. Mientras el agente no lea el dominio, la página sin reconocer cuenta como su navegador.
+
+Por decidir al diseñar esta parte, antes de programarla: si se lee en ventanas privadas (propuesta: no) y si un navegador marcado no productivo a mano manda sobre el dominio (propuesta: sí; hoy solo pasa con Brave).
 
 **Cada parte tiene su interruptor en la política, apagado al salir.** Se instala una sola versión y se enciende parte por parte, primero en el grupo piloto. Así, si una falla, se apaga sin devolver la versión.
 
@@ -153,7 +158,7 @@ Cada fase se publica sola, con su frase, y deja algo que se puede abrir. El pane
 | 4. Controles | Bloqueos y acciones por persona y por grupo | `/controls/*`, alcance por firma | `0078` |
 | 5. Configuración | Parámetros por módulo, horarios, festivos, ausencias y páginas por revisar | `/settings/catalog`, ajustes fijos del servidor | `0079` |
 | 6. Plataforma y cuenta | Empresas, estructura, versiones, entradas y salidas, cuentas, auditoría y servidor | `/engine/server` | Sin cambios |
-| 7. Agente 4.0.31 | Llamadas, valores, estado físico y prueba de internet | Campos nuevos primero | `0080` |
+| 7. Agente 4.0.31 | Llamadas, valores, estado físico, prueba de internet y dominio de la página | Campos nuevos primero | `0080` |
 | 8. Cambio de puerta | El motor es la entrada; el panel actual queda solo con los 5 reportes | Redirecciones | Sin cambios |
 
 La fase 7 puede ir en paralelo desde la 3: no comparte archivos con las pantallas.
@@ -179,7 +184,7 @@ La fase 7 puede ir en paralelo desde la 3: no comparte archivos con las pantalla
 
 ## 8. Límites que pone este diseño
 
-Ninguno existe hoy. Se listan para que el dueño los apruebe o los quite.
+Ninguno existe hoy. El dueño los aprobó el 25 de noviembre.
 
 | Límite | Dónde iría | Por qué |
 |---|---|---|
@@ -188,8 +193,9 @@ Ninguno existe hoy. Se listan para que el dueño los apruebe o los quite.
 | 50 filas por página | `EngineApi.php` | Lo mismo |
 | Estado de módulos con hasta 10 min de atraso | `config/health-cron.php` | Es la frecuencia del cálculo |
 
-## 9. Preguntas para el dueño
+## 9. Decisiones del dueño (25 de noviembre)
 
-1. **¿Quién entra al panel nuevo mientras se construye?** Propuesta: solo la cuenta de plataforma.
-2. **¿Reglas por firma en la fase 4?** Propuesta: sí, aunque obliga a cambiar cómo se combinan las reglas. Sin ellas, «por firma» se ve pero no se puede usar.
-3. **¿Orden de las fases?** Propuesta: el de la tabla, porque lo primero que se abre siempre es una persona.
+1. **Quién entra mientras se construye:** solo la cuenta de plataforma.
+2. **Reglas por firma:** en la fase 4.
+3. **Orden de las fases:** el de la tabla.
+4. **Dominios:** entran productivos y los no productivos se marcan a mano (sección 5).
