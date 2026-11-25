@@ -4,6 +4,8 @@ import { html, pintar, cargando, error } from '/assets/motor/piezas.js';
 import * as datos from '/assets/motor/datos.js';
 import * as personas from '/assets/motor/personas.js';
 import * as ficha from '/assets/motor/ficha.js';
+import * as modulos from '/assets/motor/modulos.js';
+import * as modulo from '/assets/motor/modulo.js';
 
 const $ = id => document.getElementById(id);
 const main = $('main'), marcaNombre = document.body.dataset.marca;
@@ -15,14 +17,17 @@ export const empresaDe = id => empresas.find(e => e.id === id) || null;
 
 function leerRuta() {
   const [, nombre, empresa, persona] = location.hash.split('/');
-  return nombre === 'p' && isUuid(empresa) && isUuid(persona) ? { nombre: 'p', empresa, persona } : { nombre: 'personas' };
+  if (nombre === 'p' && isUuid(empresa) && isUuid(persona)) return { nombre, empresa, persona };
+  if (nombre === 'm' && /^[a-z0-9]{2,32}$/.test(empresa || '')) return { nombre, codigo: empresa };
+  return { nombre: nombre === 'modulos' ? 'modulos' : 'personas' };
 }
 function abrir() {
   const r = leerRuta();
   pantalla?.cerrar?.();
-  $('nav-personas').setAttribute('aria-current', r.nombre === 'personas' ? 'page' : 'true');
-  $('caja-empresa').hidden = false; pintarFirmas();
-  pantalla = r.nombre === 'p' ? ficha.abrir(main, r, { empresaDe, titulo }) : personas.abrir(main, filtro, { empresas, empresaDe, titulo, elegir });
+  const enModulos = ['modulos', 'm'].includes(r.nombre), extra = { empresas, empresaDe, titulo, elegir };
+  for (const [id, aqui, sola] of [['nav-personas', !enModulos, 'personas'], ['nav-modulos', enModulos, 'modulos']]) { if (aqui) $(id).setAttribute('aria-current', r.nombre === sola ? 'page' : 'true'); else $(id).removeAttribute('aria-current'); }
+  $('caja-empresa').hidden = false; pintarFirmas(); if (enModulos) $('caja-firma').hidden = true;
+  pantalla = r.nombre === 'p' ? ficha.abrir(main, r, extra) : r.nombre === 'm' ? modulo.abrir(main, r, filtro, extra) : r.nombre === 'modulos' ? modulos.abrir(main, filtro, extra) : personas.abrir(main, filtro, extra);
 }
 function pintarFirmas() {
   const firmas = empresaDe(filtro.tenant_id)?.firms || [];

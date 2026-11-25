@@ -191,3 +191,4 @@ header .empresa+.empresa{margin-left:0}header .empresa[hidden]{display:none}
 .seg.fuera{background:#C77700;border:2px solid #7A4B00}.leyenda .fuera::before{background:#C77700;border:2px solid #7A4B00;box-sizing:border-box}
 .pista .jornada{position:absolute;top:0;bottom:0;background:var(--p50);border-inline:2px solid var(--p200)}.leyenda .jornada::before{background:var(--p50);border-inline:2px solid var(--p200);box-sizing:border-box}
 .tabla table.dias{min-width:1140px}
+.ayuda+#equipos{margin-top:12px}

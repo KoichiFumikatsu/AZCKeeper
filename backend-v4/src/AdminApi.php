@@ -175,7 +175,7 @@ final class AdminApi
         $op=$this->r->operation['operationId']; $b=$this->r->body;
         if (in_array($op,DeviceLocations::OPERATIONS,true)) { return self::response((new DeviceLocations($this->db))->admin($this->c,$this->r,$this->access)); }
         // Las rutas con {code} (permisos, modulos) no llevan un id.
-        $id=$this->r->resourceId!==null && !str_contains($this->r->route,'{code}')?Util::bin($this->r->resourceId):null;
+        $id=$this->r->resourceId!==null && !str_starts_with($op,'getPermission') && !in_array($op,['patchPermission','getEngineModule'],true)?Util::bin($this->r->resourceId):null;
         return match($op) {
             'refreshUserSource'=>$this->refreshUserSource($id,$b),
             'setUserPortalAccess'=>$this->portalAccess($id,$b),

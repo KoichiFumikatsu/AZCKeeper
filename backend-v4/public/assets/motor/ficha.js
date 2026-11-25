@@ -7,7 +7,7 @@ import * as t from '/assets/motor/textos.js';
 import { ESTADO } from '/assets/motor/personas.js';
 
 const PERIODOS = { hoy: ['Hoy', 0, 1], ayer: ['Ayer', -1, 1], semana: ['Últimos 7 días', -6, 7] };
-const SECCIONES = [['s-dias', 'Actividad'], ['s-pct', 'Porcentajes'], ['s-apps', 'Ventanas'], ['s-alc', 'Alcance'], ['s-ent', 'Entrega'], ['s-equipo', 'Equipo'], ['s-prot', 'Protección'], ['s-pres', 'Datos de la persona'], ['s-hist', 'Historial']];
+const SECCIONES = [['s-dias', 'Actividad'], ['s-pct', 'Porcentajes'], ['s-apps', 'Ventanas'], ['s-alc', 'Alcance'], ['s-ent', 'Entrega'], ['s-equipo', 'Equipo'], ['s-prot', 'Protección'], ['s-pres', 'Datos de la persona'], ['s-hist', 'Historial'], ['s-diag', 'Diagnóstico']];
 const CLASES = ['productive', 'neutral', 'unproductive', 'unclassified'];
 const SIN_RECONOCER = 'Página sin reconocer';
 const PASO = 6;
@@ -16,7 +16,7 @@ export function abrir(main, { empresa, persona }, { empresaDe, titulo }) {
   const firma = empresaDe(empresa), zona = firma?.timezone, hoy = firma?.today || diaDe(new Date().toISOString(), zona);
   const en = iso => cuando(iso, zona), tiempo = { cuando: en };
   const vista = { periodo: 'hoy', q: '', clase: '', grupo: 'programa', filas: PASO };
-  let cerrada = false, version = 0, p = null, ventanas = null, alcance = null, ordenes = null;
+  let cerrada = false, version = 0, p = null, ventanas = null, alcance = null, mira = null;
   const $ = s => main.querySelector(s);
   const rango = () => { const [, desde, dias] = PERIODOS[vista.periodo], a = correr(hoy, desde); return [a, correr(a, dias)]; };
 
@@ -46,8 +46,10 @@ export function abrir(main, { empresa, persona }, { empresaDe, titulo }) {
       <div id="cifras"><div class="cuerpo">${cargando()}</div></div>
       <section id="s-bloques"><h2>El día en bloques</h2><div class="cuerpo">${cargando()}</div></section>
       ${caja('s-dias', 'Día por día')}${caja('s-pct', 'De dónde sale cada porcentaje')}${caja('s-apps', 'Ventanas usadas y cómo cuentan')}
-      ${caja('s-alc', 'Alcance: qué tiene, si funciona y quién lo decide')}${caja('s-ent', 'Qué se entrega al Portal')}${caja('s-equipo', 'Equipo asignado')}${caja('s-prot', 'Protección del equipo')}${caja('s-pres', 'Datos de la persona')}${caja('s-hist', 'Historial')}`);
+      ${caja('s-alc', 'Alcance: qué tiene, si funciona y quién lo decide')}${caja('s-ent', 'Qué se entrega al Portal')}${caja('s-equipo', 'Equipo asignado')}${caja('s-prot', 'Protección del equipo')}${caja('s-pres', 'Datos de la persona')}${caja('s-hist', 'Historial')}<section id="s-diag"><h2>Diagnóstico por módulo</h2><div class="cuerpo"><p class="ayuda">Se lee al llegar aquí.</p></div></section>`);
     periodo(); leerAlcance(); leerEntrega(); leerEquipo(); leerProteccion(); leerOrdenes();
+    // El diagnóstico se pide al llegar a su sección: la ficha ya usa 10 llamadas al abrir.
+    mira = new IntersectionObserver(x => { if (x.some(e => e.isIntersecting)) leerDiagnostico(); }, { rootMargin: '0px' }); mira.observe($('#s-diag'));
   }
 
   // ---- Lo que depende del período: actividad, registro, bloques y ventanas ----------------------------------------------
@@ -188,12 +190,25 @@ export function abrir(main, { empresa, persona }, { empresaDe, titulo }) {
     await seccion('s-hist', () => datos.ordenes(empresa, p.device.id), pintaHistorial);
   }
 
+  let pedido = false;
+  async function leerDiagnostico() {
+    if (pedido) return;
+    pedido = true; mira?.disconnect();
+    const r = await seccion('s-diag', () => datos.diagnostico(empresa, persona), d => {
+      if (d.device_id === null) return html`<p class="nada">Sin equipo no hay diagnóstico.</p>`;
+      if (!d.data.length) return html`<p class="nada">Todavía no se ha calculado. La tarea corre cada 10 minutos.</p>`;
+      const n = s => d.data.filter(x => x.state === s).length, MARCA = { failing: 'falla', missing: 'aviso', off: 'espera', ok: 'ok' }, NOMBRE = { failing: 'Con falla', missing: 'No llega', off: 'Apagado', ok: 'Bien' };
+      return html`<p class="ayuda">${n('failing') ? `${n('failing')} con falla` : 'Ninguno con falla'}, ${n('missing')} sin dato y ${n('off')} apagados. Calculado ${hace(d.calculated_at)}${d.stale ? ', está atrasado' : ''}.</p>${tabla('Diagnóstico por módulo', '', ['Módulo', 'Estado', 'Dato o motivo', 'Último dato'], d.data.map(x => html`<tr><th scope="row"><a href="#/m/${x.code}">${x.name}</a></th><td>${mini(MARCA[x.state], NOMBRE[x.state])}</td><td>${t.razon(x.reason, x.amount, x.code)}</td><td>${x.last_data_at ? hace(x.last_data_at) : 'nunca'}</td></tr>`))}`;
+    });
+    if (r === null) pedido = false;
+  }
+
   // ---- Eventos -----------------------------------------------------------------------------------------------------------
-  const OTRA_VEZ = { persona: empezar, actividad: () => periodo(), 's-bloques': () => periodo(), 's-apps': () => periodo(), 's-alc': leerAlcance, 's-ent': leerEntrega, 's-equipo': leerEquipo, 's-prot': leerProteccion, 's-hist': leerOrdenes };
+  const OTRA_VEZ = { persona: empezar, actividad: () => periodo(), 's-bloques': () => periodo(), 's-apps': () => periodo(), 's-alc': leerAlcance, 's-ent': leerEntrega, 's-equipo': leerEquipo, 's-prot': leerProteccion, 's-hist': leerOrdenes, 's-diag': () => leerDiagnostico() };
   const clic = e => {
     const per = e.target.closest('[data-periodo]'), ir = e.target.closest('[data-ir]'), clase = e.target.closest('[data-clase]'), grupo = e.target.closest('[data-grupo]'), re = e.target.closest('[data-reintentar]');
     if (per && per.dataset.periodo !== vista.periodo) { vista.periodo = per.dataset.periodo; vista.filas = PASO; for (const b of main.querySelectorAll('[data-periodo]')) b.setAttribute('aria-pressed', String(b === per)); periodo(); }
-    else if (ir) { const s = document.getElementById(ir.dataset.ir); s.scrollIntoView({ block: 'start' }); s.tabIndex = -1; s.focus({ preventScroll: true }); }
+    else if (ir) { if (ir.dataset.ir === 's-diag') leerDiagnostico(); const s = document.getElementById(ir.dataset.ir); s.scrollIntoView({ block: 'start' }); s.tabIndex = -1; s.focus({ preventScroll: true }); }
     else if (clase) { vista.clase = clase.dataset.clase; vista.filas = PASO; pintarVentanas(); main.querySelector(`[data-clase="${vista.clase}"]`).focus({ preventScroll: true }); }
     else if (grupo) { vista.grupo = grupo.dataset.grupo; vista.filas = PASO; pintarVentanas(); main.querySelector(`[data-grupo="${vista.grupo}"]`).focus({ preventScroll: true }); }
     else if (e.target.id === 'vmas') { vista.filas = Infinity; pintarVentanas(); }
@@ -202,5 +217,5 @@ export function abrir(main, { empresa, persona }, { empresaDe, titulo }) {
   const teclear = e => { if (e.target.id !== 'vq') return; vista.q = e.target.value; vista.filas = PASO; const en = e.target.selectionStart; pintarVentanas(); const i = $('#vq'); i.focus({ preventScroll: true }); i.setSelectionRange(en, en); };
   main.addEventListener('click', clic); main.addEventListener('input', teclear);
   empezar();
-  return { cerrar() { cerrada = true; version++; main.removeEventListener('click', clic); main.removeEventListener('input', teclear); } };
+  return { cerrar() { cerrada = true; version++; mira?.disconnect(); main.removeEventListener('click', clic); main.removeEventListener('input', teclear); } };
 }

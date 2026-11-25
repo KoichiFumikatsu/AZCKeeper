@@ -16,6 +16,9 @@ export const dia = (empresa, id, dia) => leer(`/users/${id}/day-summary${consult
 export const ventanas = (empresa, id, desde, hasta) => leer(`/users/${id}/windows${consulta({ from: desde, to: hasta, classes: 'true' })}`, empresa);
 export const alcance = (empresa, id) => leer(`/users/${id}/functions`, empresa);
 export const entrega = (empresa, id) => leer(`/users/${id}/delivery`, empresa);
+export const modulos = empresa => leer(`/engine/modules${consulta({ tenant_id: empresa })}`, null);
+export const modulo = (codigo, empresa, cursor) => leer(`/engine/modules/${codigo}${consulta({ tenant_id: empresa, cursor })}`, null);
+export const diagnostico = (empresa, id) => leer(`/users/${id}/diagnosis`, empresa);
 export const equipo = (empresa, id) => leer(`/devices/${id}`, empresa);
 export const proteccion = (empresa, id) => leer(`/devices/${id}/security`, empresa);
 export const ordenes = (empresa, id) => leer(`/devices/${id}/commands${consulta({ limit: 100 })}`, empresa);
