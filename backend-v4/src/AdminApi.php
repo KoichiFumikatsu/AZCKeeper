@@ -212,7 +212,7 @@ final class AdminApi
             'listRoleRules','createRoleRule','patchRoleRule','getMonitoringExclusions','putMonitoringExclusions'=>(new RoleRules($this->db,$this->c,$this->access,$this->r))->dispatch($op,$id,$b),
             'getTenantProtection'=>(new ProtectionSummary($this->db,$this->c,$this->access,$this->r))->dispatch(),
             'getUserRules','getDeviceRules'=>(new EffectiveRules($this->db,$this->c,$this->access))->dispatch($op,$id),
-            'getEngineCompanies'=>(new EngineApi($this->db,$this->c,$this->r))->dispatch($op),
+            'getEngineCompanies','getEnginePeople'=>(new EngineApi($this->db,$this->c,$this->r))->dispatch($op),
             'getSupervisorOverview'=>self::response((new SupervisorReadModel($this->db,$this->c,$_GET))->overview(),200,['Cache-Control'=>'no-store']),
             'getSupervisorPersonSummary'=>self::response((new SupervisorReadModel($this->db,$this->c,$_GET))->person($id),200,['Cache-Control'=>'no-store']),
             'getMyAccess'=>$this->myAccess(), 'getMe'=>$this->me(),

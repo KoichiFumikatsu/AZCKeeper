@@ -16230,6 +16230,70 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+  /engine/people:
+    get:
+      tags:
+      - admin
+      operationId: getEnginePeople
+      x-multi-tenant: true
+      x-platform-only: true
+      summary: 'Motor: personas de todas las empresas'
+      description: Personas activas con su equipo más reciente, si envía datos y su uso de hoy (los mismos números que
+        /users/{id}/activity). Primero las que no envían. firm_id y user_id exigen tenant_id.
+      security:
+      - adminSession: []
+      x-permission: usuarios.ver
+      x-tenant-boundary: Un contexto por empresa, con su permiso y alcance; X-Tenant-ID no filtra, tenant_id sí.
+      x-resources:
+      - EngineApi
+      parameters:
+      - name: tenant_id
+        in: query
+        required: false
+        schema: {type: string, format: uuid}
+      - name: firm_id
+        in: query
+        required: false
+        schema: {type: string, format: uuid}
+      - name: user_id
+        in: query
+        required: false
+        schema: {type: string, format: uuid}
+      - name: state
+        in: query
+        required: false
+        schema: {type: string, enum: [sending, silent, no_device]}
+      - name: q
+        in: query
+        required: false
+        schema: {type: string, maxLength: 120}
+      - name: limit
+        in: query
+        required: false
+        schema: {type: integer, minimum: 1, maximum: 50, default: 50}
+      - name: cursor
+        in: query
+        required: false
+        schema: {type: string, maxLength: 2048}
+      responses:
+        '200':
+          description: Personas
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EnginePeople'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
   /reports/supervisor:
     get:
       tags:
@@ -17139,6 +17203,117 @@ components:
                     name: {type: string}
         failed:
           $ref: '#/components/schemas/EngineFailed'
+    EngineUnit:
+      anyOf:
+      - type: object
+        additionalProperties: false
+        required: [id, name]
+        properties:
+          id: {type: string, format: uuid}
+          name: {type: string}
+      - type: 'null'
+    EnginePeople:
+      type: object
+      additionalProperties: false
+      required: [generated_at, counts, data, next_cursor, failed]
+      properties:
+        generated_at: {type: string, format: date-time}
+        counts:
+          type: object
+          description: Personas que cumplen los filtros, sin contar el de estado.
+          additionalProperties: false
+          required: [total, sending, silent, no_device]
+          properties:
+            total: {type: integer, minimum: 0}
+            sending: {type: integer, minimum: 0}
+            silent: {type: integer, minimum: 0}
+            no_device: {type: integer, minimum: 0}
+        data:
+          type: array
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/EnginePerson'
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+        failed:
+          $ref: '#/components/schemas/EngineFailed'
+    EnginePerson:
+      type: object
+      additionalProperties: false
+      required: [tenant_id, tenant_name, id, display_name, firm, company, site, area, position, state, device, devices, today, last_door_at, hardening]
+      properties:
+        tenant_id: {type: string, format: uuid}
+        tenant_name: {type: string}
+        id: {type: string, format: uuid}
+        display_name: {type: string}
+        firm:
+          $ref: '#/components/schemas/EngineUnit'
+        company:
+          $ref: '#/components/schemas/EngineUnit'
+        site:
+          $ref: '#/components/schemas/EngineUnit'
+        area:
+          $ref: '#/components/schemas/EngineUnit'
+        position:
+          $ref: '#/components/schemas/EngineUnit'
+        state:
+          type: string
+          enum: [sending, silent, no_device]
+          description: sending = su equipo tuvo contacto hoy; silent = tiene equipo y hoy no; no_device = sin equipo activo.
+        device:
+          description: El equipo activo con contacto más reciente.
+          anyOf:
+          - type: object
+            additionalProperties: false
+            required: [id, hostname, agent_version, last_seen_at]
+            properties:
+              id: {type: string, format: uuid}
+              hostname: {type: string}
+              agent_version: {type: string}
+              last_seen_at:
+                anyOf:
+                - type: string
+                  format: date-time
+                - type: 'null'
+          - type: 'null'
+        devices: {type: integer, minimum: 0}
+        today:
+          type: object
+          additionalProperties: false
+          required: [day, reported, active_seconds, productivity_percent]
+          properties:
+            day: {type: string, format: date}
+            reported:
+              type: boolean
+              description: Llegó algo del equipo hoy; con false no hay ceros, hay «sin datos».
+            active_seconds:
+              anyOf:
+              - type: integer
+                minimum: 0
+              - type: 'null'
+            productivity_percent:
+              anyOf:
+              - type: number
+              - type: 'null'
+        last_door_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+        hardening:
+          anyOf:
+          - type: object
+            additionalProperties: false
+            required: [state, last_step]
+            properties:
+              state: {type: string, enum: [none, pending, hardened, recovery_required, panel_wait]}
+              last_step:
+                anyOf:
+                - type: integer
+                - type: 'null'
+          - type: 'null'
     SupervisorOverview:
       type: object
       additionalProperties: false
