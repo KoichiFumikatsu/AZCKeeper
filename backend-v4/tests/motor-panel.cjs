@@ -15,11 +15,11 @@ const hoy = dia(0), ahora = new Date().toISOString(), hace = min => new Date(Dat
 const MALO = '<img src=x onerror="window.atacado=1">';
 const u = (n, name) => ({ id: id(n), name });
 const gente = (n, x = {}) => ({ tenant_id: A, tenant_name: 'Grupo Uno', id: id(n), display_name: `Persona ${n}`, firm: u(301, 'Firma Alfa'), company: u(500, 'Empresa interna'), site: u(501, 'Sede Norte'), area: u(502, 'Jurídica'), position: u(503, 'Abogada'),
-  state: 'sending', device: { id: DEV, hostname: `PC-${n}`, agent_version: '4.0.30', last_seen_at: hace(2) }, devices: 1, today: { day: hoy, reported: true, active_seconds: 11520, productivity_percent: 69.81 }, last_door_at: null, hardening: { state: 'none', last_step: 0 }, ...x });
+  state: 'sending', device: { id: DEV, hostname: `PC-${n}`, agent_version: '4.0.30', last_seen_at: hace(2) }, devices: 1, today: { day: hoy, reported: true, active_seconds: 11520, productivity_percent: 69.81 }, after_hours: { day: dia(-1), seconds: 600, marked: false }, last_door_at: null, hardening: { state: 'none', last_step: 0 }, ...x });
 const P1 = gente(1, { display_name: `Ana ${MALO}`, last_door_at: hace(120), hardening: { state: 'hardened', last_step: 7 } });
-const P2 = gente(2, { state: 'silent', device: { id: DEV, hostname: 'PC-2', agent_version: '4.0.28', last_seen_at: hace(6000) }, today: { day: hoy, reported: false, active_seconds: null, productivity_percent: null } });
+const P2 = gente(2, { after_hours: { day: dia(-1), seconds: 7200, marked: true }, state: 'silent', device: { id: DEV, hostname: 'PC-2', agent_version: '4.0.28', last_seen_at: hace(6000) }, today: { day: hoy, reported: false, active_seconds: null, productivity_percent: null } });
 const P3 = gente(3, { state: 'no_device', device: null, devices: 0, hardening: null, position: null, today: { day: hoy, reported: false, active_seconds: null, productivity_percent: null } });
-const P4 = gente(4, { tenant_id: B, tenant_name: 'Empresa Dos', firm: null, company: null });
+const P4 = gente(4, { after_hours: { day: dia(-1), seconds: 4800, marked: true }, tenant_id: B, tenant_name: 'Empresa Dos', firm: null, company: null });
 const TODOS = [P2, P3, P1, P4];
 const D = (day, x = {}) => ({ day, reported: true, active_seconds: 15000, idle_seconds: 1200, locked_seconds: null, call_seconds: 600, productive_seconds: 12000, window_active_seconds: 15000, unclassified_seconds: 150, unclassified_percent: 1, productivity_percent: 41.67, focus_score: 50, distraction_percent: 50,
   first_activity: `${day}T12:56:00Z`, last_activity: `${day}T21:10:00Z`, late_seconds: 1260, status: 'tarde', non_working_reason: null, expected_seconds: 28800, workday_expected_seconds: 28800, workday_productive_seconds: 12000, workday_neutral_seconds: 2400, after_hours_active_seconds: 0, ...x });
@@ -60,9 +60,10 @@ const ordenes = { data: [{ id: id(800), type: 'restart', status: 'succeeded', cr
       if (p === '/engine/companies') return json({ generated_at: ahora, failed: [], data: [{ id: A, name: 'Grupo Uno', timezone: 'America/Bogota', today: hoy, people: 220, devices: 188, people_with_device: 179, sending_today: 158, companies: 5, firms: [{ id: F1, name: 'Firma Alfa' }, { id: F2, name: 'Firma Beta' }] }, { id: B, name: 'Empresa Dos', timezone: 'America/Bogota', today: hoy, people: 2, devices: 0, people_with_device: 0, sending_today: 0, companies: 0, firms: [] }] });
       if (p === '/engine/people') {
         let l = TODOS.filter(x => (!q.get('tenant_id') || x.tenant_id === q.get('tenant_id')) && (!q.get('user_id') || x.id === q.get('user_id')) && (!q.get('q') || x.display_name.toLowerCase().includes(q.get('q').toLowerCase())));
-        const counts = { total: l.length, sending: l.filter(x => x.state === 'sending').length, silent: l.filter(x => x.state === 'silent').length, no_device: l.filter(x => x.state === 'no_device').length };
+        const counts = { total: l.length, sending: l.filter(x => x.state === 'sending').length, silent: l.filter(x => x.state === 'silent').length, no_device: l.filter(x => x.state === 'no_device').length, after_hours: l.filter(x => x.after_hours.marked).length };
+        if (q.get('after_hours') === 'true') l = l.filter(x => x.after_hours.marked);
         if (q.get('state')) l = l.filter(x => x.state === q.get('state'));
-        const todo = !q.get('user_id') && !q.get('q') && !q.get('state') && !q.get('tenant_id'), otra = q.get('cursor') === 'sigue';
+        const todo = !q.get('user_id') && !q.get('q') && !q.get('state') && !q.get('after_hours') && !q.get('tenant_id'), otra = q.get('cursor') === 'sigue';
         return json({ generated_at: ahora, counts, data: todo ? (otra ? l.slice(3) : l.slice(0, 3)) : l, next_cursor: todo && !otra ? 'sigue' : null, failed: estado.failed });
       }
       if (p === '/dashboard') { estado.dash++; const laborable = estado.dash >= 3; return json({ person_days_expected: laborable ? 219 : 0, person_days_reported: laborable ? 163 : 0, no_data_percent: laborable ? 25.57 : null, productivity_percent: laborable ? 69.84 : null }); }
@@ -127,7 +128,10 @@ const ordenes = { data: [{ id: id(800), type: 'restart', status: 'succeeded', cr
       ok(await page.locator('#q').inputValue() === '', 'quitar filtros');
       await page.getByRole('button', { name: /Sin equipo/ }).click(); await page.waitForFunction(() => document.querySelectorAll('.equipos li').length === 1);
       ok(await page.evaluate(() => document.activeElement.dataset.estado === 'no_device' && document.activeElement.getAttribute('aria-pressed') === 'true'), 'el filtro conserva el foco');
-      await page.getByRole('button', { name: /Todas/ }).click();
+      await page.getByRole('button', { name: /Fuera de horario ayer/ }).click(); await page.waitForFunction(() => document.querySelectorAll('.equipos li').length === 2);
+      { const l = await page.locator('#lista').innerText(); ok(/Ayer, 1 h 20 min fuera de horario/.test(l) && /Ayer, 2 h 00 min fuera de horario/.test(l) && /Revisar el equipo/.test(l) && estado.llamadas.some(x => x.q.after_hours === 'true' && !x.q.state), 'fuera de horario ayer: su filtro y su aviso, sin quitar lo demás por revisar'); }
+      ok(await page.evaluate(() => document.activeElement.dataset.estado === 'after_hours' && document.activeElement.getAttribute('aria-pressed') === 'true'), 'y conserva el foco');
+      await page.getByRole('button', { name: /Todas/ }).click(); await page.getByText('PC-1, agente 4.0.30').waitFor(); ok(!/10 min fuera de horario/.test(await page.locator('#lista').innerText()), 'menos de una hora no se marca');
       await page.locator('#empresa').selectOption(A); await page.getByRole('heading', { level: 1, name: 'Grupo Uno' }).waitFor(); await page.locator('#firma').selectOption(F2); await page.waitForTimeout(150);
       ok(estado.llamadas.some(x => x.q.firm_id === F2 && x.q.tenant_id === A), 'firma y empresa van en la consulta');
       await page.locator('#empresa').selectOption(B); await page.waitForTimeout(150);
