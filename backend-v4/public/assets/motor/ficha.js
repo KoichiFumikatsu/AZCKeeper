@@ -5,6 +5,7 @@ import { html, pintar, cargando, error, hm, pct, num, plano, cuando, hora, hace,
 import * as datos from '/assets/motor/datos.js';
 import * as t from '/assets/motor/textos.js';
 import { ESTADO } from '/assets/motor/personas.js';
+import { inventario } from '/assets/motor/inventario.js';
 
 const PERIODOS = { hoy: ['Hoy', 0, 1], ayer: ['Ayer', -1, 1], semana: ['Últimos 7 días', -6, 7] };
 const SECCIONES = [['s-dias', 'Actividad'], ['s-pct', 'Porcentajes'], ['s-apps', 'Ventanas'], ['s-alc', 'Alcance'], ['s-ent', 'Entrega'], ['s-equipo', 'Equipo'], ['s-prot', 'Protección'], ['s-pres', 'Datos de la persona'], ['s-hist', 'Historial'], ['s-diag', 'Diagnóstico']];
@@ -170,11 +171,9 @@ export function abrir(main, { empresa, persona }, { empresaDe, titulo }) {
   }
   const pintarDatos = () => html`${fuente('AZC One y el panel')}<dl class="hechos">${hecho('Última entrada por puerta', p.last_door_at ? en(p.last_door_at) : 'No registra')}${hecho('Contrato', t.CONTRATO[alcance.employment_status] || alcance.employment_status)}${hecho('Cargo', p.position?.name)}${hecho('Área', p.area?.name)}${hecho('Sede', p.site?.name)}${hecho('Empresa', p.tenant_name)}${hecho('Firma', p.firm?.name)}${hecho('Empresa interna', p.company?.name)}${hecho('Jefe', alcance.boss?.name)}${hecho('Horario', alcance.schedule?.name)}${hecho('Plan', alcance.plan?.name)}${hecho('Monitoreo', t.MONITOREO[alcance.monitoring])}</dl>`;
   const leerEntrega = () => seccion('s-ent', () => datos.entrega(empresa, persona), r => html`${fuente('rutas de /portal/v1')}${tabla('Entrega al Portal', '', ['Dato', 'Ruta', 'Entrega', 'Detalle'], r.data.map(x => html`<tr><th scope="row">${t.dato(x.code)}</th><td>${x.route ? html`<code>${x.route}</code>` : html`<span class="tenue">Sin ruta</span>`}</td><td>${mini(t.ENTREGA[x.state][0], t.ENTREGA[x.state][1])}</td><td>${t.detalleEntrega(x)}${x.at ? html`<small>Último: ${en(x.at)}</small>` : ''}</td></tr>`))}`);
-  const gb = n => n === null || n === undefined ? null : `${num(Math.round(n / 1073741824))} GB`;
-  const K3 = k => !k ? null : k.running ? 'Corriendo' : k.installed ? 'Instalado, no corre' : k.installed === false ? 'No está' : null;
   function leerEquipo() {
     if (!p.device) { pintar($('#s-equipo .cuerpo'), html`<p class="nada">Esta persona no tiene ningún equipo en Keeper, así que no hay actividad que medir.</p>`); return; }
-    seccion('s-equipo', () => datos.equipo(empresa, p.device.id), d => html`${fuente('inventario del agente (Windows y BIOS)')}<dl class="hechos">${hecho('Equipo', d.hostname)}${hecho('Código de activo', d.asset_code)}${hecho('Windows', d.os_edition)}${hecho('Procesador', d.cpu)}${hecho('Memoria', gb(d.ram_bytes))}${hecho('Disco', gb(d.disk_bytes))}${hecho('Versión del agente', d.agent_version)}${hecho('Último contacto', hace(d.last_seen_at))}${hecho('Reglas aplicadas', d.policy_version === null ? null : `Versión ${d.policy_version}`)}${hecho('Keeper 3', K3(d.legacy_k3))}${hecho('Smart App Control', { off: 'Apagado', on: 'Encendido', evaluation: 'En evaluación', unknown: null }[d.smart_app_control] ?? null)}</dl>${p.devices > 1 ? html`<p class="nota">Tiene ${num(p.devices)} equipos activos. Este es el de contacto más reciente.</p>` : ''}`);
+    seccion('s-equipo', () => datos.equipo(empresa, p.device.id), d => html`${inventario(d)}<p class="nota"><a href="#/e/${empresa}/${p.device.id}">Ficha del equipo</a>: quién lo ha tenido, su registro y reasignarlo.</p>${p.devices > 1 ? html`<p class="nota">Tiene ${num(p.devices)} equipos activos. Este es el de contacto más reciente.</p>` : ''}`);
   }
   async function leerProteccion() {
     if (!p.device) { pintar($('#s-prot .cuerpo'), html`<p class="nada">Sin equipo no hay controles que reportar.</p>`); return; }

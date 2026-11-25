@@ -192,3 +192,9 @@ header .empresa+.empresa{margin-left:0}header .empresa[hidden]{display:none}
 .pista .jornada{position:absolute;top:0;bottom:0;background:var(--p50);border-inline:2px solid var(--p200)}.leyenda .jornada::before{background:var(--p50);border-inline:2px solid var(--p200);box-sizing:border-box}
 .tabla table.dias{min-width:1140px}
 .ayuda+#equipos{margin-top:12px}
+/* Equipos: decisión dentro de la tabla, textos a lo ancho del formulario y casilla en línea. */
+.forma .par{grid-column:1/-1}.forma .ancho,.guardar .ancho{grid-column:1/-1;flex:1 1 100%;margin:0}.forma .ancho:empty,.guardar .ancho:empty,.guardar .tenue:empty{display:none}.forma [role=alert],.guardar [role=alert]{color:var(--rojo);font-weight:600}
+.forma select{font:inherit;min-height:42px;padding:6px 10px;border:1px solid var(--control);border-radius:8px;background:#fff;color:var(--ink);width:100%;min-width:0}.forma label.linea{display:flex;gap:8px;align-items:center;grid-column:1/-1;min-height:44px}.forma label.linea[hidden]{display:none}.forma label.linea input{width:18px;height:18px;min-height:0;accent-color:var(--p700)}
+.forma [aria-invalid=true]{border-color:var(--rojo);outline:1px solid var(--rojo)}tr[data-decide]>td{padding-top:0;border-top:0}tr[data-decide] .forma,tr[data-decide] .guardar{margin-top:0}
+@media(max-width:720px){.tabla table.pila{min-width:0}.pila,.pila tbody,.pila tr,.pila tbody th,.pila td{display:block}.pila thead{position:absolute;left:-9999px}.pila tbody tr{padding:12px 16px}.pila tbody tr+tr>*{border-top:0}.pila tbody tr+tr{border-top:1px solid var(--line)}.pila tbody tr[data-decide]{border-top:0;padding-top:0}.pila tbody th,.pila td{padding:3px 0}.pila td[data-col]::before{content:attr(data-col) ": ";color:var(--muted);font-weight:400}}
+@media(min-width:1000px){#aprobar .par{flex-wrap:nowrap}}#s-registro .origenes{margin-bottom:12px}#confirmar:empty{display:none}

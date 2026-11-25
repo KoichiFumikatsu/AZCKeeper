@@ -42,6 +42,18 @@ const modulos = [mod('web', 'Bloqueo web'), mod('instalacion', 'Instalación de 
   mod('ubicacion', 'Ubicación del equipo', { state: 'off', failures: [{ code: 'codigo_que_no_existe', step: 0, warn: true, amount: 2 }] }), mod('sitios', 'Sitios web', { origin: 'server', per_device: false, with_data: 160, expected: null, failures: [{ code: 'unknown_pages', step: 3, warn: true, amount: 42 }] })];
 const pieza = (n, x = {}) => ({ tenant_id: A, device_id: id(900 + n), hostname: `PC-${n}`, user: { id: P1.id, name: `Equipo de ${MALO}` }, state: 'ok', reason: 'audit_not_blocking', amount: null, last_data_at: hace(30), ...x });
 const diagnostico = { user_id: P1.id, device_id: DEV, calculated_at: hace(4), stale: false, data: [{ code: 'sesion', name: 'Sesión del usuario', state: 'failing', reason: 'session_capture_lost', amount: 19, last_data_at: hace(10) }, { code: 'endurecimiento', name: 'Endurecimiento', state: 'ok', reason: 'done', amount: 7, last_data_at: null }, { code: 'llamadas', name: 'Llamadas', state: 'ok', reason: 'today', amount: 1800, last_data_at: hace(3) }, { code: 'x', name: 'Otro', state: 'missing', reason: 'codigo_raro', amount: null, last_data_at: null }] };
+// Fase 3: equipos.
+const eqp = (n, x = {}) => ({ tenant_id: A, tenant_name: 'Grupo Uno', id: id(900 + n), hostname: `PC-${n}`, asset_code: null, agent_version: '4.0.30', last_seen_at: hace(2), state: 'online', user: u(n, `Persona ${n}`), firm: u(301, 'Firma Alfa'), site: u(501, 'Sede Norte'),
+  release_ring: 'stable', release_pause_reason: null, lost_at: null, lost_reason: null, location_on: false, failures: [], ...x });
+const falla = (module, name, reason, common = false, amount = null) => ({ module, name, reason, amount, common });
+const EQUIPOS = [eqp(1, { user: u(1, `Ana ${MALO}`), lost_at: hace(500), lost_reason: `Taxi ${MALO}`, asset_code: 'ACT_0077' }), eqp(2, { state: 'silent', last_seen_at: hace(20000), agent_version: '4.0.28' }),
+  eqp(3, { failures: [falla('instalacion', 'Instalación de programas', 'InvalidOperationException'), falla('actualizaciones', 'Actualizaciones', 'release_rolled_back'), falla('usb', 'Memorias USB', 'codigo_que_no_existe'), falla('actividad', 'Actividad', 'capture_gap', true, 84)] }),
+  eqp(4, { tenant_id: B, tenant_name: 'Empresa Dos', firm: null, site: null, state: 'recent', last_seen_at: hace(400), location_on: true, release_ring: 'pausado', release_pause_reason: 'Prueba' })];
+const sol = (n, x = {}) => ({ tenant_id: A, tenant_name: 'Grupo Uno', same_device: null, recovers: false, id: id(1000 + n), status: 'pending', hostname: `NUEVO-${n}`, serial_number: `SN-${n}`, agent_version: '4.0.28', claimed_document: null, match_kind: 'none', alert: null, user_id: null, user_name: null, suggested_user_id: null, suggested_user_name: null, asset_code: null, restart_with_notice: false, device_id: null, created_at: hace(28800), last_seen_at: hace(4), decided_at: null, ...x });
+const SOLICITUDES = [sol(1, { alert: 'serial_already_enrolled', recovers: true, suggested_user_id: id(1), suggested_user_name: `Ana ${MALO}`, same_device: { id: id(901), hostname: 'PC-1', user: u(1, `Ana ${MALO}`), last_seen_at: hace(30000) } }),
+  sol(2, { tenant_id: B, tenant_name: 'Empresa Dos', alert: 'document_not_found', claimed_document: '9988776655' }), sol(3, { alert: 'serial_already_enrolled', suggested_user_id: id(2), suggested_user_name: 'Persona 2', same_device: { id: id(903), hostname: 'PC-3', user: u(3, 'Persona 3'), last_seen_at: null } }), sol(4, { alert: 'alerta_nueva' })];
+const asignaciones = { device_id: id(901), data: [{ user: u(1, `Ana ${MALO}`), starts_at: hace(9000), ends_at: null, reason: 'Cambio de puesto', origin: 'panel' }, { user: null, starts_at: hace(90000), ends_at: hace(9000), reason: 'enrollment', origin: 'enrollment' }] };
+const linea = (n, level, code = 'sync_ok') => ({ device_id: id(901), event_id: id(1100 + n), hostname: 'PC-1', at: hace(n), level, code, component: n % 2 ? 'ActivityTracker' : 'ComponenteNuevo', error_code: null });
 const ordenes = { data: [{ id: id(800), type: 'restart', status: 'succeeded', created_at: hace(3000) }], next_cursor: null, generated_at: ahora, data_through: ahora };
 
 (async () => {
@@ -52,6 +64,7 @@ const ordenes = { data: [{ id: id(800), type: 'restart', status: 'succeeded', cr
   try {
     for (let i = 0; i < 50; i++) { try { await fetch(`${BASE}/login.php`); break; } catch { await new Promise(r => setTimeout(r, 100)); } }
     const estado = { calculado: hace(4), atrasado: false, diag: null, caida: '', failed: [], llamadas: [], seg: seguridad, dash: 0, actividad: null };
+    const eq3 = { solicitudes: [...SOLICITUDES], pendientes: true, escribe: null, version: 5, lost: null };
     const responder = async route => {
       const url = new URL(route.request().url()), p = url.pathname.slice(3), q = url.searchParams, tenant = route.request().headers()['x-tenant-id'];
       estado.llamadas.push({ p, q: Object.fromEntries(q), tenant });
@@ -66,6 +79,27 @@ const ordenes = { data: [{ id: id(800), type: 'restart', status: 'succeeded', cr
         const todo = !q.get('user_id') && !q.get('q') && !q.get('state') && !q.get('after_hours') && !q.get('tenant_id'), otra = q.get('cursor') === 'sigue';
         return json({ generated_at: ahora, counts, data: todo ? (otra ? l.slice(3) : l.slice(0, 3)) : l, next_cursor: todo && !otra ? 'sigue' : null, failed: estado.failed });
       }
+      const metodo = route.request().method(), cuerpo = route.request().postDataJSON?.() ?? null;
+      if (metodo !== 'GET') {
+        estado.llamadas.at(-1).metodo = metodo; Object.assign(estado.llamadas.at(-1), { cuerpo, match: route.request().headers()['if-match'], llave: route.request().headers()['idempotency-key'] });
+        if (eq3.escribe) { const x = eq3.escribe; return json({ code: 'x', title: 'x', status: x.status, detail: x.detail }, x.status); }
+        await new Promise(r => setTimeout(r, 120));
+        const s = /^\/enrollments\/requests\/([0-9a-f-]+)\/(approve|reject)$/.exec(p);
+        if (s) { eq3.solicitudes = eq3.solicitudes.filter(x => x.id !== s[1]); return json({ id: s[1], status: s[2] === 'approve' ? 'approved' : 'rejected' }); }
+        if (/\/assignment$/.test(p)) { eq3.version++; return json(equipo); }
+        if (/\/lost$/.test(p)) { eq3.lost = cuerpo.lost ? ahora : null; return json({ lost_at: eq3.lost, lost_reason: cuerpo.reason }); }
+      }
+      if (p === '/engine/devices') {
+        let l = EQUIPOS.filter(x => (!q.get('tenant_id') || x.tenant_id === q.get('tenant_id')) && (!q.get('device_id') || x.id === q.get('device_id')) && (!q.get('q') || x.hostname.toLowerCase().includes(q.get('q').toLowerCase())));
+        if (eq3.lost !== null) l = l.map(x => x.id === id(903) ? { ...x, lost_at: eq3.lost, lost_reason: 'Robo' } : x);
+        const f = q.get('filter'); if (f) l = l.filter(x => f === 'silent' ? x.state === 'silent' : f === 'lost' ? x.lost_at : f === 'paused' ? x.release_ring === 'pausado' : x.failures.some(z => z.reason === 'release_rolled_back'));
+        const todo = !f && !q.get('q') && !q.get('device_id') && !q.get('tenant_id'), otra = q.get('cursor') === 'sigue';
+        return json({ generated_at: ahora, calculated_at: estado.calculado, silent_days: 7, counts: { total: 188, online: 147, day: 165, silent: 17, rolled_back: 26, lost: 1, paused: 1, pending_requests: eq3.pendientes ? eq3.solicitudes.length : null }, versions: [{ version: '4.0.30', devices: 144 }, { version: '4.0.28', devices: 43 }, { version: '4.0.27', devices: 1 }], data: todo ? (otra ? l.slice(3) : l.slice(0, 3)) : l, next_cursor: todo && !otra ? 'sigue' : null, failed: estado.failed });
+      }
+      if (p === '/engine/enrollment-requests') return json({ generated_at: ahora, counts: { pending: eq3.solicitudes.length, approved: 0, rejected: 0 }, data: eq3.solicitudes.filter(x => !q.get('tenant_id') || x.tenant_id === q.get('tenant_id')), next_cursor: null, failed: [] });
+      if (/\/assignments$/.test(p)) return json(asignaciones);
+      if (p === '/audit/client-logs') { const l = [{ ...linea(2, 'info', 'first_login') }, linea(3, 'warn', 'hardening_waiting_panel_step_0_mode_panel'), { ...linea(5, 'error', 'codigo_que_no_existe'), error_code: 'win32_5' }].filter(x => !q.get('level') || x.level === q.get('level')); return json({ data: q.get('offset') ? [linea(9, 'info')] : l, next_offset: q.get('offset') || q.get('level') ? null : 50 }); }
+      if (/^\/devices\/[0-9a-f-]+$/.test(p) && p !== `/devices/${DEV}`) return json({ ...equipo, id: p.slice(9), hostname: 'PC-3', version: eq3.version });
       if (p === '/dashboard') { estado.dash++; const laborable = estado.dash >= 3; return json({ person_days_expected: laborable ? 219 : 0, person_days_reported: laborable ? 163 : 0, no_data_percent: laborable ? 25.57 : null, productivity_percent: laborable ? 69.84 : null }); }
       if (/\/activity$/.test(p)) return json(estado.actividad || { user_id: P1.id, from: q.get('from'), to: q.get('to'), contact: {}, data: q.get('from') === dia(-6) ? semana : [D(q.get('from'))], totals: totales });
       if (p === '/reports/productivity') return json({ coverage_percent: 56.25 });
@@ -89,7 +123,7 @@ const ordenes = { data: [{ id: id(800), type: 'restart', status: 'succeeded', cr
     const abrir = async (sesion, ancho = 1366) => {
       const ctx = await browser.newContext({ viewport: { width: ancho, height: 900 } }), page = await ctx.newPage(), errores = [];
       page.on('pageerror', e => errores.push(e.message));
-      page.on('console', m => { if (m.type() === 'error' && !/status of 503|status of 404|503 \(|404 \(/.test(m.text())) errores.push(m.text()); });
+      page.on('console', m => { if (m.type() === 'error' && !/status of (404|409|412|503)|(404|409|412|503) \(/.test(m.text())) errores.push(m.text()); });
       if (sesion) await page.addInitScript(s => { sessionStorage.setItem('keeper.presentation.session', JSON.stringify({ tenant_id: s.tenant, is_platform_admin: s.plataforma, expires_at: '2099-01-01T00:00:00Z' })); sessionStorage.setItem('keeper.admin.csrf', 'x'); }, sesion);
       await page.route('**/v1/**', responder);
       return { ctx, page, errores };
@@ -105,6 +139,94 @@ const ordenes = { data: [{ id: id(800), type: 'restart', status: 'succeeded', cr
     { const { ctx, page } = await abrir(null); await page.goto(`${BASE}/motor/`); await page.waitForURL('**/login.php*'); ok(true, 'sin sesión'); await ctx.close(); }
     { const { ctx, page, errores } = await abrir({ tenant: A, plataforma: false }); estado.llamadas = []; await page.goto(`${BASE}/motor/`); await page.getByRole('heading', { name: 'Tu cuenta todavía usa el panel actual' }).waitFor(); ok(!estado.llamadas.length && !errores.length, 'cuenta de cliente: ninguna llamada'); await ctx.close(); }
     { const r = await fetch(`${BASE}/motor`, { redirect: 'manual' }); ok(r.status === 308 && r.headers.get('location') === '/motor/', '/motor lleva a /motor/'); const csp = (await fetch(`${BASE}/motor/`)).headers.get('content-security-policy'); ok(/style-src 'self';/.test(csp) && /frame-ancestors 'none'/.test(csp) && !/unsafe/.test(csp), 'política de seguridad'); }
+
+    // Equipos.
+    const cierra = () => { eq3.solicitudes = [...SOLICITUDES]; eq3.pendientes = true; eq3.escribe = null; eq3.version = 5; eq3.lost = null; estado.caida = ''; estado.llamadas = []; };
+    const escritas = () => estado.llamadas.filter(x => x.metodo);
+    for (const ancho of [1366, 375]) {
+      cierra(); const { ctx, page, errores } = await abrir({ tenant: null, plataforma: true }, ancho);
+      await page.goto(`${BASE}/motor/#/equipos`); await page.getByRole('heading', { name: '147 de 188 equipos están conectados' }).waitFor(); await page.getByText('NUEVO-1').waitFor();
+      ok(estado.llamadas.filter(x => x.p.startsWith('/engine/')).every(x => !x.tenant) && await page.locator('#nav-equipos').getAttribute('aria-current') === 'page', `equipos ${ancho}: varias empresas, sin X-Tenant-ID`);
+      let m = await page.locator('main').innerText();
+      ok(/165 se conectaron en las últimas 24 horas y 17 llevan 7 días o más sin hacerlo/.test(m) && /144 en 4\.0\.30, 43 en 4\.0\.28 y 1 en 4\.0\.27/.test(m), 'cifras y versiones');
+      ok(/Perdido/.test(m) && /Sin conectar desde/.test(m) && /Instalación de programas, Devuelto de versión y 1 más/.test(m) && !/Actividad,|, Actividad|\bActividad\b/.test(await page.locator('#lista').innerText()), 'qué revisar: lo propio, no lo común');
+      ok(/Es el mismo equipo de la misma persona/.test(m) && /La cédula que escribió no existe en la empresa/.test(m) && /PC-3, de Persona 3/.test(m) && /Sin detalle/.test(m) && !/9988776655/.test(m), 'por aprobar: motivo y qué hacer, sin la cédula');
+      await limpio(page, `equipos ${ancho}`); if (ancho === 1366 || ancho === 375) await page.screenshot({ path: path.join(SHOTS, `equipos-${ancho}.png`), fullPage: true });
+      { const c = await page.locator(`[data-sol="${id(1001)}"] [data-modo=rechazar]`).boundingBox(), v = await page.locator('#lista tbody tr').first().locator('td').last().boundingBox(); ok(c.x >= 0 && c.x + c.width <= ancho && v.x + v.width <= ancho, `sin desplazarse se puede decidir y ver qué revisar (${ancho})`); }
+      await page.getByRole('button', { name: 'Cargar más' }).click(); await page.getByText('PC-4').first().waitFor(); ok(/Apagado o sin red/.test(await page.locator('#lista').innerText()) && /Versión pausada/.test(await page.locator('#lista').innerText()), 'cargar más');
+      // Filtros y búsqueda.
+      for (const [nombre, clave, quien] of [['Sin conectar 7 días', 'silent', 'PC-2'], ['Devueltos de versión', 'rolled_back', 'PC-3'], ['Perdidos', 'lost', 'PC-1'], ['Pausados', 'paused', 'PC-4']]) {
+        await page.getByRole('button', { name: new RegExp(nombre) }).click(); await page.waitForFunction(() => document.querySelectorAll('#lista tbody tr').length === 1);
+        ok((await page.locator('#lista').innerText()).includes(quien) && estado.llamadas.some(x => x.q.filter === clave) && !(await page.locator('#aprobar').innerText()).trim() && await page.evaluate(() => document.activeElement.getAttribute('aria-pressed') === 'true'), `filtro ${clave}, con el foco`);
+      }
+      await page.getByRole('button', { name: /Por aprobar/ }).click(); await page.waitForFunction(() => !document.querySelector('#lista').textContent.trim()); ok(await page.locator('#aprobar tbody tr').count() === 4, 'solo los que esperan');
+      await page.getByRole('button', { name: /Todos/ }).click(); await page.getByText('PC-2').first().waitFor();
+      await page.locator('#q').fill('pc-3'); await page.waitForFunction(() => document.querySelectorAll('#lista tbody tr').length === 1); ok(estado.llamadas.some(x => x.q.q === 'pc-3') && await page.evaluate(() => document.activeElement.id === 'q'), 'búsqueda con el foco');
+      await page.locator('#q').fill('zzz'); await page.getByText('Ningún equipo coincide').waitFor(); await page.getByRole('button', { name: 'Quitar filtros' }).click(); await page.getByText('PC-2').first().waitFor(); ok(await page.locator('#q').inputValue() === '', 'quitar filtros');
+      ok(!errores.length, `equipos ${ancho}: consola limpia ${errores}`); await ctx.close();
+    }
+    { // Aprobar y rechazar.
+      cierra(); const { ctx, page, errores } = await abrir({ tenant: null, plataforma: true });
+      await page.goto(`${BASE}/motor/#/equipos`); await page.getByText('NUEVO-1').waitFor();
+      const fila = n => page.locator(`[data-sol="${id(1000 + n)}"]`), decide = n => page.locator(`[data-decide="${id(1000 + n)}"]`);
+      await fila(1).getByRole('button', { name: 'Aprobar' }).click(); ok(/se recupera y no se crea otro/.test(await decide(1).innerText()) && await page.evaluate(() => document.activeElement.matches('input[name=person]')), 'aprobar abre la decisión con el foco');
+      await fila(3).getByRole('button', { name: 'Aprobar' }).click(); ok(/quedarían dos equipos activos/i.test(await decide(3).innerText()) && await decide(1).count() === 0, 'otra persona con la misma serie: lo avisa');
+      await fila(2).getByRole('button', { name: 'Aprobar' }).click(); ok(/9988776655/.test(await decide(2).innerText()), 'la cédula se ve al decidir');
+      await decide(2).getByRole('button', { name: 'Aprobar el equipo' }).click(); ok(/Escribe la cédula o el correo/.test(await decide(2).innerText()) && !escritas().length && await decide(2).locator('[name=person]').getAttribute('aria-invalid') === 'true', 'sin persona no se envía');
+      eq3.escribe = { status: 404, detail: 'person_not_found' }; await decide(2).locator('[name=person]').fill('123'); await decide(2).getByRole('button', { name: 'Aprobar el equipo' }).click(); await page.getByText('Nadie activo tiene esa cédula o ese correo').waitFor(); ok(await decide(2).locator('[name=person]').inputValue() === '123', 'persona que no existe: se conserva lo escrito');
+      eq3.escribe = null; await decide(2).locator('[name=asset]').fill('ACT_0015'); ok(/ACT-0015 en su próximo reinicio, o antes si marcas la casilla/.test(await decide(2).innerText()) && await decide(2).locator('[name=person]').getAttribute('aria-invalid') === 'true', 'la placa dice cómo se llamará'); await decide(2).locator('[name=person]').fill('1234'); ok(await decide(2).locator('[name=person]').getAttribute('aria-invalid') === 'false', 'al corregir deja de marcarse'); await decide(2).locator('[name=person]').fill('123'); await decide(2).getByLabel(/Reiniciar con aviso/).check(); estado.llamadas = []; await page.screenshot({ path: path.join(SHOTS, 'equipos-decision.png') });
+      await decide(2).getByRole('button', { name: 'Aprobar el equipo' }).dblclick(); await page.getByText('NUEVO-2 aprobado. Falta que el equipo se conecte').waitFor();
+      ok(escritas().length === 1 && escritas()[0].tenant === B && JSON.stringify(escritas()[0].cuerpo) === JSON.stringify({ person: '123', asset_code: 'ACT_0015', restart_with_notice: true }), `una sola vez, con su empresa ${JSON.stringify(escritas())}`);
+      await page.waitForFunction(() => document.querySelectorAll('#aprobar tbody tr').length === 3);
+      estado.llamadas = []; await fila(1).getByRole('button', { name: 'Aprobar' }).click(); await decide(1).locator('[name=person]').press('Enter'); await page.getByText('NUEVO-1 aprobado').waitFor(); ok(escritas()[0].tenant === A && JSON.stringify(escritas()[0].cuerpo) === JSON.stringify({ person: null, asset_code: null }), 'con la sugerida, por teclado');
+      eq3.escribe = { status: 409, detail: undefined }; await fila(3).getByRole('button', { name: 'Aprobar' }).click(); await decide(3).getByRole('button', { name: 'Aprobar el equipo' }).click(); await page.getByText('Otra persona ya decidió').waitFor(); eq3.escribe = null; ok(true, 'ya decidida por otra persona');
+      estado.llamadas = []; await fila(4).getByRole('button', { name: 'Rechazar' }).click(); ok(!escritas().length && /no quedará en Keeper/.test(await decide(4).innerText()), 'rechazar pide confirmar'); await decide(4).getByRole('button', { name: 'Cancelar' }).click(); ok(await decide(4).count() === 0 && await page.evaluate(() => document.activeElement.textContent === 'Rechazar'), 'cancelar devuelve el foco');
+      await fila(4).getByRole('button', { name: 'Rechazar' }).click(); await decide(4).getByRole('button', { name: 'Rechazar el equipo' }).click(); await page.getByText('NUEVO-4 rechazado').waitFor(); ok(escritas().length === 1 && /\/reject$/.test(escritas()[0].p), 'rechazado');
+      await limpio(page, 'decisiones'); ok(!errores.length, `decisiones: consola limpia ${errores}`); await ctx.close();
+    }
+    { // Sin permiso de aprobar, caída y empresa elegida.
+      cierra(); eq3.pendientes = false; const { ctx, page, errores } = await abrir({ tenant: null, plataforma: true });
+      await page.goto(`${BASE}/motor/#/equipos`); await page.getByText('PC-2').first().waitFor(); ok(!await page.getByRole('button', { name: /Por aprobar/ }).count() && !estado.llamadas.some(x => x.p === '/engine/enrollment-requests'), 'sin permiso: no se pide ni se muestra');
+      eq3.pendientes = true; estado.caida = '/engine/devices'; await page.reload(); await page.getByRole('button', { name: 'Volver a intentar' }).first().waitFor(); estado.caida = ''; await page.getByRole('button', { name: 'Volver a intentar' }).first().click(); await page.getByText('PC-2').first().waitFor(); ok(true, 'caída y reintento');
+      estado.llamadas = []; await page.locator('#empresa').selectOption(B); await page.waitForFunction(() => document.querySelectorAll('#lista tbody tr').length === 1); ok(estado.llamadas.some(x => x.p === '/engine/devices' && x.q.tenant_id === B) && estado.llamadas.some(x => x.p === '/engine/enrollment-requests' && x.q.tenant_id === B), 'una empresa');
+      ok(!errores.length, `equipos: consola limpia ${errores}`); await ctx.close();
+    }
+    // Ficha del equipo.
+    for (const ancho of [1366, 375]) {
+      cierra(); const { ctx, page, errores } = await abrir({ tenant: null, plataforma: true }, ancho);
+      await page.goto(`${BASE}/motor/#/e/${A}/${id(903)}`); await page.getByRole('heading', { name: 'PC-3', exact: true }).waitFor(); await page.getByText('Cambio de puesto').waitFor(); await page.getByText('Medición de actividad').first().waitFor();
+      const m = await page.locator('main').innerText(), pedidas = estado.llamadas.filter(x => x.p !== '/engine/companies').map(x => x.p);
+      ok(pedidas.length <= 6 && new Set(pedidas).size === pedidas.length, `6 llamadas o menos: ${pedidas}`);
+      ok(/Lo tiene Persona 3/.test(m) && await page.locator(`main a[href="#/p/${A}/${id(3)}"]`).count() === 1 && /Instalación de programas/.test(m) && /Le pasa a más de la mitad de los equipos/.test(m) && /Sin detalle/.test(m) && await page.locator(`main a[href="#/m/instalacion"]`).count() === 1, 'quién lo tiene y qué falla');
+      ok(/Procesador/.test(m) && /Versión 12/.test(m) && /Reiniciar: hecha/.test(m) && /Fuera de tu alcance/.test(m) && /Inscripción/.test(m), 'datos, órdenes e historia');
+      ok(await page.locator(`main a[href="/equipo.php?id=${id(903)}"]`).count() >= 1, 'las acciones siguen en el panel actual');
+      await limpio(page, `ficha del equipo ${ancho}`); await page.screenshot({ path: path.join(SHOTS, `equipo-${ancho}.png`), fullPage: true });
+      // Registro.
+      ok(/Primer ingreso del día/.test(m) && /Endurecimiento: esperando la orden desde el panel, paso 0/.test(m) && /codigo_que_no_existe/.test(m) && /Error de Windows 5/.test(m), 'registro con texto llano y, si no lo hay, el código');
+      await page.getByRole('button', { name: 'Errores' }).click(); await page.waitForFunction(() => document.querySelectorAll('#s-registro tbody tr').length === 1); ok(estado.llamadas.some(x => x.p === '/audit/client-logs' && x.q.level === 'error' && x.tenant === A), 'registro por nivel');
+      await page.getByRole('button', { name: 'Todo' }).click(); await page.getByRole('button', { name: 'Cargar más' }).click(); await page.waitForFunction(() => document.querySelectorAll('#s-registro tbody tr').length === 4); ok(true, 'cargar más registro');
+      ok(!errores.length, `ficha del equipo ${ancho}: consola limpia ${errores}`); await ctx.close();
+    }
+    { // Reasignar y perdido.
+      cierra(); const { ctx, page, errores } = await abrir({ tenant: null, plataforma: true });
+      await page.goto(`${BASE}/motor/#/e/${A}/${id(903)}`); await page.getByText('Cambio de puesto').waitFor();
+      const s = page.locator('#s-asignar'); await s.getByLabel('Buscar persona').fill('Persona'); await page.waitForFunction(() => document.querySelectorAll('#s-asignar option[value]:not([value=""])').length > 0);
+      ok(estado.llamadas.some(x => x.p === '/engine/people' && x.q.tenant_id === A && x.q.q === 'Persona'), 'busca solo en su empresa');
+      await s.getByLabel('Asignar a').selectOption(id(2)); await s.getByRole('button', { name: 'Asignar equipo' }).click(); ok(!escritas().length, 'sin motivo no se envía');
+      await s.getByLabel(/Motivo/).fill('Cambio de puesto'); await s.getByRole('button', { name: 'Asignar equipo' }).click();
+      await s.screenshot({ path: path.join(SHOTS, 'equipo-asignar.png') }); const aviso = await s.innerText(); ok(/El total de hoy queda a nombre de Persona 3/.test(aviso) && /órdenes pendientes se cancelan/.test(aviso) && /ya tiene un equipo: PC-2/.test(aviso) && !escritas().length, `se lee antes de guardar: ${aviso}`);
+      eq3.escribe = { status: 412 }; await s.getByRole('button', { name: 'Sí, asignar' }).click(); await page.getByText('Otra persona cambió este equipo').waitFor(); eq3.escribe = null; ok(true, 'cambio de otra persona');
+      estado.llamadas = []; await s.getByRole('button', { name: 'Sí, asignar' }).dblclick(); await page.getByText('El equipo entra solo en su próximo envío').waitFor(); const w = escritas();
+      ok(w.length === 1 && w[0].tenant === A && w[0].match === '"5"' && /^[0-9a-f-]{36}$/.test(w[0].llave) && JSON.stringify(w[0].cuerpo) === JSON.stringify({ user_id: id(2), reason: 'Cambio de puesto' }) && estado.llamadas.filter(x => /assignments$/.test(x.p)).length === 1, `asignado una vez y se lee de nuevo ${JSON.stringify(w)}`);
+      const x = page.locator('#s-perdido'); ok(/La ubicación de este equipo está apagada/.test(await x.innerText()), 'perdido sin ubicación: lo dice');
+      await x.getByLabel('Qué pasó').fill('Robo'); await x.getByLabel(/Escribe PERDIDO/).fill('perdida'); estado.llamadas = []; await x.getByRole('button', { name: 'Marcar como perdido' }).click(); ok(!escritas().length && /Escribe PERDIDO/.test(await x.innerText()), 'sin la palabra no se envía');
+      await x.getByLabel(/Escribe PERDIDO/).fill('PERDIDO'); await x.getByRole('button', { name: 'Marcar como perdido' }).click(); await page.getByRole('button', { name: 'Cerrar el caso' }).waitFor(); ok(JSON.stringify(escritas()[0].cuerpo) === JSON.stringify({ lost: true, reason: 'Robo', confirmation: 'PERDIDO' }) && escritas()[0].tenant === A, 'perdido');
+      await page.locator('#s-perdido').getByLabel(/Escribe CERRAR/).fill('CERRAR'); await page.getByRole('button', { name: 'Cerrar el caso' }).click(); await page.getByRole('button', { name: 'Marcar como perdido' }).waitFor(); ok(escritas()[1].cuerpo.lost === false && escritas()[1].cuerpo.confirmation === 'CERRAR', 'caso cerrado');
+      await page.goto(`${BASE}/motor/#/e/${B}/${id(904)}`); await page.getByRole('heading', { name: 'PC-4', exact: true }).waitFor(); ok(/a toda hora, también fuera del horario/.test(await page.locator('#s-perdido').innerText()), 'perdido con ubicación: lo dice');
+      estado.caida = '/assignments'; await page.goto(`${BASE}/motor/#/e/${A}/${id(901)}`); await page.locator('#s-historia').getByRole('button', { name: 'Volver a intentar' }).waitFor(); ok(/Taxi <img src=x/.test(await page.locator('main').innerText()) && /Datos del equipo/.test(await page.locator('main').innerText()), 'una sección falla y las demás se ven'); estado.caida = ''; await page.locator('#s-historia').getByRole('button', { name: 'Volver a intentar' }).click(); await page.getByText('Cambio de puesto').waitFor();
+      await page.goto(`${BASE}/motor/#/e/${A}/${id(999)}`); await page.getByText('No encontramos este equipo').waitFor(); ok(true, 'equipo que no existe');
+      await limpio(page, 'ficha del equipo, escrituras'); ok(!errores.length, `escrituras: consola limpia ${errores}`); await ctx.close();
+    }
 
     // Personas.
     for (const ancho of [1366, 375]) {
