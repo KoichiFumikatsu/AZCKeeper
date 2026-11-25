@@ -102,8 +102,16 @@ final class EngineHealthWorker
         $failures = $extra;
         foreach ($fails as $code => $n) { $failures[] = self::failure($def, (string) $code, $n); }
         foreach ($warns as $code => $n) { $failures[] = self::failure($def, (string) $code, $n, true); }
+        // Nadie reporta: falla, no es que este apagado. Con cualquier otro motivo (sin la orden, apagado por regla, agente que no
+        // lo trae, todavia sin dato de hoy) queda apagado y dice el motivo mas repetido.
+        $silent = $devices !== [] && $count['missing'] === count($devices) && !array_filter($devices, static fn (array $d): bool => !in_array($d[1], ['no_report', 'unknown'], true));
+        if ($silent) { $failures[] = self::failure($def, 'no_report', $count['missing']); }
         $bad = array_filter($failures, static fn (array $f): bool => !$f['warn']);
         $state = $bad !== [] ? 'failing' : ($count['ok'] > 0 ? 'ok' : 'off');
+        if ($state === 'off') {
+            $why = []; foreach ($devices as [$s, $reason]) { if ($s === 'off' || $s === 'missing') { $why[$reason] = ($why[$reason] ?? 0) + 1; } }
+            arsort($why); if ($why !== []) { array_unshift($failures, self::failure($def, (string) array_key_first($why), reset($why), true)); }
+        }
         return self::module($def, $state, $failures, $last, $facts + ['devices' => $count], count($devices) - $count['missing'], $expected ?? count($devices));
     }
 
@@ -140,7 +148,7 @@ final class EngineHealthWorker
         $rows = $this->rows($def, $f);
         $runs = (int) $this->db->one('SELECT COUNT(*) n FROM power_schedule_runs WHERE tenant_id=? AND occurrence_at>=?', [$f['tenant'], $f['month_ago']])['n'];
         $h = self::summary($def, $rows, ['runs_30d' => $runs]);
-        if ($h['state'] === 'ok' && $runs === 0) { $h = self::module($def, 'off', $h['failures'], $h['last_data_at'], $h['facts'], $h['with_data'], $h['expected']); }
+        if ($h['state'] === 'ok' && $runs === 0) { $h = self::module($def, 'off', [...$h['failures'], self::failure($def, 'no_runs', null, true)], $h['last_data_at'], $h['facts'], $h['with_data'], $h['expected']); }
         return [$h, $rows];
     }
 
@@ -233,25 +241,27 @@ final class EngineHealthWorker
             if (!isset($with[$s['user_id']]) && $s['first_activity_at'] !== null && $s['first_activity_at'] < $f['two_hours']) { $without[$s['user_id']] = true; }
         }
         $fails = $without === [] ? [] : [self::failure($def, 'no_windows', count($without))];
-        return [self::module($def, $fails !== [] ? 'failing' : ($with === [] ? 'off' : 'ok'), $fails, $with === [] ? null : max($with), [], count($with), count($expected)), null];
+        if ($with === [] && $fails === []) { $fails[] = self::failure($def, 'no_data_today', null, true); }
+        return [self::module($def, $without !== [] ? 'failing' : ($with === [] ? 'off' : 'ok'), $fails, $with === [] ? null : max($with), [], count($with), count($expected + $with)), null];
     }
     private function sites(array $def, array $f): array
     {
         $s = $this->db->one("SELECT COALESCE(SUM(active_seconds),0) total,COALESCE(SUM(IF(app_key=?,active_seconds,0)),0) unknown,COUNT(DISTINCT user_id) people FROM app_usage_daily WHERE tenant_id=? AND day=UTC_DATE() AND app_key LIKE 'site:%'", ['site:' . Ingest::UNKNOWN_SITE, $f['tenant']]);
         $share = (int) $s['total'] > 0 ? (int) round(100 * $s['unknown'] / $s['total']) : 0;
-        return [self::module($def, (int) $s['total'] > 0 ? 'ok' : 'off', $share > 0 ? [self::failure($def, 'unknown_pages', $share, true)] : [], null, [], (int) $s['people'], null), null];
+        return [self::module($def, (int) $s['total'] > 0 ? 'ok' : 'off', $share > 0 ? [self::failure($def, 'unknown_pages', $share, true)] : ((int) $s['total'] > 0 ? [] : [self::failure($def, 'no_data_today', null, true)]), null, [], (int) $s['people'], null), null];
     }
     private function classes(array $def, array $f): array
     {
         $s = $this->db->one("SELECT COALESCE(SUM(active_seconds),0) total,COALESCE(SUM(IF(category='unclassified',active_seconds,0)),0) loose,MAX(last_activity) last_at FROM episode_daily WHERE tenant_id=? AND day=?", [$f['tenant'], $f['today']]);
         $share = (int) $s['total'] > 0 ? (int) round(100 * $s['loose'] / $s['total']) : 0;
-        return [self::module($def, (int) $s['total'] > 0 ? 'ok' : 'off', $share > 0 ? [self::failure($def, 'unclassified', $share, true)] : [], $s['last_at']), null];
+        return [self::module($def, (int) $s['total'] > 0 ? 'ok' : 'off', $share > 0 ? [self::failure($def, 'unclassified', $share, true)] : ((int) $s['total'] > 0 ? [] : [self::failure($def, 'no_data_today', null, true)]), $s['last_at']), null];
     }
     private function commands(array $def, array $f): array
     {
         $by = array_map('intval', array_column($this->db->run('SELECT status,COUNT(*) n FROM device_command WHERE tenant_id=? AND created_at>=? GROUP BY status', [$f['tenant'], $f['month_ago']])->fetchAll(), 'n', 'status'));
         $fails = [];
         foreach (['failed', 'expired'] as $s) { if (($by[$s] ?? 0) > 0) { $fails[] = self::failure($def, "command_$s", $by[$s]); } }
+        if ($by === []) { $fails[] = self::failure($def, 'no_orders', null, true); }
         $last = $this->db->one('SELECT MAX(created_at) v FROM device_command WHERE tenant_id=? AND created_at>=?', [$f['tenant'], $f['month_ago']])['v'];
         return [self::module($def, $by === [] ? 'off' : ($fails === [] ? 'ok' : 'failing'), $fails, $last, $by), null];
     }
@@ -269,7 +279,7 @@ final class EngineHealthWorker
     {
         $job = array_column(CronRun::health($this->db), null, 'job')['productivity']; $last = $job['last_success_at'] === null ? null : Util::sqlTime($job['last_success_at']);
         $bad = in_array($job['status'], ['failed', 'stale', 'never'], true) ? [self::failure($def, 'cron_' . $job['status'], null)] : [];
-        return [self::module($def, $job['status'] === 'never' ? 'off' : ($bad === [] ? 'ok' : 'failing'), $bad, $last), null];
+        return [self::module($def, $bad === [] ? 'ok' : 'failing', $bad, $last), null];
     }
     /** Ultima vuelta real (no simulada) de las fuentes de la empresa; null si nunca hubo. */
     private function sync(array $f): ?array { return $this->db->one("SELECT status,started_at FROM sync_runs WHERE tenant_id=? AND simulate=FALSE AND status<>'running' ORDER BY started_at DESC LIMIT 1", [$f['tenant']]) ?: null; }
@@ -292,6 +302,7 @@ final class EngineHealthWorker
         $by = array_map('intval', array_column($this->db->run('SELECT alert_type,COUNT(*) n FROM dual_job_alerts WHERE tenant_id=? AND reviewed=FALSE GROUP BY alert_type ORDER BY alert_type', [$f['tenant']])->fetchAll(), 'n', 'alert_type'));
         $list = (bool) $this->db->one('SELECT 1 x FROM suspicious_apps WHERE tenant_id=? AND active=TRUE LIMIT 1', [$f['tenant']]); $fails = [];
         if ($by !== []) { $fails[] = self::failure($def, 'unreviewed', array_sum($by)); if (!$list) { $fails[] = ['step' => 3] + self::failure($def, 'empty_list', null, true); } }
+        if ($by === []) { $fails[] = self::failure($def, 'no_alerts', null, true); }
         return [self::module($def, $by === [] ? 'off' : 'failing', $fails, null, $by), null];
     }
     /** Dibujado en el prototipo, todavia sin dato: no existe. */

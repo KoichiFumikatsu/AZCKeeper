@@ -40,6 +40,17 @@ function engineHealthTests(Database $db): void
     $d = fn (string $code, string $k): array => (function () use ($db, $t, $dev, $code, $k): array { $r = $db->one('SELECT state,reason,amount FROM module_health_devices WHERE tenant_id=? AND module=? AND device_id=?', [$t, $code, $dev[$k]]); return $r ? [$r['state'], $r['reason'], $r['amount'] === null ? null : (int) $r['amount']] : []; })();
     $codes = fn (array $h): array => array_column($h['failures'], 'amount', 'code');
 
+    // 0) Nadie reporta nada: lo del reporte falla (no es «apagado»); lo del dia espera; cada apagado dice su motivo.
+    $db->run('DELETE FROM security_reports WHERE tenant_id=?', [$t]); $run();
+    $n0 = (int) $db->one("SELECT COUNT(*) n FROM devices WHERE tenant_id=? AND status='active'", [$t])['n'];
+    check($m('web')['state'] === 'failing' && $codes($m('web')) === ['no_report' => $n0] && $m('web')['steps'][0] === 'failing', 'nobody reports: the module fails ' . json_encode($m('web')['failures']));
+    check($m('actividad')['state'] === 'off' && $m('actividad')['failures'] === [['code' => 'no_data_today', 'step' => 0, 'warn' => true, 'amount' => $n0]] && $codes($m('ingreso')) === ['no_notice' => $n0], 'nothing today yet: off, with its reason');
+    check($codes($m('ordenes')) === ['no_orders' => null] && $codes($m('cumplimiento')) === ['no_alerts' => null] && $m('productividad')['state'] === 'failing' && $codes($m('productividad')) === ['cron_never' => null], 'off says why; never calculated is a failure');
+    foreach (EngineModules::LIST as $code => $_) { check($m($code)['state'] !== 'off' || $m($code)['failures'] !== [], "off with a reason: $code"); }
+    $db->run('DELETE FROM module_health WHERE tenant_id=?', [$t]); $db->run('DELETE FROM module_health_devices WHERE tenant_id=?', [$t]);
+    foreach (array_diff($names, ['jur808']) as $k) { $report($k, $base); }
+    $report('bl2', ['WebEnforcer' => ['failed', 'X']], '1 DAY');
+
     // 1) Una vuelta: una fila por modulo y una por equipo activo en los de equipo.
     $r = $run();
     check($r['modules'] === 31 && $r['failed'] === 0 && $r['tenants'] === 1, 'every module calculated ' . json_encode($r));
@@ -47,7 +58,7 @@ function engineHealthTests(Database $db): void
     check((int) $db->one('SELECT COUNT(*) n FROM module_health WHERE tenant_id=?', [$t])['n'] === 31 && (int) $db->one('SELECT COUNT(*) n FROM module_health_devices WHERE tenant_id=?', [$t])['n'] === 20 * $active, 'one row per module and per device');
     // 2) Controles.
     check($m('web')['state'] === 'ok' && (int) $m('web')['with_data'] === $active - 1 && (int) $m('web')['expected'] === $active && $d('web', 'bl1') === ['ok', 'applied', null] && $d('web', 'bl2') === ['ok', 'applied', null], 'web: newest report wins');
-    check($d('web', 'jur808') === ['missing', 'no_report', null] && $d('usb', 'bl1') === ['missing', 'agent_old', null] && $m('usb')['state'] === 'off', 'without report, and without that control in the report');
+    check($d('web', 'jur808') === ['missing', 'no_report', null] && $d('usb', 'bl1') === ['missing', 'agent_old', null] && $m('usb')['state'] === 'off' && $codes($m('usb')) === ['agent_old' => $active - 1], 'without report, and without that control in the report');
     $h = $m('instalacion'); check($h['state'] === 'ok' && $h['failures'][0] === ['code' => 'audit_not_blocking', 'step' => 0, 'warn' => true, 'amount' => $active - 1] && $h['steps'][0] === 'warn' && $d('instalacion', 'bl1') === ['ok', 'audit_not_blocking', null], 'only warns is a warning, not a failure ' . json_encode($h['failures']));
     $report('bl1', ['InstallEnforcer' => ['failed', 'InvalidOperationException'], 'UpdateManager' => ['failed', 'release_rolled_back']] + $base, '10 MINUTE'); $run();
     $h = $m('instalacion'); check($h['state'] === 'failing' && $h['steps'][0] === 'failing' && $codes($h) === ['InvalidOperationException' => 1, 'audit_not_blocking' => $active - 2] && $d('instalacion', 'bl1') === ['failing', 'InvalidOperationException', null], 'one device failing makes the module fail');
@@ -55,7 +66,7 @@ function engineHealthTests(Database $db): void
     $notice('juan', 'RestorePoint', 'restore_point_failed', 2); $notice('zafra', 'RestorePoint', 'restore_point_failed', 1, '30 HOUR'); $run();
     check($m('restauracion')['state'] === 'failing' && $d('restauracion', 'juan') === ['failing', 'restore_point_failed', 2] && $d('restauracion', 'zafra') === ['ok', 'applied', null], 'a notice of the last 24 hours, not older');
     // 3) Endurecimiento y ubicacion.
-    check($m('endurecimiento')['state'] === 'off' && $d('endurecimiento', 'bl1') === ['off', 'waiting_order', null] && $m('ubicacion')['state'] === 'off' && $d('ubicacion', 'bl1') === ['off', 'disabled', null], 'waiting the order and disabled are off');
+    check($codes($m('endurecimiento')) === ['waiting_order' => $active - 1] && $codes($m('ubicacion')) === ['disabled' => $active - 1] && $m('endurecimiento')['state'] === 'off' && $d('endurecimiento', 'bl1') === ['off', 'waiting_order', null] && $m('ubicacion')['state'] === 'off' && $d('ubicacion', 'bl1') === ['off', 'disabled', null], 'waiting the order and disabled are off');
     foreach (['bl1' => ['hardened', 'step_7'], 'bl2' => ['recovery_required', 'step_3'], 'juan' => ['pending', 'step_4']] as $k => [$s, $step]) { $db->run('INSERT INTO device_hardening_status (tenant_id,device_id,state,last_step,reported_at) VALUES (?,?,?,?,UTC_TIMESTAMP(6))', [$t, $dev[$k], $s, $step]); }
     $run(); check($d('endurecimiento', 'bl1') === ['ok', 'done', 7] && $d('endurecimiento', 'bl2') === ['failing', 'recovery_required', 3] && $d('endurecimiento', 'juan') === ['ok', 'in_progress', 4] && $m('endurecimiento')['state'] === 'failing', 'hardening states and steps');
     $report('bl1', ['LocalAccountHardening' => ['unknown', 'pending_logoff']] + $base, '1 MINUTE'); $run();
@@ -78,7 +89,7 @@ function engineHealthTests(Database $db): void
     $db->run("INSERT INTO episode_daily (tenant_id,day,user_id,user_assignment_id,device_id,process_name,category,active_seconds,idle_seconds,episode_count,calculation_version,calculated_at,data_through,first_activity,last_activity) VALUES (?,?,?,?,?,'chrome','productive',900,0,5,'h',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),UTC_TIMESTAMP(6)),(?,?,?,?,?,'raro','unclassified',100,0,1,'h',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))", [$t, $today, $o['bl1']['id'], $ua('bl1'), $dev['bl1'], $t, $today, $o['bl1']['id'], $ua('bl1'), $dev['bl1']]);
     $db->run('INSERT INTO app_usage_daily (tenant_id,day,user_id,app_key,active_seconds) VALUES (?,UTC_DATE(),?,?,300),(?,UTC_DATE(),?,?,100)', [$t, $o['bl1']['id'], 'site:Gmail', $t, $o['bl1']['id'], 'site:' . Keeper\Ingest::UNKNOWN_SITE]);
     $run();
-    $h = $m('apps'); check($h['state'] === 'failing' && $codes($h) === ['no_windows' => 2] && (int) $h['with_data'] === 1 && (int) $h['expected'] === 3, 'people with activity for hours and no windows ' . json_encode([$h['failures'], $h['with_data'], $h['expected']]));
+    $h = $m('apps'); check($h['state'] === 'failing' && $codes($h) === ['no_windows' => 2] && (int) $h['with_data'] === 1 && (int) $h['expected'] === 3 && (int) $h['with_data'] <= (int) $h['expected'], 'people with activity for hours and no windows ' . json_encode([$h['failures'], $h['with_data'], $h['expected']]));
     $h = $m('sitios'); check($h['state'] === 'ok' && $h['failures'] === [['code' => 'unknown_pages', 'step' => 3, 'warn' => true, 'amount' => 25]] && $h['steps'][3] === 'warn', 'unrecognized pages are a warning with its share');
     check($codes($m('clasificacion')) === ['unclassified' => 10] && $m('clasificacion')['state'] === 'ok', 'unclassified time, as a share');
     // 6) Inventario: un campo que no llega de nadie falla; el que falta en alguno avisa.
@@ -93,7 +104,7 @@ function engineHealthTests(Database $db): void
     file_put_contents($file, $line('/v1/client/sync', 503) . $line('/v1/client/logs', 503) . $line('/v1/client/sync', 401), FILE_APPEND); $run();
     $h = $m('recepcion'); check($h['state'] === 'failing' && $codes($h) === ['http_503' => 2, 'http_401' => 1] && array_column($h['failures'], 'warn', 'code') === ['http_503' => false, 'http_401' => true] && !str_contains(Util::json([$h['facts'], $h['failures'], $h['steps']]), '10.0.0.9'), 'server errors fail, refusals warn, no address kept');
     $log = new AccessLogTail($file . '-no', 1048576); $run(); check($m('recepcion')['state'] === 'unknown' && $codes($m('recepcion')) === ['log_unreadable' => null], 'unreadable log is unknown'); unlink($file); $log = null;
-    check($m('puertas')['state'] === 'off' && $m('ausencias')['state'] === 'off' && $m('cumplimiento')['state'] === 'off' && $m('ordenes')['state'] === 'off' && $m('apagado')['state'] === 'off' && $m('estadoequipo')['state'] === 'off' && $codes($m('inventarioone')) === ['not_built' => null], 'without a source, alerts or orders: off');
+    check($m('puertas')['state'] === 'off' && $m('ausencias')['state'] === 'off' && $m('cumplimiento')['state'] === 'off' && $m('ordenes')['state'] === 'off' && $m('apagado')['state'] === 'off' && $codes($m('apagado')) === ['no_runs' => null] && $m('estadoequipo')['state'] === 'off' && $codes($m('inventarioone')) === ['not_built' => null], 'without a source, alerts or orders: off');
     $source = Util::bin(Util::uuid()); $db->run("INSERT INTO data_sources (tenant_id,id,name,kind,config_ciphertext,mode,active) VALUES (?,?,'One','rest','x','live',TRUE)", [$t, $source]);
     $sync = fn (string $status, string $ago) => $db->run("INSERT INTO sync_runs (tenant_id,id,source_id,kind,trigger_kind,simulate,status,started_at) VALUES (?,?,?,'incremental','schedule',0,?,UTC_TIMESTAMP(6)-INTERVAL $ago)", [$t, Util::bin(Util::uuid()), $source, $status]);
     $sync('applied', '1 MINUTE'); $run();
