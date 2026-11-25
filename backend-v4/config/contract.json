@@ -1,5 +1,5 @@
 {
-  "source_sha256": "452df37fff23ab06ee706612cd274146b90e17aeef24dc0c71789d7317564998",
+  "source_sha256": "6b2e91fb3a7f165b5e28554a3c9ed85957f71d0042346400d94695a42810f9c4",
   "paths": {
     "/me": {
       "get": {
@@ -24808,6 +24808,55 @@
         ]
       }
     },
+    "/engine/companies": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "getEngineCompanies",
+        "x-multi-tenant": true,
+        "x-platform-only": true,
+        "summary": "Motor: empresas de la cuenta",
+        "description": "Empresas activas con sus personas, equipos y cuántas personas enviaron datos hoy (día local de cada empresa). Si una empresa no se puede leer, las demás se muestran y esa sale en failed.",
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "x-permission": "usuarios.ver",
+        "x-tenant-boundary": "Un contexto por empresa, con su permiso y alcance; X-Tenant-ID no filtra.",
+        "x-resources": [
+          "EngineApi"
+        ],
+        "responses": {
+          "200": {
+            "description": "Empresas de la cuenta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineCompanies"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
     "/reports/supervisor": {
       "get": {
         "tags": [
@@ -30816,6 +30865,122 @@
         "recompile_pending": {
           "type": "boolean",
           "description": "Hay cambios del cliente pendientes de compilar (el equipo los recibe cuando se compilen y sincronice)."
+        }
+      }
+    },
+    "EngineCompanies": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "generated_at",
+        "data",
+        "failed"
+      ],
+      "properties": {
+        "generated_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "name",
+              "timezone",
+              "today",
+              "people",
+              "devices",
+              "people_with_device",
+              "sending_today",
+              "companies",
+              "firms"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string"
+              },
+              "timezone": {
+                "type": "string"
+              },
+              "today": {
+                "type": "string",
+                "format": "date"
+              },
+              "people": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "devices": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "people_with_device": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "sending_today": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Personas cuyo equipo tuvo contacto desde la medianoche local de la empresa."
+              },
+              "companies": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Empresas internas (unidades «company»)."
+              },
+              "firms": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "failed": {
+          "$ref": "#/components/schemas/EngineFailed"
+        }
+      }
+    },
+    "EngineFailed": {
+      "type": "array",
+      "description": "Empresas que no se pudieron leer en esta consulta.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
         }
       }
     },
