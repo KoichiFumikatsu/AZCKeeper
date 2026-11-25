@@ -10,7 +10,7 @@ final class PanelActivity
     public function dispatch(string $op,?string $user): array
     {
         if ($op==='getDashboardProblems') { return $this->problems(); }
-        $this->access->user($user);
+        $person=$this->access->user($user);
         $zone=new \DateTimeZone($this->c['timezone']);
         $from=$op==='getUserTimeline'?$_GET['day']:$_GET['from'];
         $to=$op==='getUserTimeline'?(new \DateTimeImmutable($from))->modify('+1 day')->format('Y-m-d'):$_GET['to'];
@@ -34,9 +34,11 @@ final class PanelActivity
                     $top[$key($t['process_name'],$t['site'])][]=['title'=>$t['window_title'],'active_seconds'=>(int)$t['active_seconds']];
                 }
             }
+            $classes=($_GET['classes']??'false')==='true'?new WindowClasses($this->db,$this->c['tenant_id'],$person['area_id'],$person['position_id']):null;
             foreach ($rows as &$row) {
                 foreach (['active_seconds','idle_seconds','sessions'] as $f) { $row[$f]=(int)$row[$f]; }
                 $row=['process_name'=>$row['process_name'],'app'=>$names->name($row['process_name'])]+$row;
+                if ($classes!==null) { [$row['category'],$row['category_source']]=$classes->of($row['process_name'],$row['site']); }
                 if ($titles) { $row['titles']=$top[$key($row['process_name'],$row['site'])]??[]; }
             } unset($row);
             return AdminApi::response(['user_id'=>Util::id($user),'from'=>$from,'to'=>$to,'data'=>$rows]);

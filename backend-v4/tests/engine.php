@@ -230,6 +230,46 @@ function engineDeliveryTests(Database $db): void
     echo 'PASS engine delivery (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
 }
 
+function engineWindowClassesTests(Database $db): void
+{
+    $before = $GLOBALS['checks'];
+    $o = accessOrg($db); $t = $o['tenant']; $tid = Util::id($t); $platform = ['tenant' => $t] + sharedPlatform($db); $person = $o['ag808']; $uid = Util::id($person['id']);
+    $zone = new DateTimeZone('America/Bogota'); $utc = new DateTimeZone('UTC');
+    $day = (new DateTimeImmutable('yesterday', $zone))->format('Y-m-d'); $next = (new DateTimeImmutable($day))->modify('+1 day')->format('Y-m-d');
+    foreach (['chrome' => 'productive', 'brave' => 'unproductive', 'site:Gestión Ágil' => 'neutral', 'Wave' => 'productive', 'zoom' => 'unproductive'] as $k => $c) { expect(adminRequest($platform, 'PUT', '/app-classification', ['key' => $k, 'category' => $c]), 200, "classify $k"); }
+    expect(adminRequest($platform, 'POST', '/app-classification/overrides', ['key' => 'Wave', 'category' => 'unproductive', 'area_id' => Util::id($o['agentes']), 'position_id' => null]), 200, 'area exception');
+    expect(adminRequest($platform, 'POST', '/app-classification/overrides', ['key' => 'Zoom', 'category' => 'neutral', 'area_id' => null, 'position_id' => Util::id($o['base']['position_id'])]), 200, 'position exception');
+    // [proceso, sitio, segundos, categoria, quien]; los nombres varian en mayusculas y tildes respecto del catalogo.
+    $cases = [['chrome', null, 10, 'productive', 'company'], ['CHROME', 'Gmail', 20, 'productive', 'base'], ['chrome', 'Sitio nuevo', 40, 'productive', 'browser'], ['chrome', Keeper\Ingest::UNKNOWN_SITE, 80, 'productive', 'browser'],
+        ['brave', Keeper\Ingest::UNKNOWN_SITE, 160, 'unproductive', 'browser'], ['chrome', 'gestion agil', 320, 'neutral', 'company'], ['wave', null, 640, 'unproductive', 'area'], ['ZOOM', null, 1280, 'neutral', 'position'],
+        ['WINWORD', null, 2560, 'productive', 'base'], ['programa raro', null, 5120, 'unclassified', 'nobody'], ['Keeper.Session', null, 300, 'system', 'base'], ['opera', 'Otro sitio', 600, 'neutral', 'browser']];
+    $device = $db->one('SELECT id FROM devices WHERE tenant_id=? AND user_id=?', [$t, $person['id']])['id']; $ua = $db->one('SELECT id FROM user_assignments WHERE tenant_id=? AND user_id=?', [$t, $person['id']])['id'];
+    $da = Util::bin(Util::uuid()); $db->run("INSERT INTO device_assignments (tenant_id,id,device_id,user_id,starts_at,reason) VALUES (?,?,?,?,'2026-09-01','engine')", [$t, $da, $device, $person['id']]);
+    $at = new DateTimeImmutable("$day 06:00", $zone);
+    foreach ($cases as [$process, $site, $seconds]) {
+        $from = $at->setTimezone($utc); $at = $at->modify("+$seconds seconds"); $to = $at->setTimezone($utc);
+        $db->run('INSERT INTO episodes (tenant_id,device_id,event_id,user_id,device_assignment_id,user_assignment_id,event_date,started_at,ended_at,process_name,site,active_seconds,idle_seconds,call_seconds,body_hash) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,0,0,?)',
+            [$t, $device, Util::bin(Util::uuid()), $person['id'], $da, $ua, $from->format('Y-m-d'), $from->format('Y-m-d H:i:s'), $to->format('Y-m-d H:i:s'), $process, $site, $seconds, random_bytes(32)]);
+    }
+    $db->run('INSERT INTO rollup_days (tenant_id,day) VALUES (?,?) ON DUPLICATE KEY UPDATE dirty=TRUE,input_revision=input_revision+1,finalized_at=NULL', [$t, $day]);
+    for ($i = 0; $i < 10 && (new Keeper\ProductivityWorker($db))->run($tid, 40, 60)['days'] > 0; $i++) {}
+    $path = "/users/$uid/windows?from=$day&to=$next";
+    $plain = expect(adminRequest($platform, 'GET', $path), 200, 'windows as before'); $rows = expect(adminRequest($platform, 'GET', "$path&classes=true"), 200, 'windows with classes')['data'];
+    check(!array_filter($plain['data'], fn ($r) => isset($r['category']) || isset($r['category_source'])) && array_map(fn ($r) => array_diff_key($r, ['category' => 1, 'category_source' => 1]), $rows) === $plain['data'], 'without the parameter nothing changes');
+    foreach ($cases as [$process, $site, $seconds, $category, $source]) {
+        $r = array_values(array_filter($rows, fn ($x) => strcasecmp($x['process_name'], $process) === 0 && $x['site'] === $site));
+        check(count($r) === 1 && $r[0]['active_seconds'] === $seconds && [$r[0]['category'], $r[0]['category_source']] === [$category, $source], "$process / " . ($site ?? '-') . ' counts as ' . json_encode($r));
+    }
+    // Segundo por segundo con el calculo del dia (que no guarda las de sistema).
+    $mine = []; foreach ($rows as $r) { if ($r['category'] !== 'system') { $mine[$r['category']] = ($mine[$r['category']] ?? 0) + $r['active_seconds']; } } ksort($mine);
+    $calc = array_map('intval', array_column($db->run('SELECT category,SUM(active_seconds) s FROM episode_daily WHERE tenant_id=? AND day=? AND user_id=? GROUP BY category ORDER BY category', [$t, $day, $person['id']])->fetchAll(), 's', 'category')); ksort($calc);
+    check($mine === $calc && count($calc) === 4, 'same seconds by category as the calculation ' . json_encode([$mine, $calc]));
+    $s = $db->one('SELECT productive_seconds p,unproductive_seconds n,unclassified_seconds u FROM day_summary WHERE tenant_id=? AND day=? AND user_id=?', [$t, $day, $person['id']]);
+    check([(int) $s['p'], (int) $s['n'], (int) $s['u']] === [$mine['productive'], $mine['unproductive'], $mine['unclassified']], 'and as the day summary');
+    check(adminRequest($platform, 'GET', "$path&classes=si")[0] === 422, 'classes is true or false');
+    echo 'PASS engine window classes (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
+}
+
 function engineTests(Database $db): void
 {
     engineContractTests();
@@ -237,4 +277,5 @@ function engineTests(Database $db): void
     enginePeopleTests($db);
     engineFunctionsTests($db);
     engineDeliveryTests($db);
+    engineWindowClassesTests($db);
 }

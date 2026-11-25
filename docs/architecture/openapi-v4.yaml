@@ -583,6 +583,11 @@ paths:
         schema:
           type: string
           format: date
+      - name: classes
+        in: query
+        required: false
+        description: 'true agrega a cada fila cómo cuenta (category) y quién lo decidió (category_source).'
+        schema: {type: boolean}
       - name: to
         in: query
         required: true
@@ -17856,6 +17861,16 @@ components:
         sessions:
           type: integer
           minimum: 0
+        category:
+          type: string
+          enum: [productive, neutral, unproductive, unclassified, system]
+          description: >-
+            Solo con classes=true. Cómo cuenta hoy para esta persona, con el mismo orden del cálculo (cargo, área, empresa,
+            base, navegador). Con un cambio de área o cargo en el periodo, la de hoy.
+        category_source:
+          type: string
+          enum: [position, area, company, base, browser, nobody]
+          description: Solo con classes=true. Quién decidió la categoría.
         titles:
           type: array
           maxItems: 10
