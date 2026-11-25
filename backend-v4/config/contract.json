@@ -1,5 +1,5 @@
 {
-  "source_sha256": "1043be24a11bbaed8cf8965639decd8deef1dd5b997f97e924b6e88528ebf2e4",
+  "source_sha256": "77776bea86599ee4ea9ebf99a19a5c66601d6ab19ee468fe041741b1499ece65",
   "paths": {
     "/me": {
       "get": {
@@ -24867,6 +24867,65 @@
         }
       }
     },
+    "/users/{id}/delivery": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "getUserDelivery",
+        "x-platform-only": true,
+        "summary": "Motor: qué se entrega al Portal de una persona",
+        "description": "Dato por dato, la ruta del Portal que lo entrega y si hoy lleva datos. Solo lectura.",
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "x-permission": "usuarios.ver",
+        "x-tenant-boundary": "Tenant validado contra sesión y alcance de rol (fuera del alcance, 404).",
+        "x-resources": [
+          "PersonDelivery"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Tenant"
+          },
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Entrega al Portal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonDelivery"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
     "/engine/companies": {
       "get": {
         "tags": [
@@ -36867,6 +36926,99 @@
                 "$ref": "#/components/schemas/DaySummaryAwayBlock"
               }
             ]
+          }
+        }
+      }
+    },
+    "PersonDelivery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "user_id",
+        "data"
+      ],
+      "properties": {
+        "user_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "code",
+              "route",
+              "state",
+              "reason",
+              "at"
+            ],
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "activity",
+                  "day",
+                  "windows",
+                  "timeline",
+                  "presence",
+                  "device",
+                  "security",
+                  "doors",
+                  "absences",
+                  "plan",
+                  "location",
+                  "agent_log",
+                  "returns"
+                ]
+              },
+              "route": {
+                "description": "Ruta de /portal/v1; null si no se entrega.",
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "delivered",
+                  "no_data",
+                  "missing",
+                  "not_delivered"
+                ]
+              },
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "now",
+                  "every_10_min",
+                  "hourly",
+                  "no_device",
+                  "silent",
+                  "no_report",
+                  "no_pass",
+                  "none_received",
+                  "no_route"
+                ]
+              },
+              "at": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
           }
         }
       }

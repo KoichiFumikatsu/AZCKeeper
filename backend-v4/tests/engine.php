@@ -196,10 +196,45 @@ function engineFunctionsTests(Database $db): void
     echo 'PASS engine functions (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
 }
 
+function engineDeliveryTests(Database $db): void
+{
+    $before = $GLOBALS['checks'];
+    $o = accessOrg($db); $t = $o['tenant']; $platform = ['tenant' => $t] + sharedPlatform($db);
+    $read = fn (string $key): array => expect(adminRequest($platform, 'GET', '/users/' . Util::id($o[$key]['id']) . '/delivery'), 200, "delivery of $key")['data'];
+    $of = fn (string $key): array => array_map(fn ($x) => [$x['state'], $x['reason']], array_column($read($key), null, 'code'));
+    $db->run("UPDATE devices SET status='decommissioned' WHERE tenant_id=? AND user_id=?", [$t, $o['jur808']['id']]);
+    $db->run('UPDATE devices SET last_seen_at=UTC_TIMESTAMP(6)-INTERVAL 3 DAY WHERE tenant_id=? AND user_id=?', [$t, $o['ag808']['id']]);
+    foreach (['bl1', 'jur808', 'ag808'] as $key) {
+        foreach ($read($key) as $x) {
+            check($x['state'] === 'not_delivered' ? $x['route'] === null : Portal::allowed('GET', $x['route']), "$key: the row matches the list of the Portal: " . $x['code']);
+        }
+    }
+    $f = $of('bl1');
+    check($f['activity'] === ['delivered', 'every_10_min'] && $f['device'] === ['delivered', 'now'] && $f['security'] === ['no_data', 'no_report'] && $f['doors'] === ['no_data', 'no_pass'] && $f['absences'] === ['missing', 'none_received'] && $f['plan'] === ['delivered', 'now'], 'sending ' . json_encode($f));
+    check($of('ag808')['activity'] === ['no_data', 'silent'] && $of('ag808')['device'] === ['delivered', 'now'], 'silent: no data, the device is still delivered');
+    check($of('jur808')['activity'] === ['no_data', 'no_device'] && $of('jur808')['device'] === ['not_delivered', 'no_device'] && $of('jur808')['security'] === ['no_data', 'no_device'], 'without device');
+    $device = $db->one('SELECT id FROM devices WHERE tenant_id=? AND user_id=?', [$t, $o['bl1']['id']])['id'];
+    $db->run("INSERT INTO security_reports (tenant_id,device_id,event_id,observed_at,report_hash,controls) VALUES (?,?,?,UTC_TIMESTAMP(6),?,'[]')", [$t, $device, Util::bin(Util::uuid()), random_bytes(32)]);
+    $db->run("INSERT INTO absences (tenant_id,id,user_id,kind,starts_at,ends_at) VALUES (?,?,?,'permiso','2026-11-20','2026-11-21')", [$t, Util::bin(Util::uuid()), $o['bl2']['id']]);
+    check($of('bl1')['security'] === ['delivered', 'hourly'] && $of('bl1')['absences'] === ['delivered', 'now'], 'with report and absences');
+    // Lo que dice «se entrega» es lo mismo que recibe una cuenta del Portal, campo por campo.
+    accessResetPreloginQuota();
+    $a = accessAccount($db, $o, 'zafra', ['usuarios.ver', 'reportes.ver', 'equipos.ver'], AccessScope::all());
+    $db->run('UPDATE users SET portal_login_enabled=TRUE WHERE tenant_id=? AND id=?', [$t, $o['zafra']['id']]);
+    $token = expect(portalLogin($a['email'], $a['password']), 200, 'portal login')['access_token'];
+    $path = '/users/' . Util::id($o['bl1']['id']) . '/activity?from=2026-09-10&to=2026-09-11';
+    $panel = expect(adminRequest($platform, 'GET', $path), 200, 'panel activity'); $portal = expect(portalRequest('GET', $path, null, $token), 200, 'portal activity');
+    check($panel['totals'] === $portal['totals'] && $panel['data'] === $portal['data'] && $panel['totals']['active_seconds'] > 0, 'the Portal receives the same numbers');
+    $other = secondTenant($db);
+    check(adminRequest($platform, 'GET', '/users/' . Util::id($other['id']) . '/delivery')[0] === 404 && adminRequest($a, 'GET', '/users/' . Util::id($o['bl1']['id']) . '/delivery')[0] === 403, 'another company 404, client account 403');
+    echo 'PASS engine delivery (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
+}
+
 function engineTests(Database $db): void
 {
     engineContractTests();
     engineCompaniesTests($db);
     enginePeopleTests($db);
     engineFunctionsTests($db);
+    engineDeliveryTests($db);
 }

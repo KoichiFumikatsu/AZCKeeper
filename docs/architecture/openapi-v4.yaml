@@ -16234,6 +16234,42 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+  /users/{id}/delivery:
+    get:
+      tags:
+      - admin
+      operationId: getUserDelivery
+      x-platform-only: true
+      summary: 'Motor: qué se entrega al Portal de una persona'
+      description: Dato por dato, la ruta del Portal que lo entrega y si hoy lleva datos. Solo lectura.
+      security:
+      - adminSession: []
+      x-permission: usuarios.ver
+      x-tenant-boundary: Tenant validado contra sesión y alcance de rol (fuera del alcance, 404).
+      x-resources:
+      - PersonDelivery
+      parameters:
+      - $ref: '#/components/parameters/Tenant'
+      - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Entrega al Portal
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PersonDelivery'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
   /engine/companies:
     get:
       tags:
@@ -17263,6 +17299,32 @@ components:
                   blocked: {type: integer, minimum: 1}
                   allowed: {type: integer, minimum: 0}
                   last_step: {type: integer, minimum: 0}
+    PersonDelivery:
+      type: object
+      additionalProperties: false
+      required: [user_id, data]
+      properties:
+        user_id: {type: string, format: uuid}
+        data:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [code, route, state, reason, at]
+            properties:
+              code: {type: string, enum: [activity, day, windows, timeline, presence, device, security, doors, absences, plan, location, agent_log, returns]}
+              route:
+                description: Ruta de /portal/v1; null si no se entrega.
+                anyOf:
+                - type: string
+                - type: 'null'
+              state: {type: string, enum: [delivered, no_data, missing, not_delivered]}
+              reason: {type: string, enum: [now, every_10_min, hourly, no_device, silent, no_report, no_pass, none_received, no_route]}
+              at:
+                anyOf:
+                - type: string
+                  format: date-time
+                - type: 'null'
     EngineFailed:
       type: array
       description: Empresas que no se pudieron leer en esta consulta.
