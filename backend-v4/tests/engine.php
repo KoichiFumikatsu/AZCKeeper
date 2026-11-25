@@ -66,7 +66,7 @@ function enginePeopleTests(Database $db): void
     $db->run("INSERT INTO day_summary (tenant_id,day,user_id,user_assignment_id,active_seconds,idle_seconds,productive_seconds,expected_seconds,coverage_percent,productivity_percent,calculation_version,timezone,calculated_at,data_through,window_active_seconds,unproductive_seconds,unclassified_seconds,sample_count)
         VALUES (?,?,?,?,3600,60,1800,28800,0,NULL,'engine-test','America/Bogota',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),3600,0,0,10)", [$t, $today, $o['bl1']['id'], $ua]);
     $device = $db->one('SELECT id FROM devices WHERE tenant_id=? AND user_id=?', [$t, $o['bl1']['id']])['id'];
-    $db->run("INSERT INTO device_hardening_status (tenant_id,device_id,state,last_step,detail,reported_at) VALUES (?,?,'hardened',7,'ok',UTC_TIMESTAMP(6))", [$t, $device]);
+    $db->run("INSERT INTO device_hardening_status (tenant_id,device_id,state,last_step,detail,reported_at) VALUES (?,?,'hardened','step_7','ok',UTC_TIMESTAMP(6))", [$t, $device]);
 
     $list = fn (string $q = ''): array => expect(adminRequest($platform, 'GET', "/engine/people?tenant_id=$tid$q"), 200, "people $q");
     $all = $list(); $by = array_column($all['data'], null, 'display_name');
@@ -112,9 +112,94 @@ function enginePeopleTests(Database $db): void
     echo 'PASS engine people (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
 }
 
+function engineFunctionsTests(Database $db): void
+{
+    $before = $GLOBALS['checks'];
+    $o = accessOrg($db); $t = $o['tenant']; $platform = ['tenant' => $t] + sharedPlatform($db);
+    $device = fn (string $key) => $db->one('SELECT id FROM devices WHERE tenant_id=? AND user_id=?', [$t, $o[$key]['id']])['id'];
+    $rule = fn (string $kind, string $effect, array $targets) => ['id' => Util::uuid(), 'kind' => $kind, 'effect' => $effect, 'targets' => $targets, 'schedule_id' => null, 'priority' => 0];
+    $policy = fn (string $name, string $type, string $target, array $rules) => expect(adminRequest($platform, 'POST', '/policies', ['name' => $name, 'target_type' => $type, 'target_id' => Util::id($target), 'enabled' => true, 'rules' => $rules]), 201, $name);
+    $report = fn (string $key, array $controls, string $ago = '1 HOUR') => $db->run("INSERT INTO security_reports (tenant_id,device_id,event_id,observed_at,report_hash,controls) VALUES (?,?,?,UTC_TIMESTAMP(6)-INTERVAL $ago,?,?)", [$t, $device($key), Util::bin(Util::uuid()), random_bytes(32),
+        Util::json(array_map(fn ($id, $x) => ['control_id' => $id, 'state' => $x[0], 'error_code' => $x[1] ?? null], array_keys($controls), $controls))]);
+    $read = fn (string $key): array => expect(adminRequest($platform, 'GET', '/users/' . Util::id($o[$key]['id']) . '/functions'), 200, "functions of $key");
+    $of = fn (string $key): array => array_map(fn ($x) => [$x['state'], $x['decided_by'], $x['reason']], array_column($read($key)['functions'], null, 'code'));
+    $detail = fn (string $key, string $code): array => array_column($read($key)['functions'], null, 'code')[$code]['detail'];
+    $sent = fn (string $key) => $db->run('UPDATE devices SET policy_version=COALESCE((SELECT MAX(policy_version) FROM effective_policies e WHERE e.tenant_id=devices.tenant_id AND e.device_id=devices.id),0) WHERE tenant_id=? AND user_id=?', [$t, $o[$key]['id']]);
+
+    $policy('Bloqueo general', 'tenant', $t, [$rule('web', 'deny', ['facebook.com', 'youtube.com']), $rule('installation', 'deny', ['*'])]);
+    $policy('Sede sin USB', 'site', $o['med'], [$rule('usb', 'deny', ['*'])]);
+    $policy('Juan ve Facebook', 'user', $o['juan']['id'], [$rule('web', 'allow', ['facebook.com'])]);
+    $all = ['WebEnforcer' => ['applied'], 'UsbEnforcer' => ['applied'], 'DownloadEnforcer' => ['applied'], 'InstallEnforcer' => ['unknown', 'audit_not_blocking'], 'LocalAccountHardening' => ['unknown', 'waiting_panel'], 'Location' => ['unknown', 'disabled']];
+    foreach (['juan', 'ag808', 'bl1', 'zafra', 'coord2'] as $key) { $report($key, $all); (new Keeper\PolicyCompiler($db))->recompile(Util::id($device($key)), Util::id($t)); $sent($key); }
+    $f = $of('juan');
+    check(array_keys($f) === Keeper\PersonFunctions::SHOWN, 'every function of the page, in order');
+    check($f['productividad'] === ['working', 'plan', 'ok'] && $f['web'] === ['working', 'rule', 'applied'] && $f['usb'] === ['inactive', 'nobody', 'no_rule'] && $f['instalaciones'] === ['partial', 'keeper', 'only_warns'], 'juan ' . json_encode($f));
+    check($detail('juan', 'web') === ['rule_scope' => 'tenant', 'blocked' => 1, 'allowed' => 1], 'company rule, one exception ' . json_encode($detail('juan', 'web')));
+    check($of('ag808')['usb'] === ['working', 'rule', 'applied'] && $detail('ag808', 'usb') === ['rule_scope' => 'site', 'rule_target' => 'Medellín 808', 'blocked' => 1, 'allowed' => 0], 'site rule, with its name');
+    check($f['endurecimiento'] === ['inactive', 'admin', 'waiting_order'] && $f['ubicacion'] === ['inactive', 'nobody', 'no_rule'] && $f['puertas'] === ['partial', 'source', 'no_pass'] && $f['ausencias'] === ['failing', 'source', 'none_received'], 'hardening, location, doors and absences');
+    // Regla nueva que el equipo no tiene; control fallido y no soportado; el ultimo reporte manda sobre uno viejo.
+    $policy('Otra', 'site', $o['med'], [$rule('download', 'deny', ['*'])]);
+    (new Keeper\PolicyCompiler($db))->recompile(Util::id($device('ag808')), Util::id($t));
+    check($of('ag808')['descargas'] === ['partial', 'agent', 'rule_pending'], 'rule not yet received by the device');
+    $report('ag808', ['UsbEnforcer' => ['failed', 'X'], 'WebEnforcer' => ['unsupported']] + $all, '10 MINUTE'); $report('ag808', $all, '3 HOUR');
+    $f = $of('ag808');
+    check($f['usb'] === ['failing', 'windows', 'control_failed'] && $f['web'] === ['failing', 'windows', 'control_unsupported'], 'newest report wins ' . json_encode([$f['usb'], $f['web']]));
+    check($of('jur808')['web'] === ['partial', 'agent', 'no_report'] && $of('jur808')['ubicacion'] === ['inactive', 'agent', 'no_report'], 'device without reports');
+    $report('jur808', array_diff_key($all, ['Location' => 1]));
+    check($of('jur808')['ubicacion'] === ['inactive', 'agent', 'agent_old'], 'agent without location');
+    // Endurecimiento: el paso llega como texto.
+    foreach ([['hardened', 'step_7', ['working', 'admin', 'done'], 7], ['pending', 'step_4', ['partial', 'admin', 'in_progress'], 4], ['recovery_required', 'step_3', ['failing', 'windows', 'recovery_required'], 3], ['none', 'step_0', ['inactive', 'admin', 'waiting_order'], 0]] as [$state, $step, $expected, $n]) {
+        $db->run('INSERT INTO device_hardening_status (tenant_id,device_id,state,last_step,detail,reported_at) VALUES (?,?,?,?,NULL,UTC_TIMESTAMP(6)) ON DUPLICATE KEY UPDATE state=VALUES(state),last_step=VALUES(last_step)', [$t, $device('bl1'), $state, $step]);
+        check($of('bl1')['endurecimiento'] === $expected && $detail('bl1', 'endurecimiento') === ['last_step' => $n], "hardening $state");
+    }
+    $db->run("UPDATE device_hardening_status SET state='hardened',last_step='step_7' WHERE tenant_id=? AND device_id=?", [$t, $device('bl1')]);
+    $report('bl1', ['LocalAccountHardening' => ['unknown', 'pending_logoff']] + $all, '1 MINUTE');
+    check($of('bl1')['endurecimiento'] === ['partial', 'person', 'pending_logoff'], 'hardened but the person has not signed out');
+    // Puerta y ausencia.
+    $door = Util::bin(Util::uuid());
+    $db->run("INSERT INTO doors (tenant_id,id,site_id,name,source_ref) VALUES (?,?,?,'Puerta','engine-door')", [$t, $door, $o['teq']]);
+    $db->run("INSERT INTO check_ins (tenant_id,id,event_id,source_identity,user_id,door_id,site_id,source,direction,occurred_at,body_hash) VALUES (?,?,?,'engine',?,?,?,'door','in','2026-11-20 13:00:00',?)", [$t, Util::bin(Util::uuid()), Util::bin(Util::uuid()), $o['juan']['id'], $door, $o['teq'], random_bytes(32)]);
+    $db->run("INSERT INTO absences (tenant_id,id,user_id,kind,starts_at,ends_at) VALUES (?,?,?,'permiso','2026-11-20','2026-11-21')", [$t, Util::bin(Util::uuid()), $o['bl2']['id']]);
+    check($of('juan')['puertas'] === ['working', 'source', 'ok'] && str_starts_with($detail('juan', 'puertas')['last_at'], '2026-11-20T13:00:00') && $of('juan')['ausencias'] === ['working', 'source', 'ok'], 'door pass and absences received');
+    // Equipo callado, sin equipo, excluida, fuera del plan y sin contratar: el orden de lo que corta.
+    $db->run('UPDATE devices SET last_seen_at=UTC_TIMESTAMP(6)-INTERVAL 3 DAY WHERE tenant_id=? AND user_id=?', [$t, $o['zafra']['id']]);
+    check($of('zafra')['productividad'] === ['partial', 'agent', 'silent'] && isset($detail('zafra', 'productividad')['last_at']), 'silent device');
+    $db->run("UPDATE devices SET status='decommissioned' WHERE tenant_id=? AND user_id=?", [$t, $o['bl2']['id']]);
+    $f = $of('bl2');
+    check($f['productividad'] === ['inactive', 'agent', 'no_device'] && $f['web'] === ['inactive', 'agent', 'no_device'] && $f['puertas'] === ['partial', 'source', 'no_pass'], 'without device; doors do not depend on it');
+    $db->run("UPDATE users SET monitoring_override='excluded' WHERE tenant_id=? AND id=?", [$t, $o['coord2']['id']]);
+    check($of('coord2')['productividad'] === ['inactive', 'person', 'not_monitored'] && $read('coord2')['monitoring'] === 'excluded', 'not monitored');
+    $pt = Util::bin(AdminAuth::PLATFORM); $plan = Util::bin(Util::uuid()); $name = 'Motor ' . substr(Util::uuid(), 0, 8);
+    $db->run('INSERT INTO person_plans (tenant_id,id,name) VALUES (?,?,?)', [$pt, $plan, $name]);
+    $db->run("INSERT INTO person_plan_items (tenant_id,plan_id,feature_code) VALUES (?,?,'productividad')", [$pt, $plan]);
+    $db->run('UPDATE users SET plan_tenant_id=?,plan_id=? WHERE tenant_id=? AND id=?', [$pt, $plan, $t, $o['coord2']['id']]);
+    check($of('coord2')['web'] === ['inactive', 'plan', 'not_in_plan'] && $detail('coord2', 'web') === ['plan_name' => $name] && $read('coord2')['plan']['name'] === $name, 'not in the plan, before monitoring');
+    $db->run("DELETE FROM tenant_features WHERE tenant_id=? AND feature_code='web'", [$t]);
+    check($of('coord2')['web'] === ['inactive', 'client', 'not_contracted'], 'not contracted, before the plan');
+    // Datos de la persona.
+    $db->run("UPDATE schedules SET lunch_start_local='12:30:00',lunch_end_local='13:30:00' WHERE tenant_id=? AND id=?", [$t, $o['base']['schedule_id']]);
+    $p = $read('ag808');
+    check($p['boss'] === ['id' => Util::id($o['coord2']['id']), 'name' => 'coord2'] && $read('coord2')['boss'] === null, 'boss');
+    check($p['schedule']['days'] === [1, 2, 3, 4, 5, 6, 7] && [$p['schedule']['start_local'], $p['schedule']['end_local'], $p['schedule']['lunch_start_local'], $p['schedule']['lunch_end_local'], $p['schedule']['margin_minutes']] === ['08:00', '17:00', '12:30', '13:30', 15], 'schedule ' . json_encode($p['schedule']));
+    $db->run("INSERT INTO punctuality_margins (tenant_id,from_day,minutes) VALUES (?,'2026-01-01',7)", [$t]);
+    check($read('ag808')['schedule']['margin_minutes'] === 7, 'margin of the company');
+    // Permisos: otra empresa, cuenta de cliente y sin sesion. Nada de esto escribe.
+    $other = secondTenant($db);
+    check(adminRequest($platform, 'GET', '/users/' . Util::id($other['id']) . '/functions')[0] === 404, 'person of another company: 404');
+    accessResetPreloginQuota();
+    check(adminRequest(accessAccount($db, $o, 'bl1', ['usuarios.ver', 'reglas.ver'], AccessScope::all()), 'GET', '/users/' . Util::id($o['juan']['id']) . '/functions')[0] === 403 && !Portal::allowed('GET', '/users/{id}/functions'), 'client account: 403, and not in the Portal');
+    $db->run('INSERT INTO admin_policy_recompiles (tenant_id) VALUES (?) ON DUPLICATE KEY UPDATE revision=revision+1', [$t]);
+    $read('juan');
+    check((bool) $db->one('SELECT 1 x FROM admin_policy_recompiles WHERE tenant_id=?', [$t]), 'reading does not compile pending rules');
+    $db->run('DELETE FROM admin_policy_recompiles WHERE tenant_id=?', [$t]);
+    $db->run('UPDATE person_plans SET active=FALSE WHERE tenant_id=? AND id=?', [$pt, $plan]);
+    echo 'PASS engine functions (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
+}
+
 function engineTests(Database $db): void
 {
     engineContractTests();
     engineCompaniesTests($db);
     enginePeopleTests($db);
+    engineFunctionsTests($db);
 }

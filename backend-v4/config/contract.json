@@ -1,5 +1,5 @@
 {
-  "source_sha256": "da0b0ac6bde549a24274edb285fe24b50d1cd205efa58c1d7c4a6a3f66a3228e",
+  "source_sha256": "1043be24a11bbaed8cf8965639decd8deef1dd5b997f97e924b6e88528ebf2e4",
   "paths": {
     "/me": {
       "get": {
@@ -24808,6 +24808,65 @@
         ]
       }
     },
+    "/users/{id}/functions": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "getUserFunctions",
+        "x-platform-only": true,
+        "summary": "Motor: alcance de una persona",
+        "description": "Qué funciones tiene, si funcionan, quién lo decide y por qué, con su plan, horario, jefe y monitoreo. Solo lectura; no compila reglas pendientes.",
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "x-permission": "usuarios.ver",
+        "x-tenant-boundary": "Tenant validado contra sesión y alcance de rol (fuera del alcance, 404).",
+        "x-resources": [
+          "PersonFunctions"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Tenant"
+          },
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Alcance de la persona",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonFunctions"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
     "/engine/companies": {
       "get": {
         "tags": [
@@ -36808,6 +36867,251 @@
                 "$ref": "#/components/schemas/DaySummaryAwayBlock"
               }
             ]
+          }
+        }
+      }
+    },
+    "PersonFunctions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "user_id",
+        "plan",
+        "monitoring",
+        "employment_status",
+        "boss",
+        "schedule",
+        "functions"
+      ],
+      "properties": {
+        "user_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "plan": {
+          "$ref": "#/components/schemas/EngineUnit"
+        },
+        "monitoring": {
+          "type": "string",
+          "enum": [
+            "monitored",
+            "excluded"
+          ]
+        },
+        "employment_status": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "boss": {
+          "$ref": "#/components/schemas/EngineUnit"
+        },
+        "schedule": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "name",
+                "timezone",
+                "days",
+                "start_local",
+                "end_local",
+                "lunch_start_local",
+                "lunch_end_local",
+                "margin_minutes",
+                "holiday_calendar"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "timezone": {
+                  "type": "string"
+                },
+                "days": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 7
+                  }
+                },
+                "start_local": {
+                  "type": "string"
+                },
+                "end_local": {
+                  "type": "string"
+                },
+                "lunch_start_local": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "lunch_end_local": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "margin_minutes": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "holiday_calendar": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "functions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "code",
+              "name",
+              "state",
+              "decided_by",
+              "reason",
+              "detail"
+            ],
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "working",
+                  "partial",
+                  "inactive",
+                  "failing"
+                ]
+              },
+              "decided_by": {
+                "type": "string",
+                "enum": [
+                  "client",
+                  "plan",
+                  "person",
+                  "rule",
+                  "agent",
+                  "keeper",
+                  "windows",
+                  "admin",
+                  "source",
+                  "nobody"
+                ]
+              },
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "ok",
+                  "not_contracted",
+                  "not_in_plan",
+                  "not_monitored",
+                  "no_device",
+                  "silent",
+                  "no_rule",
+                  "rules_unresolved",
+                  "control_failed",
+                  "control_unsupported",
+                  "only_warns",
+                  "no_report",
+                  "rule_pending",
+                  "applied",
+                  "agent_old",
+                  "waiting_order",
+                  "in_progress",
+                  "pending_logoff",
+                  "recovery_required",
+                  "done",
+                  "no_pass",
+                  "none_received"
+                ]
+              },
+              "detail": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "plan_name": {
+                    "type": "string"
+                  },
+                  "last_at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "rule_scope": {
+                    "type": "string",
+                    "enum": [
+                      "global",
+                      "tenant",
+                      "site",
+                      "area",
+                      "user",
+                      "device"
+                    ]
+                  },
+                  "rule_target": {
+                    "type": "string"
+                  },
+                  "blocked": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "allowed": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "last_step": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
           }
         }
       }

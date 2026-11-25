@@ -143,7 +143,7 @@ final class EngineApi
             'today' => ['day' => self::today($r['context']), 'reported' => $reported, 'active_seconds' => $reported ? (int) $row['active_seconds'] : null,
                 'productivity_percent' => $row === null ? null : ProductivityFormula::percents($row)['productivity_percent']],
             'last_door_at' => $door === null ? null : Util::time($door),
-            'hardening' => $hard === null ? null : ['state' => $hard['state'], 'last_step' => $hard['last_step'] === null ? null : (int) $hard['last_step']]];
+            'hardening' => $hard === null ? null : ['state' => $hard['state'], 'last_step' => PersonFunctions::step($hard['last_step'])]];
     }
 
     /** Pagina y cursor: guarda el orden de la ultima persona mostrada (no su lugar), firmado con la cuenta y los filtros. */
