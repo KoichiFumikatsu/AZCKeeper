@@ -253,7 +253,7 @@ La prueba (5) es la más importante de la fase: es lo que necesitan 3 equipos de
 - [ ] **Step 4:** variante para devkeep desde lo publicado, MD5 de cada archivo, suite completa.
 - [ ] **Step 5, con la frase del dueño:** archivos. Sin migración ni tareas nuevas.
 - [ ] **Step 6, con el dueño:** reasignar **un** equipo de prueba y devolverlo, mirando que entre solo en su próximo envío (o al reiniciar el servicio). Mientras no se haga, no usar el botón en un equipo de una persona.
-- [ ] **Step 7:** vigilar una hora: 5xx, equipos sin sincronizar y 401 en `/v1/client/auth/`.
+- [ ] **Step 7:** vigilar una hora: 5xx, equipos sin sincronizar y 401 en `/v1/client/login`.
 
 ## Revisión del plan
 
