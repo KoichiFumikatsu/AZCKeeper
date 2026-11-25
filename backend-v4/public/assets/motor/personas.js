@@ -14,8 +14,14 @@ const endurecido = p => {
   if (h?.state === 'pending') return mini('aviso', `En el paso ${h.last_step ?? '?'}`);
   return mini('espera', 'Sin endurecer');
 };
-const revisar = p => p.state === 'no_device' ? 'Instalar Keeper o marcar que no se monitorea'
-  : p.state === 'silent' ? (Date.now() - Date.parse(p.device.last_seen_at || 0) > 86400000 ? 'Revisar el equipo' : 'Hoy no se ha conectado') : html`<span class="tenue">Nada</span>`;
+const FUERA = 'after_hours';
+const pendiente = p => p.state === 'no_device' ? 'Instalar Keeper o marcar que no se monitorea'
+  : p.state === 'silent' ? (Date.now() - Date.parse(p.device.last_seen_at || 0) > 86400000 ? 'Revisar el equipo' : 'Hoy no se ha conectado') : '';
+/** Lo que hay que revisar y, aparte, el aviso de ayer fuera de horario. */
+function revisar(p) {
+  const base = pendiente(p), fuera = p.after_hours.marked ? mini('aviso', html`Ayer, ${hm(p.after_hours.seconds)} fuera de horario`) : '';
+  return base && fuera ? html`${base}<br>${fuera}` : base || fuera || html`<span class="tenue">Nada</span>`;
+}
 const fila = (p, todas) => html`<li><a class="persona" href="#/p/${p.tenant_id}/${p.id}">
   <span><strong>${p.display_name}</strong><small>${todas ? `${p.tenant_name}. ` : ''}${p.device ? `${p.device.hostname}, agente ${p.device.agent_version}` : 'Sin equipo'}</small></span>
   <span><span class="estado ${ESTADO[p.state][0]}">${ESTADO[p.state][1]}</span></span>
@@ -43,7 +49,7 @@ export function abrir(main, filtro, { empresas, empresaDe, titulo, elegir }) {
 
   function pintarEstados() {
     const foco = document.activeElement?.dataset?.estado;
-    const chips = [['', 'Todas', cuentas?.total], ...Object.entries(ESTADO).map(([k, [, t]]) => [k, t, cuentas?.[k]])];
+    const chips = [['', 'Todas', cuentas?.total], ...Object.entries(ESTADO).map(([k, [, t]]) => [k, t, cuentas?.[k]]), [FUERA, 'Fuera de horario ayer', cuentas?.after_hours]];
     pintar($('#estados'), html`${chips.map(([k, t, n]) => html`<button type="button" data-estado="${k}" aria-pressed="${vista.state === k ? 'true' : 'false'}">${t} <b>${n === undefined ? '' : num(n)}</b></button>`)}`);
     if (foco !== undefined) main.querySelector(`[data-estado="${foco}"]`).focus();
   }
@@ -58,7 +64,7 @@ export function abrir(main, filtro, { empresas, empresaDe, titulo, elegir }) {
     const esta = ++version;
     if (!sigue) pintar($('#lista'), cargando('Buscando personas…'));
     try {
-      const r = await datos.personas({ ...filtro, state: vista.state, q: vista.q.trim(), cursor: sigue ? siguiente : '' });
+      const r = await datos.personas({ ...filtro, state: vista.state === FUERA ? '' : vista.state, after_hours: vista.state === FUERA ? 'true' : '', q: vista.q.trim(), cursor: sigue ? siguiente : '' });
       if (cerrada || esta !== version) return;
       filas = sigue ? [...filas, ...r.data] : r.data; siguiente = r.next_cursor; cuentas = r.counts; fallidas = r.failed;
       pintarEstados(); pintarLista();

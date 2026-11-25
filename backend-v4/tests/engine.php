@@ -73,7 +73,7 @@ function enginePeopleTests(Database $db): void
     check([$by['ag808']['state'], $by['jur808']['state'], $by['bl1']['state']] === ['silent', 'no_device', 'sending'] && $by['jur808']['device'] === null && $by['jur808']['devices'] === 0, 'states ' . json_encode(array_column($all['data'], 'state', 'display_name')));
     check($by['zafra']['devices'] === 3 && $by['zafra']['device']['hostname'] === 'PC-zafra', 'one row per person, with the device seen last ' . json_encode($by['zafra']['device']));
     $active = (int) $db->one("SELECT COUNT(*) n FROM users WHERE tenant_id=? AND status='active'", [$t])['n'];
-    check($all['counts']['total'] === $active && count($all['data']) === $active && array_sum($all['counts']) === 2 * $active && $all['next_cursor'] === null && $all['failed'] === [], 'every active person once ' . json_encode($all['counts']));
+    check($all['counts']['total'] === $active && count($all['data']) === $active && array_sum(array_diff_key($all['counts'], ['after_hours' => 1])) === 2 * $active && $all['next_cursor'] === null && $all['failed'] === [], 'every active person once ' . json_encode($all['counts']));
     $states = array_column($all['data'], 'state'); $order = ['silent' => 0, 'no_device' => 1, 'sending' => 2]; $sorted = $states; usort($sorted, fn ($a, $b) => $order[$a] <=> $order[$b]);
     check($states === $sorted, 'those that do not send go first');
     foreach (['sending', 'silent', 'no_device'] as $state) { $x = $list("&state=$state"); check(count($x['data']) === $all['counts'][$state] && $x['counts'] === $all['counts'], "filter $state keeps the counts"); }
@@ -85,6 +85,20 @@ function enginePeopleTests(Database $db): void
         // La jornada transcurrida avanza entre las dos lecturas: se admite ese segundo.
         check(abs(($p['today']['productivity_percent'] ?? -1) - ($totals['productivity_percent'] ?? -1)) <= 0.02 && ($p['today']['active_seconds'] ?? 0) === $totals['active_seconds'], 'same numbers as the person page: ' . $p['display_name']);
     }
+    // Fuera de horario ayer: el mismo tiempo de la ficha (tambien en festivo), marcado desde una hora; hoy no cuenta.
+    $y = (new DateTimeImmutable($today))->modify('-1 day')->format('Y-m-d');
+    $ayer = function (string $k, ?int $after, int $work, int $expected, string $day) use ($db, $t, $o): void {
+        $ua = $db->one('SELECT id FROM user_assignments WHERE tenant_id=? AND user_id=?', [$t, $o[$k]['id']])['id'];
+        $db->run("INSERT INTO day_summary (tenant_id,day,user_id,user_assignment_id,active_seconds,idle_seconds,productive_seconds,expected_seconds,coverage_percent,productivity_percent,calculation_version,timezone,calculated_at,data_through,window_active_seconds,unproductive_seconds,unclassified_seconds,sample_count,work_hours_active_seconds,lunch_active_seconds,after_hours_active_seconds)
+            VALUES (?,?,?,?,9000,0,0,?,0,NULL,'engine-test','America/Bogota',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),9000,0,0,10,?,?,?) ON DUPLICATE KEY UPDATE after_hours_active_seconds=VALUES(after_hours_active_seconds)", [$t, $day, $o[$k]['id'], $ua, $expected, $after === null ? null : $work, $after === null ? null : 0, $after]);
+    };
+    $ayer('bl2', 3600, 5400, 28800, $y); $ayer('zafra', 3599, 5400, 28800, $y); $ayer('juan', null, 0, 28800, $y); $ayer('bl1', 9000, 0, 28800, $today);
+    $cal = Util::bin(Util::uuid()); $db->run("INSERT INTO holiday_calendars (tenant_id,id,name,country_code,is_default,active) VALUES (?,?,'Prueba','CO',FALSE,TRUE)", [$t, $cal]); $db->run("INSERT INTO holidays (tenant_id,id,day,name,calendar_id) VALUES (?,?,?,'Festivo',?)", [$t, Util::bin(Util::uuid()), $y, $cal]);
+    $db->run('UPDATE users SET holiday_calendar_id=? WHERE tenant_id=? AND id=?', [$cal, $t, $o['coord2']['id']]); $ayer('coord2', 600, 3300, 0, $y);
+    $x = $list(); $ah = array_map(fn ($p) => [$p['after_hours']['seconds'], $p['after_hours']['marked']], array_column($x['data'], null, 'display_name'));
+    check($ah['bl2'] === [3600, true] && $ah['zafra'] === [3599, false] && $ah['juan'] === [null, false] && $ah['bl1'] === [null, false] && $ah['coord2'] === [3900, true] && $x['data'][0]['after_hours']['day'] === $y, 'after hours of yesterday, marked from one hour ' . json_encode($ah));
+    foreach (['bl2', 'zafra', 'juan', 'coord2'] as $k) { check(expect(adminRequest($admin, 'GET', '/users/' . Util::id($o[$k]['id']) . "/activity?from=$y&to=$today"), 200, 'activity of yesterday')['totals']['after_hours_active_seconds'] === $ah[$k][0], "same after hours as the person page: $k"); }
+    $f = $list('&after_hours=true'); check($x['counts']['after_hours'] === 2 && array_column($f['data'], 'display_name') === ['bl2', 'coord2'] && $f['counts'] === $x['counts'] && $list('&after_hours=false')['data'] === $x['data'], 'filter after hours keeps the counts');
     // Busqueda por persona y por equipo, con comodines literales.
     check(array_column($list('&q=PC-bl1')['data'], 'display_name') === ['bl1'] && array_column($list('&q=BL2')['data'], 'display_name') === ['bl2'], 'search by device and by name');
     check($list('&q=' . rawurlencode('%'))['data'] === [] && $list('&q=' . rawurlencode('_'))['data'] === [] && $list('&q=' . rawurlencode('='))['data'] === [], 'wildcards are literal');

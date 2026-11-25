@@ -16467,6 +16467,11 @@ paths:
         in: query
         required: false
         schema: {type: string, enum: [sending, silent, no_device]}
+      - name: after_hours
+        in: query
+        required: false
+        description: 'true: solo quienes ayer (día local de su empresa) usaron el equipo 1 hora o más fuera de su horario.'
+        schema: {type: boolean}
       - name: q
         in: query
         required: false
@@ -17695,14 +17700,15 @@ components:
         generated_at: {type: string, format: date-time}
         counts:
           type: object
-          description: Personas que cumplen los filtros, sin contar el de estado.
+          description: Personas que cumplen los filtros, sin contar el de estado ni el de fuera de horario. after_hours no se suma a los demás.
           additionalProperties: false
-          required: [total, sending, silent, no_device]
+          required: [total, sending, silent, no_device, after_hours]
           properties:
             total: {type: integer, minimum: 0}
             sending: {type: integer, minimum: 0}
             silent: {type: integer, minimum: 0}
             no_device: {type: integer, minimum: 0}
+            after_hours: {type: integer, minimum: 0}
         data:
           type: array
           maxItems: 50
@@ -17717,7 +17723,7 @@ components:
     EnginePerson:
       type: object
       additionalProperties: false
-      required: [tenant_id, tenant_name, id, display_name, firm, company, site, area, position, state, device, devices, today, last_door_at, hardening]
+      required: [tenant_id, tenant_name, id, display_name, firm, company, site, area, position, state, device, devices, today, after_hours, last_door_at, hardening]
       properties:
         tenant_id: {type: string, format: uuid}
         tenant_name: {type: string}
@@ -17772,6 +17778,19 @@ components:
               anyOf:
               - type: number
               - type: 'null'
+        after_hours:
+          type: object
+          additionalProperties: false
+          description: Uso fuera de su horario ayer (el mismo de /users/{id}/activity). marked = 1 hora o más (decisión del dueño 2026-11-25). seconds null = sin dato.
+          required: [day, seconds, marked]
+          properties:
+            day: {type: string, format: date}
+            seconds:
+              anyOf:
+              - type: integer
+                minimum: 0
+              - type: 'null'
+            marked: {type: boolean}
         last_door_at:
           anyOf:
           - type: string
