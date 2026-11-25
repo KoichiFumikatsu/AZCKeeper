@@ -9,7 +9,6 @@ export function chosenClient() { try { return localStorage.getItem(CLIENT_KEY); 
 export function rememberClient(id) { try { localStorage.setItem(CLIENT_KEY, id); } catch { /* sin almacenamiento */ } }
 let csrf = '';
 let tenantId = null;
-export const currentTenant = () => tenantId;
 try { csrf = sessionStorage.getItem(CSRF_KEY) || ''; } catch { /* Storage may be unavailable. */ }
 
 export class ApiError extends Error {
@@ -67,7 +66,7 @@ export async function api(method, path, { body, tenant = tenantId, idempotencyKe
   if (!path.startsWith('/') || path.startsWith('//') || path.includes('://')) throw new Error('Ruta de API inválida.');
   const headers = { Accept: raw ? 'application/zip, application/json, application/problem+json' : 'application/json, application/problem+json' };
   // Lecturas de varias empresas (x-multi-tenant en el contrato): sin X-Tenant-ID.
-  const manyTenants = method === 'GET' && tenant === null && (path.split('?')[0] === '/reports/supervisor' || path.startsWith('/engine/'));
+  const manyTenants = method === 'GET' && tenant === null && path.startsWith('/engine/');
   if (!path.startsWith('/auth/') && !manyTenants) {
     if (!isUuid(tenant)) throw new Error('Selecciona una empresa válida para consultar los datos.');
     headers['X-Tenant-ID'] = tenant;
