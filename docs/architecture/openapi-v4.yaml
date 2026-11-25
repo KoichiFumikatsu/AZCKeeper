@@ -16202,6 +16202,7 @@ paths:
       tags:
       - admin
       operationId: getSupervisorOverview
+      x-multi-tenant: true
       summary: 'Supervisor: Overview'
       description: Lectura autorizada por cliente y sección. Protección omitida salvo
         plataforma o rol IT. Margen configurado del cliente (15 si no existe).

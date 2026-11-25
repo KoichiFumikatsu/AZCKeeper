@@ -15,7 +15,8 @@ final class AdminApi
         $permission=$r->operation['x-permission'];
         // Permisos de la propia cuenta (menu del panel): cualquier sesion valida de la empresa los puede leer.
         // Icono de notificaciones: cualquier sesion; cada seccion exige alli su permiso, funcion y alcance (PanelNotifications).
-        if (in_array($r->operation['operationId'],['getMyAccess','getMe','getSupervisorOverview',...PanelNotifications::OPERATIONS],true)) { return; }
+        // Lectura de varias empresas (x-multi-tenant): cada empresa se autoriza al leerla (SupervisorReadModel, EngineApi).
+        if (AdminAuth::multiTenant($r) || in_array($r->operation['operationId'],['getMyAccess','getMe',...PanelNotifications::OPERATIONS],true)) { return; }
         if ($r->operation['operationId']==='patchDevice' && (property_exists($r->body,'release_ring') || property_exists($r->body,'release_pause_reason')) && !$c['platform']) { throw new ApiError(403,'permission_denied'); }
         $commandType=null;
         if ($r->operation['operationId']==='createDeviceCommand') { $commandType=$r->body->type; }

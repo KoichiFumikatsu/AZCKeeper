@@ -122,6 +122,9 @@ final class Application
         try { $fn(); error_log('keeper request=' . $id . ' installer_undelivered key_revoked'); }
         catch (\Throwable $e) { error_log('keeper request=' . $id . ' installer_undelivered revoke_failed=' . get_class($e)); }
     }
+    /** Lecturas que no aplican cambios de reglas pendientes: una pantalla que se mira no compila politicas. */
+    private const READ_ONLY = ['getSupervisorOverview','getSupervisorPersonSummary','getMe','getMyAccess','getUserWindows','getUserTimeline','getUserDaySummary','getUserRules','getUserEffectivePlan','listUserEffectivePlans',
+        'getEngineCompanies','getEnginePeople','getUserFunctions','getUserDelivery'];
     /** Operacion del panel (AdminApi) con el contexto de la puerta que corresponda (cookie del panel o token del Portal). */
     private function admin(Database $db, Request $r, callable $authenticate, string $id): array
     {
@@ -137,8 +140,7 @@ final class Application
                 return $result;
             });
         });
-        // Las lecturas de Supervisor, incluidas sus dependencias compartidas, no aplican cambios pendientes.
-        try { if (!in_array($r->operation['operationId'],['getSupervisorOverview','getSupervisorPersonSummary','getMe','getMyAccess','getUserWindows','getUserTimeline','getUserDaySummary','getUserRules','getUserEffectivePlan','listUserEffectivePlans'],true)) { AdminApi::compilePending($db, $context['tenant_id'], $admin?->recompileScope()); } }
+        try { if (!in_array($r->operation['operationId'],self::READ_ONLY,true)) { AdminApi::compilePending($db, $context['tenant_id'], $admin?->recompileScope()); } }
         catch (\Throwable $e) { if (isset($response['stream'])) { fclose($response['stream']['handle']); } if (isset($response['undelivered'])) { $this->undelivered($response['undelivered'], $id); } throw $e; }
         return $response;
     }

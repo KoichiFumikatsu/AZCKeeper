@@ -1,5 +1,5 @@
 {
-  "source_sha256": "e577f3a8856c3d69ff7dd6f5035667dc4f370288dd567ad52a56e8d6423e389b",
+  "source_sha256": "452df37fff23ab06ee706612cd274146b90e17aeef24dc0c71789d7317564998",
   "paths": {
     "/me": {
       "get": {
@@ -24814,6 +24814,7 @@
           "admin"
         ],
         "operationId": "getSupervisorOverview",
+        "x-multi-tenant": true,
         "summary": "Supervisor: Overview",
         "description": "Lectura autorizada por cliente y sección. Protección omitida salvo plataforma o rol IT. Margen configurado del cliente (15 si no existe).",
         "security": [
