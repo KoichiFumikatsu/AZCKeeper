@@ -124,7 +124,7 @@ final class Application
     }
     /** Lecturas que no aplican cambios de reglas pendientes: una pantalla que se mira no compila politicas. */
     private const READ_ONLY = ['getSupervisorOverview','getSupervisorPersonSummary','getMe','getMyAccess','getUserWindows','getUserTimeline','getUserDaySummary','getUserRules','getUserEffectivePlan','listUserEffectivePlans',
-        'getEngineCompanies','getEnginePeople','getUserFunctions','getUserDelivery'];
+        'getEngineCompanies','getEnginePeople','getUserFunctions','getUserDelivery','getEngineModules','getEngineModule','getUserDiagnosis'];
     /** Operacion del panel (AdminApi) con el contexto de la puerta que corresponda (cookie del panel o token del Portal). */
     private function admin(Database $db, Request $r, callable $authenticate, string $id): array
     {

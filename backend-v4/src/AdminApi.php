@@ -174,7 +174,8 @@ final class AdminApi
     {
         $op=$this->r->operation['operationId']; $b=$this->r->body;
         if (in_array($op,DeviceLocations::OPERATIONS,true)) { return self::response((new DeviceLocations($this->db))->admin($this->c,$this->r,$this->access)); }
-        $id=$this->r->resourceId!==null && !str_starts_with($op,'getPermission') && $op!=='patchPermission'?Util::bin($this->r->resourceId):null;
+        // Las rutas con {code} (permisos, modulos) no llevan un id.
+        $id=$this->r->resourceId!==null && !str_contains($this->r->route,'{code}')?Util::bin($this->r->resourceId):null;
         return match($op) {
             'refreshUserSource'=>$this->refreshUserSource($id,$b),
             'setUserPortalAccess'=>$this->portalAccess($id,$b),
@@ -212,6 +213,8 @@ final class AdminApi
             'listRoleRules','createRoleRule','patchRoleRule','getMonitoringExclusions','putMonitoringExclusions'=>(new RoleRules($this->db,$this->c,$this->access,$this->r))->dispatch($op,$id,$b),
             'getTenantProtection'=>(new ProtectionSummary($this->db,$this->c,$this->access,$this->r))->dispatch(),
             'getUserRules','getDeviceRules'=>(new EffectiveRules($this->db,$this->c,$this->access))->dispatch($op,$id),
+            'getEngineModules','getEngineModule'=>(new EngineHealth($this->db,$this->c))->dispatch($op,$this->r->resourceId),
+            'getUserDiagnosis'=>EngineHealth::diagnosis($this->db,$this->c,$this->access,$id),
             'getUserDelivery'=>(new PersonDelivery($this->db,$this->c,$this->access))->dispatch($id),
             'getUserFunctions'=>(new PersonFunctions($this->db,$this->c,$this->access))->dispatch($id),
             'getEngineCompanies','getEnginePeople'=>(new EngineApi($this->db,$this->c,$this->r))->dispatch($op),

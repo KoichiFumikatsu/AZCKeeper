@@ -120,4 +120,49 @@ function engineHealthTests(Database $db): void
     $db->run("SELECT GET_LOCK('engine-health',0)"); $other = new Database(); check((new EngineHealthWorker($other))->run($tid)['skipped'] ?? false, 'two rounds at once: the second is skipped'); $db->run("DO RELEASE_LOCK('engine-health')");
     $db->run('UPDATE tenants SET archived_at=UTC_TIMESTAMP(6) WHERE tenant_id=?', [$t]); check($run()['tenants'] === 0, 'an archived company is not calculated'); $db->run('UPDATE tenants SET archived_at=NULL WHERE tenant_id=?', [$t]);
     echo 'PASS engine health (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
+    engineHealthReadTests($db, $o, $dev);
+}
+
+function engineHealthReadTests(Database $db, array $o, array $dev): void
+{
+    $before = $GLOBALS['checks'];
+    $t = $o['tenant']; $tid = Util::id($t); $platform = sharedPlatform($db); $admin = ['tenant' => $t] + $platform;
+    $get = fn (string $path): array => adminRequest($platform, 'GET', $path);
+    $db->run("INSERT INTO security_reports (tenant_id,device_id,event_id,observed_at,report_hash,controls) VALUES (?,?,?,UTC_TIMESTAMP(6),?,?)", [$t, $dev["bl1"], Util::bin(Util::uuid()), random_bytes(32), Util::json([["control_id" => "InstallEnforcer", "state" => "failed", "error_code" => "InvalidOperationException"]])]);
+    (new EngineHealthWorker($db))->run($tid);
+    $all = expect($get("/engine/modules?tenant_id=$tid"), 200, 'modules of a company'); $by = array_column($all['data'], null, 'code');
+    check(array_keys($by) === array_keys(EngineModules::LIST) && $all['calculated_at'] !== null && $all['stale'] === false, 'every module, in order');
+    check($by['instalacion']['state'] === 'failing' && $by['instalacion']['steps'][0] === ['state' => 'failing', 'text' => EngineModules::LIST['instalacion']['texts'][0]] && $by['instalacion']['failures'][0]['warn'] === false && $by['instalacion']['companies'] === [['id' => $tid, 'name' => 'smoke isolated tenant', 'state' => 'failing']], 'state, steps, failures first and company ' . json_encode($by['instalacion']['failures']));
+    // Dos empresas: el peor estado y la suma.
+    $other = secondTenant($db); $oid = Util::id($other['tenant_id']);
+    $db->run("INSERT INTO devices (tenant_id,id,user_id,hostname,agent_version,os_edition,cpu,ram_bytes,capabilities,last_seen_at) VALUES (?,?,?,'PC-otra','4.0.30','test','test',1024,'[]',UTC_TIMESTAMP(6))", [$other['tenant_id'], $od = Util::bin(Util::uuid()), $other['id']]);
+    $db->run("INSERT INTO security_reports (tenant_id,device_id,event_id,observed_at,report_hash,controls) VALUES (?,?,?,UTC_TIMESTAMP(6),?,?)", [$other['tenant_id'], $od, Util::bin(Util::uuid()), random_bytes(32), Util::json([['control_id' => 'WebEnforcer', 'state' => 'failed', 'error_code' => 'X1']])]);
+    (new EngineHealthWorker($db))->run($oid);
+    $two = []; foreach ([$tid, $oid] as $x) { $two[] = array_column(expect($get("/engine/modules?tenant_id=$x"), 200, 'one')['data'], null, 'code')['web']; }
+    $sum = array_column(expect($get('/engine/modules'), 200, 'all companies')['data'], null, 'code')['web'];
+    check($two[0]['state'] === 'ok' && $two[1]['state'] === 'failing' && $sum['state'] === 'failing' && $sum['expected'] >= $two[0]['expected'] + 1 && count(array_filter($sum['companies'], fn ($c) => in_array($c['id'], [$tid, $oid], true))) === 2, 'several companies: the worst state and the sum');
+    // Un modulo: equipos, orden, paginas y empresa.
+    $page = expect($get("/engine/modules/sesion?tenant_id=$tid"), 200, 'one module');
+    $n = (int) $db->one('SELECT COUNT(*) n FROM module_health_devices WHERE tenant_id=? AND module=\'sesion\'', [$t])['n'];
+    check(count($page['devices']) === $n && array_sum($page['counts']) === $n && $page['module']['code'] === 'sesion' && $page['next_cursor'] === null && !in_array('PC-otra', array_column($page['devices'], 'hostname'), true), 'the devices of the company, not of another');
+    $inst = expect($get("/engine/modules/instalacion?tenant_id=$tid"), 200, 'instalacion')['devices'];
+    check($inst[0]['state'] === 'failing' && $inst[0]['user']['name'] === 'bl1' && $inst[0]['reason'] === 'InvalidOperationException', 'those that fail go first, with their person');
+    $seen = []; $cursor = ''; do { $x = expect($get("/engine/modules/instalacion?tenant_id=$tid&limit=3" . ($cursor === '' ? '' : '&cursor=' . rawurlencode($cursor))), 200, 'page'); array_push($seen, ...array_column($x['devices'], 'device_id')); $cursor = $x['next_cursor'] ?? ''; } while ($cursor !== '');
+    check($seen === array_column($inst, 'device_id') && $get("/engine/modules/instalacion?tenant_id=$tid&limit=51")[0] === 422, 'pages neither repeat nor lose');
+    check(expect($get("/engine/modules/productividad?tenant_id=$tid"), 200, 'server module')['devices'] === [], 'a server module has no devices');
+    check($get('/engine/modules/noexiste')[0] === 404 && $get('/engine/modules?tenant_id=' . Util::uuid())[0] === 404 && $get('/engine/modules?tenant_id=' . AdminAuth::PLATFORM)[0] === 404, 'unknown module or company: 404');
+    // Diagnostico.
+    $dx = expect(adminRequest($admin, 'GET', '/users/' . Util::id($o['bl1']['id']) . '/diagnosis'), 200, 'diagnosis');
+    check($dx['device_id'] === Util::id($dev['bl1']) && count($dx['data']) === 20 && $dx['data'][0]['state'] === 'failing' && in_array('instalacion', array_column($dx['data'], 'code'), true) && $dx['calculated_at'] !== null, 'diagnosis of a person, failures first');
+    $db->run("UPDATE devices SET status='decommissioned' WHERE tenant_id=? AND user_id=?", [$t, $o['bl2']['id']]);
+    $dx = expect(adminRequest($admin, 'GET', '/users/' . Util::id($o['bl2']['id']) . '/diagnosis'), 200, 'diagnosis without device'); check($dx['device_id'] === null && $dx['data'] === [], 'without device');
+    check(adminRequest($admin, 'GET', '/users/' . Util::id($other['id']) . '/diagnosis')[0] === 404, 'person of another company: 404');
+    // Atraso, sin calcular y permisos. Leer no escribe.
+    $count = fn (): array => [$db->one('SELECT COUNT(*) n,MAX(calculated_at) m FROM module_health'), $db->one('SELECT COUNT(*) n FROM module_health_devices')]; $was = $count(); $get('/engine/modules'); $get("/engine/modules/web?tenant_id=$tid"); check($count() === $was, 'reading does not write');
+    $db->run('UPDATE module_health SET calculated_at=UTC_TIMESTAMP(6)-INTERVAL 31 MINUTE WHERE tenant_id=?', [$t]); check(expect($get("/engine/modules?tenant_id=$tid"), 200, 'stale')['stale'] === true, 'late after 30 minutes');
+    $db->run('DELETE FROM module_health WHERE tenant_id=?', [$t]); $x = expect($get("/engine/modules?tenant_id=$tid"), 200, 'never calculated'); check($x['data'] === [] && $x['calculated_at'] === null && $x['stale'] === false && $get("/engine/modules/web?tenant_id=$tid")[0] === 404, 'not calculated yet: empty, without error');
+    accessResetPreloginQuota(); $client = accessAccount($db, $o, 'ag808', ['equipos.ver', 'usuarios.ver'], Keeper\AccessScope::all());
+    check(adminRequest($client, 'GET', '/engine/modules')[0] === 403 && adminRequest($client, 'GET', '/engine/modules/web')[0] === 403 && adminRequest($client, 'GET', '/users/' . Util::id($o['bl1']['id']) . '/diagnosis')[0] === 403, 'a client account cannot read them');
+    foreach (['/engine/modules', '/engine/modules/{code}', '/users/{id}/diagnosis'] as $route) { check(!Keeper\Portal::allowed('GET', $route), "$route is not in the Portal"); }
+    echo 'PASS engine health reads (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
 }
