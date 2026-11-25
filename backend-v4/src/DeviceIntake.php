@@ -440,7 +440,7 @@ final class DeviceIntake
         return ['id' => Util::id($r['id']), 'user_id' => Util::id($r['user_id']), 'user_name' => $r['display_name'], 'asset_code' => $r['asset_code'], 'serial_number' => $r['serial_number'],
             'status' => $r['status'], 'source' => $r['source'], 'device_id' => self::optId($r['device_id']), 'created_at' => Util::time($r['created_at'])];
     }
-    private function requestDto(array $r): array
+    public function requestDto(array $r): array
     {
         return ['id' => Util::id($r['id']), 'status' => $r['status'], 'hostname' => $r['hostname'], 'serial_number' => $r['serial_number'], 'agent_version' => $r['agent_version'],
             'claimed_document' => $r['claimed_document'], 'match_kind' => $r['match_kind'], 'alert' => $r['alert'],

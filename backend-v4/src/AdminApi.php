@@ -214,6 +214,8 @@ final class AdminApi
             'getTenantProtection'=>(new ProtectionSummary($this->db,$this->c,$this->access,$this->r))->dispatch(),
             'getUserRules','getDeviceRules'=>(new EffectiveRules($this->db,$this->c,$this->access))->dispatch($op,$id),
             'getEngineModules','getEngineModule'=>(new EngineHealth($this->db,$this->c,$this->r))->dispatch($op,$this->r->resourceId),
+            'getEngineDevices','getEngineEnrollmentRequests'=>(new EngineDevices($this->db,$this->c,$this->r))->dispatch($op),
+            'listDeviceAssignments'=>EngineDevices::assignments($this->db,$this->c,$this->access,$id),
             'getUserDiagnosis'=>EngineHealth::diagnosis($this->db,$this->c,$this->access,$id),
             'getUserDelivery'=>(new PersonDelivery($this->db,$this->c,$this->access))->dispatch($id),
             'getUserFunctions'=>(new PersonFunctions($this->db,$this->c,$this->access))->dispatch($id),
