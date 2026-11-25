@@ -8,7 +8,7 @@ namespace Keeper;
 final class AppClassification
 {
     public const CATEGORIES = ['productive', 'neutral', 'unproductive', 'unclassified', 'system'];
-    /** Clave de la pagina sin reconocer (Ingest::UNKNOWN_SITE): siempre sin clasificar, nadie la puede clasificar. */
+    /** Clave de la pagina sin reconocer (Ingest::UNKNOWN_SITE): cuenta como su navegador, nadie la puede clasificar aparte. */
     private const UNKNOWN_KEY = 'site:' . Ingest::UNKNOWN_SITE;
     /** Paginas por revisar (decision del dueno 2026-11-24): por privacidad, solo nombres de 3 o mas personas; hasta 100. */
     private const REVIEW_PEOPLE = 3;
