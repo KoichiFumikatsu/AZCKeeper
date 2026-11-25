@@ -13,8 +13,8 @@ export function abrir(main, { empresa, equipo }, { empresaDe, titulo }) {
   const zona = empresaDe(empresa)?.timezone, en = iso => cuando(iso, zona), $ = s => main.querySelector(s), volver = html`<a class="volver" href="#/equipos">Todos los equipos</a>`;
   let cerrada = false, d = null, ficha = null, nivel = '', lineas = [], sigue = null, gente = [], espera = 0, busqueda = 0;
 
-  async function seccion(id, leer, pinta) {
-    const cuerpo = $(`#${id} .cuerpo`); pintar(cuerpo, cargando());
+  async function seccion(id, leer, pinta, callada = false) {
+    const cuerpo = $(`#${id} .cuerpo`); if (!callada) pintar(cuerpo, cargando());
     try { const r = await leer(); if (cerrada) return null; pintar(cuerpo, pinta(r)); return r; }
     catch (e) { if (!cerrada) pintar(cuerpo, error(errorMessage(e), id)); return null; }
   }
@@ -27,22 +27,31 @@ export function abrir(main, { empresa, equipo }, { empresaDe, titulo }) {
     if (cerrada) return;
     if (!d) { pintar(main, html`${volver}<div class="vacio"><strong>No encontramos este equipo</strong><p>Puede estar dado de baja o ser de otra empresa.</p></div>`); return; }
     titulo(d.hostname);
-    pintar(main, html`${volver}<div class="titulo"><h1>${d.hostname}</h1><span class="estado ${CONTACTO[d.state][0]}">${CONTACTO[d.state][1]}</span></div>
-      <p class="entrada">Lo tiene <a href="#/p/${d.tenant_id}/${d.user.id}">${d.user.name}</a>, de ${[d.tenant_name, d.firm?.name].filter(Boolean).join(', ')}. Último contacto: ${hace(d.last_seen_at)}. Agente ${d.agent_version}.</p>
-      ${d.lost_at ? html`<ul class="fallas"><li class="falla">${marca('falla')}<div><h3>Marcado como perdido, ${en(d.lost_at)}</h3><p>${d.lost_reason}</p></div></li></ul>` : ''}
-      <section id="s-falla"><h2>Qué falla en este equipo</h2>${fallas()}</section>
+    pintar(main, html`${volver}<div id="cabecera">${cabecera()}</div>
+      <section id="s-falla"><h2>Qué falla en este equipo</h2><div class="cuerpo">${fallas()}</div></section>
       ${caja('s-datos', 'Datos del equipo')}${caja('s-ordenes', 'Órdenes enviadas')}${caja('s-historia', 'Quién lo ha tenido')}
-      <section id="s-asignar"><h2>Asignar a otra persona</h2><div class="cuerpo"></div></section><section id="s-perdido"><h2>${d.lost_at ? 'Cerrar el caso de perdido' : 'Marcar como perdido'}</h2><div class="cuerpo"></div></section>
+      <section id="s-asignar"><h2>Asignar a otra persona</h2><div class="cuerpo"></div></section><section id="s-perdido"><h2></h2><div class="cuerpo"></div></section>
       <section id="s-registro"><h2>Registro del equipo</h2><div class="origenes" role="group" aria-label="Filtrar el registro">${[['', 'Todo'], ['warn', 'Avisos'], ['error', 'Errores']].map(([k, n]) => html`<button type="button" data-nivel="${k}" aria-pressed="${nivel === k ? 'true' : 'false'}">${n}</button>`)}</div><div class="cuerpo">${cargando()}</div></section>`);
     pintarAsignar(); pintarPerdido(); leerDatos(); leerOrdenes(); leerHistoria(); leerRegistro();
+  }
+  const cabecera = () => html`<div class="titulo"><h1>${d.hostname}</h1><span class="estado ${CONTACTO[d.state][0]}">${CONTACTO[d.state][1]}</span></div>
+      <p class="entrada">Lo tiene <a href="#/p/${d.tenant_id}/${d.user.id}">${d.user.name}</a>, de ${[d.tenant_name, d.firm?.name].filter(Boolean).join(', ')}. Último contacto: ${hace(d.last_seen_at)}. Agente ${d.agent_version}.</p>
+      ${d.lost_at ? html`<ul class="fallas"><li class="falla">${marca('falla')}<div><h3>Marcado como perdido, ${en(d.lost_at)}</h3><p>${d.lost_reason}</p></div></li></ul>` : ''}`;
+  /** Tras guardar se relee lo que cambia y se pinta en su lugar: rehacer la página la movería bajo el puntero. */
+  async function refrescar() {
+    const x = await datos.equipoDe(empresa, equipo).catch(() => null); if (cerrada) return false;
+    if (!x) { empezar(); return false; }
+    d = x; pintar($('#cabecera'), cabecera()); pintar($('#s-falla .cuerpo'), fallas());
+    await Promise.all([leerDatos(true), leerOrdenes(true), leerHistoria(true)]);
+    return !cerrada;
   }
   function fallas() {
     if (!d.failures.length) return html`<p class="nada">Nada, según el último cálculo de los módulos.</p>`;
     return html`<ul class="fallas">${d.failures.map(f => html`<li class="${f.common ? 'aviso' : 'falla'}">${marca(f.common ? 'aviso' : 'falla')}<div><h3><a href="#/m/${f.module}">${f.name}</a></h3><p>${t.razon(f.reason, f.amount, f.module)}</p>${f.common ? html`<p class="meta"><span>Le pasa a más de la mitad de los equipos de la empresa.</span></p>` : ''}</div></li>`)}</ul>`;
   }
-  const leerDatos = async () => { ficha = await seccion('s-datos', () => datos.equipo(empresa, equipo), x => inventario(x, hecho('Grupo de actualización', html`${ANILLO[d.release_ring]}${d.release_pause_reason ? html`<small>${d.release_pause_reason}</small>` : ''}`))); };
-  const leerOrdenes = () => seccion('s-ordenes', () => datos.ordenes(empresa, equipo), r => html`${r.data.length ? html`<ol class="historial">${r.data.map(c => html`<li><time datetime="${c.created_at}">${en(c.created_at)}</time><span>${t.orden(c)}</span><small>Panel</small></li>`)}</ol>` : html`<p class="nada">Ninguna.</p>`}<p class="nota">Para reiniciar, apagar, bloquear o cambiar el nombre, usa <a href="/equipo.php?id=${equipo}">la ficha del panel actual</a>.</p>`);
-  const leerHistoria = () => seccion('s-historia', () => datos.asignaciones(empresa, equipo), r => html`${fuente('asignaciones de Keeper')}<ol class="historial">${r.data.map(a => html`<li><time datetime="${a.starts_at}">${en(a.starts_at)}</time><span>${a.user ? a.user.name : 'Fuera de tu alcance'}${a.origin === 'panel' ? html`<small>${a.reason}</small>` : ''}</span><small>${a.origin === 'enrollment' ? 'Inscripción' : 'Panel'}${a.ends_at ? `, hasta ${en(a.ends_at)}` : ', hasta hoy'}</small></li>`)}</ol>`);
+  const leerDatos = async (callada = false) => { ficha = await seccion('s-datos', () => datos.equipo(empresa, equipo), x => inventario(x, hecho('Grupo de actualización', html`${ANILLO[d.release_ring]}${d.release_pause_reason ? html`<small>${d.release_pause_reason}</small>` : ''}`)), callada); };
+  const leerOrdenes = (callada = false) => seccion('s-ordenes', () => datos.ordenes(empresa, equipo), r => html`${r.data.length ? html`<ol class="historial">${r.data.map(c => html`<li><time datetime="${c.created_at}">${en(c.created_at)}</time><span>${t.orden(c)}</span><small>Panel</small></li>`)}</ol>` : html`<p class="nada">Ninguna.</p>`}<p class="nota">Para reiniciar, apagar, bloquear o cambiar el nombre, usa <a href="/equipo.php?id=${equipo}">la ficha del panel actual</a>.</p>`, callada);
+  const leerHistoria = (callada = false) => seccion('s-historia', () => datos.asignaciones(empresa, equipo), r => html`${fuente('asignaciones de Keeper')}<ol class="historial">${r.data.map(a => html`<li><time datetime="${a.starts_at}">${en(a.starts_at)}</time><span>${a.user ? a.user.name : 'Fuera de tu alcance'}${a.origin === 'panel' ? html`<small>${a.reason}</small>` : ''}</span><small>${a.origin === 'enrollment' ? 'Inscripción' : 'Panel'}${a.ends_at ? `, hasta ${en(a.ends_at)}` : ', hasta hoy'}</small></li>`)}</ol>`, callada);
 
   // ---- Registro ---------------------------------------------------------------------------------------------------------
   async function leerRegistro(sumar = false) {
@@ -81,8 +90,8 @@ export function abrir(main, { empresa, equipo }, { empresaDe, titulo }) {
       ficha ??= await datos.equipo(empresa, equipo);
       await datos.asignar(empresa, equipo, ficha.version, { user_id: p.id, reason: f.motivo.value.trim() });
       if (cerrada) return;
-      const nombre = p.display_name; await empezar(); if (cerrada || !d) return;
-      pintarAsignar(`Asignado a ${nombre}. El equipo entra solo en su próximo envío.`); $('#s-asignar').scrollIntoView({ block: 'nearest' });
+      if (!await refrescar()) return;
+      pintarAsignar(`Asignado a ${p.display_name}. El equipo entra solo en su próximo envío.`); $('#s-asignar input').focus({ preventScroll: true });
     } catch (e) {
       if (cerrada) return;
       boton.disabled = false; if (e.status === 412) ficha = await datos.equipo(empresa, equipo).catch(() => ficha);
@@ -91,9 +100,9 @@ export function abrir(main, { empresa, equipo }, { empresaDe, titulo }) {
   }
 
   // ---- Perdido ------------------------------------------------------------------------------------------------------------
-  function pintarPerdido() {
-    const abre = !d.lost_at;
-    pintar($('#s-perdido .cuerpo'), html`<p class="ayuda">${!abre ? 'Al cerrar el caso, la ubicación vuelve a tomarse solo en el horario, si la regla está encendida.' : d.location_on ? 'Desde que lo marques se toma su ubicación a toda hora, también fuera del horario, hasta cerrar el caso.' : 'La ubicación de este equipo está apagada: marcarlo no trae ningún punto. Sirve para dejarlo señalado.'} Desde aquí no se bloquea ni se borra nada.</p>
+  function pintarPerdido(dicho = '') {
+    const abre = !d.lost_at; $('#s-perdido h2').textContent = abre ? 'Marcar como perdido' : 'Cerrar el caso de perdido';
+    pintar($('#s-perdido .cuerpo'), html`${dicho ? html`<p class="nota" role="status">${dicho}</p>` : ''}<p class="ayuda">${!abre ? 'Al cerrar el caso, la ubicación vuelve a tomarse solo en el horario, si la regla está encendida.' : d.location_on ? 'Desde que lo marques se toma su ubicación a toda hora, también fuera del horario, hasta cerrar el caso.' : 'La ubicación de este equipo está apagada: marcarlo no trae ningún punto. Sirve para dejarlo señalado.'} Desde aquí no se bloquea ni se borra nada.</p>
       <form class="forma" novalidate>${abre ? html`<label>Qué pasó<input name="motivo" maxlength="500" autocomplete="off"></label>` : ''}<label>Escribe ${abre ? 'PERDIDO' : 'CERRAR'} para confirmar<input name="palabra" maxlength="20" autocomplete="off"></label><button type="submit" class="${abre ? 'peligroso' : ''}">${abre ? 'Marcar como perdido' : 'Cerrar el caso'}</button><p class="ancho" role="alert" data-error></p></form>`);
   }
   async function perdido(f) {
@@ -102,11 +111,11 @@ export function abrir(main, { empresa, equipo }, { empresaDe, titulo }) {
     if (abre && !motivo) { dice.textContent = 'Escribe qué pasó.'; f.motivo.focus(); return; }
     if (f.palabra.value.trim() !== palabra) { dice.textContent = `Escribe ${palabra}, en mayúsculas.`; f.palabra.focus(); return; }
     boton.disabled = true; dice.textContent = '';
-    try { await datos.perdido(empresa, equipo, { lost: abre, reason: motivo, confirmation: palabra }); if (cerrada) return; await empezar(); if (!cerrada && d) $('#s-perdido').scrollIntoView({ block: 'nearest' }); }
+    try { await datos.perdido(empresa, equipo, { lost: abre, reason: motivo, confirmation: palabra }); if (cerrada || !await refrescar()) return; pintarPerdido(abre ? 'Quedó marcado como perdido.' : 'Caso cerrado.'); $('#s-perdido input').focus({ preventScroll: true }); }
     catch (e) { if (!cerrada) { boton.disabled = false; dice.textContent = e.status === 409 ? 'Otra persona ya lo marcó. Recarga la página.' : errorMessage(e); } }
   }
 
-  const OTRA_VEZ = { equipo: empezar, 's-datos': leerDatos, 's-ordenes': leerOrdenes, 's-historia': leerHistoria, 's-registro': () => leerRegistro() };
+  const OTRA_VEZ = { equipo: empezar, 's-datos': () => leerDatos(), 's-ordenes': () => leerOrdenes(), 's-historia': () => leerHistoria(), 's-registro': () => leerRegistro() };
   const clic = e => {
     const n = e.target.closest('[data-nivel]'), re = e.target.closest('[data-reintentar]');
     if (n) { nivel = n.dataset.nivel; for (const b of main.querySelectorAll('[data-nivel]')) b.setAttribute('aria-pressed', String(b === n)); leerRegistro(); }

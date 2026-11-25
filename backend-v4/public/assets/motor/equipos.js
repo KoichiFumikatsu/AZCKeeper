@@ -47,15 +47,15 @@ export function abrir(main, filtro, { empresaDe, titulo }) {
         <td data-col="Persona"><a href="#/p/${d.tenant_id}/${d.user.id}">${d.user.name}</a><small>${[todas ? d.tenant_name : null, d.firm?.name].filter(Boolean).join(', ')}</small></td><td><span class="estado ${CONTACTO[d.state][0]}">${CONTACTO[d.state][1]}</span></td><td data-col="Agente">${d.agent_version}</td><td data-col="Último contacto">${hace(d.last_seen_at)}</td><td data-col="Qué revisar">${revisar(d)}</td></tr>`))}
         ${siguiente ? html`<p class="mas"><button type="button" id="mas">Cargar más</button></p>` : ''}</section>` : vacio('Ningún equipo coincide', 'Cambia la búsqueda o el filtro.', html`<button type="button" id="limpiar">Quitar filtros</button>`)}`);
   }
-  async function buscar(sigue = false) {
+  async function buscar(sigue = false, callada = false) {
     const esta = ++version;
-    if (vista.filtro !== APROBAR && !sigue) pintar($('#lista'), cargando('Buscando equipos…'));
+    if (vista.filtro !== APROBAR && !sigue && !callada) pintar($('#lista'), cargando('Buscando equipos…'));
     try {
       const x = await datos.equipos({ ...filtro, filter: vista.filtro === APROBAR ? '' : vista.filtro, q: vista.q.trim(), cursor: sigue ? siguiente : '' });
       if (cerrada || esta !== version) return;
       filas = sigue ? [...filas, ...x.data] : x.data; siguiente = x.next_cursor; r = x;
       cabeza(); chips(); lista();
-      if (!sigue) solicitudes();
+      if (!sigue && !callada) solicitudes();
     } catch (e) {
       if (cerrada || esta !== version) return;
       pintar($('#lista'), error(`Keeper no respondió. ${errorMessage(e)} Los equipos siguen enviando; esto solo afecta a esta pantalla.`, 'buscar'));
@@ -81,7 +81,7 @@ export function abrir(main, filtro, { empresaDe, titulo }) {
   function pintarSolicitudes() {
     const fila = s => { const [porque, hacer] = t.alerta(s); return html`<tr data-sol="${s.id}"><th scope="row">${s.hostname}<small>Agente ${s.agent_version}${todas ? `. ${s.tenant_name}` : ''}</small></th><td data-col="Pide asignarse a">${s.suggested_user_name || 'Sin nombre'}</td><td>${porque}<small>${s.same_device ? `Es ${s.same_device.hostname}, de ${s.same_device.user.name}. Último contacto: ${hace(s.same_device.last_seen_at)}. ` : ''}Espera desde ${hace(s.created_at)}; volvió a pedirlo ${hace(s.last_seen_at)}</small></td><td data-col="Qué hacer">${hacer}</td>
       <td><span class="par"><button type="button" data-modo="aprobar" aria-expanded="${abierta?.id === s.id && abierta.modo === 'aprobar' ? 'true' : 'false'}">Aprobar</button><button type="button" data-modo="rechazar" aria-expanded="${abierta?.id === s.id && abierta.modo === 'rechazar' ? 'true' : 'false'}">Rechazar</button></span></td></tr>${abierta?.id === s.id ? html`<tr data-decide="${s.id}"><td colspan="5">${decision(s)}</td></tr>` : ''}`; };
-    pintar($('#aprobar'), html`<section class="grupo"><h2>Por aprobar <span class="cuenta">${num(sol.length)}${mas ? ' o más' : ''}</span></h2><p class="ayuda">Equipos que instalaron Keeper y esperan una decisión. Primero el que más espera.</p>${aviso ? html`<p class="nota" role="status">${aviso}</p>` : ''}
+    pintar($('#aprobar'), html`<section class="grupo"><h2>Por aprobar <span class="cuenta">${num(sol.length)}${mas ? ' o más' : ''}</span></h2><p class="ayuda">Equipos que instalaron Keeper y esperan una decisión. Primero el que más espera.</p>${aviso ? html`<p class="nota" role="status" tabindex="-1">${aviso}</p>` : ''}
       ${sol.length ? tabla('Equipos por aprobar', 'pila', ['Equipo', 'Pide asignarse a', 'Por qué está detenido', 'Qué hacer', 'Decisión'], sol.map(fila)) : html`<p class="nada">No queda ninguno por aprobar.</p>`}<p class="nota">El instalador, las llaves y los equipos esperados siguen en <a href="/alta.php">el panel actual</a>.</p></section>`);
   }
   function abrirDecision(id, modo) {
@@ -108,10 +108,10 @@ export function abrir(main, filtro, { empresaDe, titulo }) {
       else await datos.rechazar(s.tenant_id, s.id);
       if (cerrada) return;
       aviso = modo === 'aprobar' ? `${s.hostname} aprobado. Falta que el equipo se conecte: suele tardar unos minutos.` : `${s.hostname} rechazado.`;
-      abierta = null; await solicitudes(true); if (!cerrada) buscar();
+      abierta = null; await solicitudes(true); if (cerrada) return; buscar(false, true); $('#aprobar [role=status]')?.focus({ preventScroll: true });
     } catch (e) {
       if (cerrada) return;
-      if (e.status === 409 && !e.problem?.detail) { aviso = `Otra persona ya decidió sobre ${s.hostname}. La lista está al día.`; abierta = null; await solicitudes(true); return; }
+      if (e.status === 409 && !e.problem?.detail) { aviso = `Otra persona ya decidió sobre ${s.hostname}. La lista está al día.`; abierta = null; await solicitudes(true); $('#aprobar [role=status]')?.focus({ preventScroll: true }); return; }
       boton.disabled = false; dice(t.errorAprobar(e, errorMessage(e))); if (modo === 'aprobar' && /^person_/.test(e.problem?.detail || '')) { f.person.setAttribute('aria-invalid', 'true'); f.person.focus(); }
     }
   }

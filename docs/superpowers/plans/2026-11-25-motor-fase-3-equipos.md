@@ -266,3 +266,15 @@ La prueba (5) es la más importante de la fase: es lo que necesitan 3 equipos de
 1. Reasignar deja de quitarle la llave al equipo (tarea 1). Recomendado: sí.
 2. No listar en «Qué revisar» las fallas que tiene más de la mitad de los equipos. Recomendado: sí.
 3. Las acciones remotas se quedan en la fase 4 y el instalador en la 6, con enlace al panel actual mientras tanto. Recomendado: sí.
+
+## Resultado (25 de noviembre, 22:06 UTC, sin publicar)
+
+Aprobado por el dueño con las tres decisiones. Construido en `motor-1125`.
+
+- **Tarea 1:** la prueba vio el 401 antes del arreglo (llave anulada). Está en `tests/engine-devices.php` y no en `tests/admin.php`, para que corra en la vuelta corta del motor; la de `admin.php` sigue igual.
+- **Tarea 4:** la prueba de reinstalar y recuperar el mismo equipo pasa: mismo `device_id`, una llave, la vieja fuera y un envío aceptado.
+- **Medido en devkeep, solo lecturas, con las clases nuevas desde una carpeta temporal:** lista de 188 equipos en 4 páginas, 44, 26, 19 y 18 ms, sin repetir. 149 conectados, 165 en 24 h, 17 sin conectar, 26 devueltos. 36 con falla propia; Actividad (133) y Sesión (131) salen como comunes. Por aprobar: 18 ms, 5, y las 3 de serie repetida con `recovers`. Quién lo ha tenido: 2 ms. 10 equipos al azar iguales a la base y a su asignación vigente.
+- **Suite completa:** 9.531 comprobaciones. **Navegador:** 254 en Firefox y 254 en Chromium.
+- **Contra la API real (base de pruebas):** aprobar la reinstalación, rechazar, reasignar, perdido y cerrar el caso, cinco veces seguidas sin error. Ese ensayo encontró una falla que las simuladas no veían: al guardar, la ficha se rehacía entera y el siguiente clic caía en otro lugar. Ahora se relee y se pinta en su lugar; tiene prueba.
+- **Registro del equipo:** los 26 códigos que llegaron en 3 días tienen texto. Uno desconocido se muestra tal cual, porque es para soporte.
+- **Falta:** la variante para devkeep, la frase del dueño, y reasignar un equipo de prueba con él (paso 6).
