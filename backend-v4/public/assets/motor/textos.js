@@ -64,3 +64,66 @@ export const CONTRATO = { contratado: 'Contratado', retirado: 'Retirado' };
 export const MONITOREO = { monitored: 'Se monitorea', excluded: 'Excluida' };
 export const DIAS = ['', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom'];
 export const NO_LABORABLE = { holiday: 'Festivo', absence: 'Ausencia', no_schedule: 'Sin jornada' };
+
+// ---- Módulos --------------------------------------------------------------------------------------------------------------
+const eq = n => n === null ? '' : `${n} ${n === 1 ? 'equipo' : 'equipos'}`, av = n => n === null ? '' : `${n} avisos en 24 h`;
+// Título, explicación y cuenta de cada falla. Un código que no esté aquí sale como «Sin detalle».
+const FALLA = {
+  capture_gap: ['La medición se corta', 'El agente descarta el tramo cuando pasan más de 30 segundos entre dos mediciones o el reloj salta. Dormir el equipo lo explica en parte; la causa completa no está investigada.', eq],
+  stale: ['Conectados sin dato nuevo', 'Están en línea, pero su último resumen del día tiene más de 2 horas.', eq],
+  session_capture_lost: ['La captura se cae y se reinicia sola', 'Mientras se reinicia no se mide actividad ni ventanas.', eq],
+  per_app_missing: ['Falta el tiempo de llamada por aplicación', 'El agente no manda ese dato con cada ventana: solo llega el total del día. Llega con la versión 4.0.31.', () => ''],
+  audit_not_blocking: ['Aplicado en modo aviso', 'La regla registra pero no bloquea. No es un error: está configurado así.', eq],
+  InvalidOperationException: ['El equipo no pudo aplicarlo', 'Windows rechazó el cambio. En instalación de programas, la causa más probable es Windows Home.', eq],
+  release_rolled_back: ['La actualización se devolvió', 'Instalaron la versión nueva, no lograron conectarse y volvieron a la anterior. No reintentan hasta que salga una más nueva.', eq],
+  creating: ['Todavía en proceso', 'Windows está creando el punto de restauración.', eq],
+  restore_point_failed: ['Windows no creó el punto', 'El equipo lo intentó en las últimas 24 horas y falló.', eq],
+  time_resync_failed: ['El servicio de hora respondió con error', 'El equipo no pudo sincronizar su reloj en las últimas 24 horas.', eq],
+  legacy_k3_running: ['Keeper 3 sigue corriendo', 'El programa viejo está abierto en el equipo. Keeper solo lo detecta: no lo cierra ni lo desinstala.', eq],
+  missing_encryption: ['El cifrado de disco no se lee', 'El agente todavía no recoge ese dato.', eq],
+  missing_serial: ['Sin número de serie', 'La BIOS del equipo no lo entrega.', eq],
+  no_windows: ['Con actividad y sin ventanas', 'Llevan más de 2 horas de actividad y no ha llegado ninguna ventana.', n => `${n} ${n === 1 ? 'persona' : 'personas'}`],
+  unknown_pages: ['Páginas que Keeper no reconoce', 'Cuentan como su navegador mientras el agente no lea el dominio.', n => `${n} % del tiempo en sitios de hoy`],
+  unclassified: ['Programas sin clasificar', 'Nadie dijo si cuentan como productivos. Suman a focus, no a productividad.', n => `${n} % del tiempo de hoy`],
+  outside: ['Puntos fuera de sede', 'Si ninguna sede tiene red ni zona configurada, todos salen así.', n => `${n} puntos en 24 h`],
+  no_coordinate: ['Puntos sin coordenada', 'Windows no entregó la posición.', n => `${n} puntos en 24 h`],
+  pending_logoff: ['Falta que la persona cierre sesión', 'El endurecimiento quedó listo y se completa al cerrar sesión.', eq],
+  in_progress: ['En curso', 'El endurecimiento va por la mitad.', eq],
+  recovery_required: ['Quedó a medias', 'El endurecimiento falló y hay que recuperarlo.', eq],
+  command_failed: ['Órdenes que fallaron', 'El equipo las recibió y no pudo hacerlas.', n => `${n} en 30 días`],
+  command_expired: ['Órdenes que vencieron', 'El equipo no se conectó a tiempo.', n => `${n} en 30 días`],
+  cron_failed: ['El último cálculo falló', 'La tarea terminó en error.', () => ''], cron_stale: ['El cálculo está atrasado', 'Lleva más de 2 horas sin terminar bien.', () => ''], cron_never: ['Nunca se ha calculado', 'La tarea no ha corrido.', () => ''],
+  sync_failed: ['La última conexión con One falló', 'Los datos nuevos no han llegado.', () => ''], sync_blocked: ['La última conexión con One se detuvo', 'Espera una revisión en Fuentes de datos.', () => ''],
+  no_passes: ['Sin pasos por puerta en 24 horas', 'Puede ser un día sin gente en la oficina.', () => ''], no_source: ['Sin fuente conectada', 'Ninguna fuente entrega este dato.', () => ''],
+  empty_source: ['One responde, pero la lista llega vacía', 'Quien está de vacaciones queda como si no hubiera trabajado.', () => 'Ninguna ausencia'],
+  unreviewed: ['Nadie revisa los avisos', 'Están guardados y abiertos. Un aviso que nadie mira no sirve, y tampoco prueba nada contra la persona.', n => `${n} avisos`],
+  empty_list: ['La lista de programas sospechosos está vacía', 'Sin lista no hay nada que detectar.', () => ''],
+  not_built: ['No existe todavía', 'Está dibujado en el diseño; falta construirlo.', () => ''],
+  not_calculated: ['El servidor no pudo calcularlo', 'Falló la lectura en la última vuelta. Se intenta de nuevo en 10 minutos.', () => ''],
+  not_configured: ['Falta configurar el registro de accesos', 'El servidor no sabe de qué archivo leerlo.', () => ''], log_unreadable: ['No se puede leer el registro de accesos', 'El archivo no existe o no tiene permiso.', () => ''],
+};
+export function falla(f) {
+  const http = /^http_(\d{3})$/.exec(f.code), campo = /^missing_/.test(f.code) && !FALLA[f.code];
+  const x = FALLA[f.code] || (http ? [Number(http[1]) >= 500 ? 'El servidor rechazó envíos' : 'Envíos no aceptados', Number(http[1]) >= 500 ? 'Los equipos reintentan solos, pero el dato llega tarde.' : 'Equipos con sesión vencida, retirados o con un dato que no cumple. Es normal en pocas cantidades.', n => `${n} con respuesta ${http[1]} en 10 min`] : campo ? ['Falta un dato del inventario', 'Algunos equipos no lo entregan.', eq] : null);
+  return x ? [x[0], x[1], x[2](f.amount)] : [SIN, '', f.amount === null ? '' : eq(f.amount)];
+}
+const RAZON = { applied: 'Aplicado', audit_not_blocking: 'Solo avisa, no bloquea', no_report: 'No ha enviado su primer reporte', agent_old: 'El agente no lo reporta', unknown: 'No informa', unsupported: 'No aplica en este equipo', disabled: 'Apagado por regla', waiting_panel: 'Espera la orden', waiting_order: 'Espera la orden', done: 'Completo', pending_logoff: 'Falta cerrar sesión', in_progress: 'En curso', recovery_required: 'Requiere recuperación', creating: 'En proceso',
+  none: 'Sin avisos', no_notice: 'Sin aviso hoy', first_login: 'Primer ingreso', late_login: 'Ingreso tarde', today: 'Dato de hoy', no_data_today: 'Sin dato hoy', stale: 'Dato de hace más de 2 horas', capture_gap: 'Cortes de medición', session_capture_lost: 'Caídas de la captura', complete: 'Completo', missing_serial: 'Sin número de serie', missing_encryption: 'Sin cifrado' };
+/** Motivo de un equipo en un módulo, con su cantidad cuando la hay. */
+export function razon(codigo, n, modulo) {
+  const texto = RAZON[codigo] || (FALLA[codigo] ? FALLA[codigo][0] : codeText(codigo)) || SIN;
+  if (n === null || n === undefined) return texto;
+  return modulo === 'llamadas' ? `${Math.round(n / 60)} min en llamada` : modulo === 'endurecimiento' ? `${texto}, paso ${n}` : `${texto}: ${n}`;
+}
+const HECHO = { notices: 'Avisos en 24 horas', accepted: 'Envíos aceptados en 10 minutos', points_24h: 'Puntos en 24 horas', passes_24h: 'Pasos en 24 horas', absences: 'Ausencias guardadas', runs_30d: 'Ejecuciones en 30 días', suspicious_idle: 'Avisos por inactividad', after_hours_pattern: 'Avisos por trabajo fuera de horario', foreign_app: 'Avisos por programa externo', remote_desktop: 'Avisos por escritorio remoto', succeeded: 'Órdenes hechas', failed: 'Órdenes que fallaron', expired: 'Órdenes vencidas', pending: 'Órdenes por entregar', delivered: 'Órdenes entregadas', cancelled: 'Órdenes canceladas', running: 'Órdenes en curso' };
+const CAMPO = { cpu: 'Procesador', ram: 'Memoria', disk: 'Disco', windows: 'Edición de Windows', serial: 'Número de serie', encryption: 'Cifrado de disco' };
+/** Datos sueltos del módulo para su tabla; lo que no se reconoce no se muestra. */
+export function hechos(f) {
+  const out = [];
+  for (const [k, v] of Object.entries(f)) {
+    if (k === 'versions') for (const [ver, n] of Object.entries(v)) out.push([`Agente ${ver}`, eq(n)]);
+    else if (k === 'fields') for (const [c, n] of Object.entries(v)) out.push([CAMPO[c] || SIN, eq(n)]);
+    else if (HECHO[k]) out.push([HECHO[k], String(v)]);
+  }
+  return out;
+}

@@ -23,8 +23,8 @@ const fila = (p, todas) => html`<li><a class="persona" href="#/p/${p.tenant_id}/
   <span><em>Último dato: </em>${p.device ? hace(p.device.last_seen_at) : 'nunca'}</span><span>${endurecido(p)}</span><span>${revisar(p)}</span></a></li>`;
 
 /** El último día con jornada, hasta 5 atrás: un festivo o un domingo no se muestran como 0 %. */
-async function ultimoDia(empresa) {
-  for (let n = 1; n <= 5; n++) {
+async function ultimoDia(empresa, vigente) {
+  for (let n = 1; n <= 5 && vigente(); n++) {
     const dia = correr(empresa.today, -n), r = await datos.resumenDia(empresa.id, dia, correr(dia, 1));
     if (r.person_days_expected > 0) return { dia, r };
   }
@@ -72,7 +72,7 @@ export function abrir(main, filtro, { empresas, empresaDe, titulo, elegir }) {
     if (!una) return;
     pintar($('#cifras'), cargando('Leyendo el último día…'));
     let d = null;
-    try { d = await ultimoDia(una); }
+    try { d = await ultimoDia(una, () => !cerrada); }
     catch (e) { if (!cerrada) pintar($('#cifras'), error(`No se pudo leer el último día. ${errorMessage(e)}`, 'cifras')); return; }
     if (cerrada) return;
     const sin = d ? d.r.person_days_expected - d.r.person_days_reported : 0;

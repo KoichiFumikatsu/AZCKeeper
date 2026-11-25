@@ -19,7 +19,7 @@ function cronRunsTests(Database $db): void
     $before = $GLOBALS['checks'];
     $db->run('DELETE FROM cron_runs');
     $jobs = CronRun::health($db);
-    check(array_column($jobs, 'job') === ['productivity', 'retention'] && array_unique(array_column($jobs, 'status')) === ['never'], 'sin corridas: ambos trabajos en never');
+    check(array_column($jobs, 'job') === ['productivity', 'retention', 'health'] && array_unique(array_column($jobs, 'status')) === ['never'], 'sin corridas: ambos trabajos en never');
 
     CronRun::start($db, 'productivity');
     $j = cronJob(CronRun::health($db), 'productivity');

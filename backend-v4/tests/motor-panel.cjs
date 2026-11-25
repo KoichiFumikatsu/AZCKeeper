@@ -22,9 +22,9 @@ const P3 = gente(3, { state: 'no_device', device: null, devices: 0, hardening: n
 const P4 = gente(4, { tenant_id: B, tenant_name: 'Empresa Dos', firm: null, company: null });
 const TODOS = [P2, P3, P1, P4];
 const D = (day, x = {}) => ({ day, reported: true, active_seconds: 15000, idle_seconds: 1200, locked_seconds: null, call_seconds: 600, productive_seconds: 12000, window_active_seconds: 15000, unclassified_seconds: 150, unclassified_percent: 1, productivity_percent: 41.67, focus_score: 50, distraction_percent: 50,
-  first_activity: `${day}T12:56:00Z`, last_activity: `${day}T21:10:00Z`, late_seconds: 1260, status: 'tarde', non_working_reason: null, expected_seconds: 28800, workday_expected_seconds: 28800, workday_productive_seconds: 12000, workday_neutral_seconds: 2400, ...x });
-const totales = { active_seconds: 15000, idle_seconds: 1200, locked_seconds: null, call_seconds: 600, productivity_percent: 41.67, focus_score: 50, distraction_percent: 50, unclassified_percent: 1, unclassified_seconds: 150, window_active_seconds: 15000, workday_expected_seconds: 28800, workday_productive_seconds: 12000, workday_neutral_seconds: 2400 };
-const semana = [D(dia(-6), { reported: false, active_seconds: 0, idle_seconds: 0, expected_seconds: 0, non_working_reason: 'holiday', status: 'no_laborable', first_activity: null, last_activity: null }), D(dia(-5), { reported: false, active_seconds: 0, status: 'sin_actividad', first_activity: null, last_activity: null }), D(dia(-4), { status: 'a_tiempo', locked_seconds: 900 }), D(hoy)];
+  first_activity: `${day}T12:56:00Z`, last_activity: `${day}T21:10:00Z`, late_seconds: 1260, status: 'tarde', non_working_reason: null, expected_seconds: 28800, workday_expected_seconds: 28800, workday_productive_seconds: 12000, workday_neutral_seconds: 2400, after_hours_active_seconds: 0, ...x });
+const totales = { after_hours_active_seconds: 4500, active_seconds: 15000, idle_seconds: 1200, locked_seconds: null, call_seconds: 600, productivity_percent: 41.67, focus_score: 50, distraction_percent: 50, unclassified_percent: 1, unclassified_seconds: 150, window_active_seconds: 15000, workday_expected_seconds: 28800, workday_productive_seconds: 12000, workday_neutral_seconds: 2400 };
+const semana = [D(dia(-6), { reported: false, active_seconds: 0, idle_seconds: 0, expected_seconds: 0, non_working_reason: 'holiday', status: 'no_laborable', first_activity: null, last_activity: null }), D(dia(-5), { reported: false, active_seconds: 0, status: 'sin_actividad', first_activity: null, last_activity: null }), D(dia(-4), { status: 'a_tiempo', locked_seconds: 900, after_hours_active_seconds: 4500 }), D(dia(-3), { after_hours_active_seconds: null }), D(hoy)];
 const fn = (code, name, state, decided_by, reason, detail = {}) => ({ code, name, state, decided_by, reason, detail });
 const alcance = { user_id: P1.id, plan: u(600, 'Completo'), monitoring: 'monitored', employment_status: 'contratado', boss: u(601, 'Jefa Uno'), schedule: { id: id(602), name: 'Oficina', timezone: 'America/Bogota', days: [1, 2, 3, 4, 5], start_local: '08:00', end_local: '17:30', lunch_start_local: '12:30', lunch_end_local: '13:30', margin_minutes: 15, holiday_calendar: 'Colombia' },
   functions: [fn('productividad', 'Actividad y productividad', 'working', 'plan', 'ok'), fn('web', 'Bloqueo de sitios web', 'working', 'rule', 'applied', { rule_scope: 'site', rule_target: 'Sede Norte', blocked: 8, allowed: 1 }), fn('instalaciones', 'Control de instalación', 'partial', 'keeper', 'only_warns', { rule_scope: 'tenant', blocked: 1, allowed: 0 }),
@@ -33,9 +33,15 @@ const entrega = { user_id: P1.id, data: [{ code: 'activity', route: '/users/{id}
 const ventanas = [{ process_name: 'chrome', app: 'Google Chrome', site: 'Página sin reconocer', active_seconds: 6000, idle_seconds: 0, sessions: 9, category: 'productive', category_source: 'browser', titles: [{ title: `Caso ${MALO}`, active_seconds: 4000 }] }, { process_name: 'chrome', app: 'Google Chrome', site: 'WhatsApp Web', active_seconds: 3000, idle_seconds: 0, sessions: 4, category: 'productive', category_source: 'company', titles: [] },
   ...['WINWORD', 'OUTLOOK', 'EXCEL', 'Zoom', 'raro', 'Spotify', 'notepad'].map((x, i) => ({ process_name: x, app: x, site: null, active_seconds: 900 - i * 100, idle_seconds: 0, sessions: 1, category: x === 'raro' ? 'unclassified' : x === 'Spotify' ? 'unproductive' : x === 'notepad' ? 'neutral' : 'productive', category_source: x === 'raro' ? 'nobody' : 'base' })), { process_name: 'Keeper', app: 'Keeper', site: null, active_seconds: 50, idle_seconds: 0, sessions: 1, category: 'system', category_source: 'base' }];
 const bloques = { user_id: P1.id, day: hoy, timezone: 'America/Bogota', working_day: true, non_working_reason: null, schedule: { start_local: '08:00', end_local: '17:30', lunch_start_local: '12:30', lunch_end_local: '13:30' }, moments: {}, lunch: null, totals: {},
-  blocks: [{ kind: 'activity', started_at: `${hoy}T13:00:00Z`, ended_at: `${hoy}T15:00:00Z`, active_seconds: 7000, idle_seconds: 200, period: 'work_hours', apps: [{ process_name: 'WINWORD', app: 'Word', active_seconds: 7000 }] }, { kind: 'away', started_at: `${hoy}T15:00:00Z`, ended_at: `${hoy}T15:30:00Z`, period: 'work_hours' }] };
+  blocks: [{ kind: 'activity', started_at: `${hoy}T13:00:00Z`, ended_at: `${hoy}T15:00:00Z`, active_seconds: 7000, idle_seconds: 200, period: 'work_hours', apps: [{ process_name: 'WINWORD', app: 'Word', active_seconds: 7000 }] }, { kind: 'away', started_at: `${hoy}T15:00:00Z`, ended_at: `${hoy}T15:30:00Z`, period: 'work_hours' }, { kind: 'activity', started_at: `${hoy}T22:45:00Z`, ended_at: `${hoy}T23:30:00Z`, active_seconds: 2600, idle_seconds: 0, period: 'after_hours', apps: [{ process_name: 'chrome', app: 'Google Chrome', active_seconds: 2600 }] }] };
 const equipo = { id: DEV, hostname: 'PC-1', asset_code: null, agent_version: '4.0.30', os_edition: 'Windows 11 Pro', cpu: 'Procesador', ram_bytes: 17179869184, disk_bytes: 511000000000, policy_version: 12, last_seen_at: hace(2), legacy_k3: { running: false, autostart: false, installed: true }, smart_app_control: 'off' };
 const seguridad = { device_id: DEV, event_id: id(700), observed_at: hace(50), controls: [{ control_id: 'WebEnforcer', state: 'applied', observed_at: ahora }, { control_id: 'InstallEnforcer', state: 'unknown', error_code: 'audit_not_blocking', observed_at: ahora }, { control_id: 'UpdateManager', state: 'failed', error_code: 'InvalidOperationException', observed_at: ahora }, { control_id: 'ControlNuevo', state: 'unknown', observed_at: ahora }] };
+const mod = (code, name, x = {}) => ({ code, name, brings: `Lo que trae ${name}`, from: 'Origen de prueba', origin: 'device', per_device: true, state: 'ok', with_data: 188, expected: 188, last_data_at: hace(5), steps: ['ok', 'ok', 'ok', 'na', 'ok'].map((s, i) => ({ state: s, text: `Paso ${i}` })), failures: [], companies: [{ id: A, name: 'Grupo Uno', state: 'ok' }], ...x });
+const modulos = [mod('web', 'Bloqueo web'), mod('instalacion', 'Instalación de programas', { state: 'failing', steps: ['failing', 'ok', 'ok', 'ok', 'ok'].map((s, i) => ({ state: s, text: `Paso ${i}` })), failures: [{ code: 'InvalidOperationException', step: 0, warn: false, amount: 8 }, { code: 'audit_not_blocking', step: 0, warn: true, amount: 179 }] }),
+  mod('ausencias', 'Ausencias', { origin: 'external', per_device: false, state: 'failing', with_data: null, expected: null, last_data_at: null, failures: [{ code: 'empty_source', step: 1, warn: false, amount: 0 }] }), mod('recepcion', 'Recepción de datos', { origin: 'server', per_device: false, state: 'unknown', with_data: null, expected: null, failures: [{ code: 'log_unreadable', step: 1, warn: false, amount: null }] }),
+  mod('ubicacion', 'Ubicación del equipo', { state: 'off', failures: [{ code: 'codigo_que_no_existe', step: 0, warn: true, amount: 2 }] }), mod('sitios', 'Sitios web', { origin: 'server', per_device: false, with_data: 160, expected: null, failures: [{ code: 'unknown_pages', step: 3, warn: true, amount: 42 }] })];
+const pieza = (n, x = {}) => ({ tenant_id: A, device_id: id(900 + n), hostname: `PC-${n}`, user: { id: P1.id, name: `Equipo de ${MALO}` }, state: 'ok', reason: 'audit_not_blocking', amount: null, last_data_at: hace(30), ...x });
+const diagnostico = { user_id: P1.id, device_id: DEV, calculated_at: hace(4), stale: false, data: [{ code: 'sesion', name: 'Sesión del usuario', state: 'failing', reason: 'session_capture_lost', amount: 19, last_data_at: hace(10) }, { code: 'endurecimiento', name: 'Endurecimiento', state: 'ok', reason: 'done', amount: 7, last_data_at: null }, { code: 'llamadas', name: 'Llamadas', state: 'ok', reason: 'today', amount: 1800, last_data_at: hace(3) }, { code: 'x', name: 'Otro', state: 'missing', reason: 'codigo_raro', amount: null, last_data_at: null }] };
 const ordenes = { data: [{ id: id(800), type: 'restart', status: 'succeeded', created_at: hace(3000) }], next_cursor: null, generated_at: ahora, data_through: ahora };
 
 (async () => {
@@ -45,7 +51,7 @@ const ordenes = { data: [{ id: id(800), type: 'restart', status: 'succeeded', cr
   let checks = 0; const ok = (c, t) => { assert.ok(c, t); checks++; };
   try {
     for (let i = 0; i < 50; i++) { try { await fetch(`${BASE}/login.php`); break; } catch { await new Promise(r => setTimeout(r, 100)); } }
-    const estado = { caida: '', failed: [], llamadas: [], seg: seguridad, dash: 0, actividad: null };
+    const estado = { calculado: hace(4), atrasado: false, diag: null, caida: '', failed: [], llamadas: [], seg: seguridad, dash: 0, actividad: null };
     const responder = async route => {
       const url = new URL(route.request().url()), p = url.pathname.slice(3), q = url.searchParams, tenant = route.request().headers()['x-tenant-id'];
       estado.llamadas.push({ p, q: Object.fromEntries(q), tenant });
@@ -66,6 +72,14 @@ const ordenes = { data: [{ id: id(800), type: 'restart', status: 'succeeded', cr
       if (/\/windows$/.test(p)) return json({ data: ventanas });
       if (/\/functions$/.test(p)) return json(alcance);
       if (/\/delivery$/.test(p)) return json(entrega);
+      if (p === '/engine/modules') return json({ generated_at: ahora, calculated_at: estado.calculado, stale: estado.atrasado, data: estado.calculado ? modulos : [] });
+      const unModulo = /^\/engine\/modules\/([a-z0-9]+)$/.exec(p);
+      if (unModulo) {
+        const m = modulos.find(x => x.code === unModulo[1]); if (!m) return json({ code: 'resource_not_found', status: 404, title: 'x' }, 404);
+        const otra = q.get('cursor') === 'mas', dev = m.per_device ? (otra ? [pieza(3)] : [pieza(1, { state: 'failing', reason: 'InvalidOperationException' }), pieza(2, { state: 'missing', reason: 'agent_old', last_data_at: null })]) : [];
+        return json({ generated_at: ahora, calculated_at: estado.calculado, stale: estado.atrasado, module: m, facts: [{ tenant_id: A, facts: { versions: { '4.0.30': 144 }, accepted: 704, raro: 1 } }], counts: { failing: dev.length ? 1 : 0, missing: dev.length ? 1 : 0, off: 0, ok: dev.length ? 1 : 0 }, devices: dev, next_cursor: m.per_device && !otra ? 'mas' : null });
+      }
+      if (/\/diagnosis$/.test(p)) return json(estado.diag || diagnostico);
       if (/\/security$/.test(p)) return estado.seg ? json(estado.seg) : json({ code: 'resource_not_found', status: 404, title: 'x' }, 404);
       if (/\/commands$/.test(p)) return json(ordenes);
       if (p === `/devices/${DEV}`) return json(equipo);
@@ -124,6 +138,33 @@ const ordenes = { data: [{ id: id(800), type: 'restart', status: 'succeeded', cr
       await ctx.close();
     }
 
+    // Módulos.
+    for (const ancho of [1366, 375]) {
+      const { ctx, page, errores } = await abrir({ tenant: null, plataforma: true }, ancho);
+      estado.dash = 0; await page.goto(`${BASE}/motor/`); await page.getByText('163 de 219 personas').waitFor(); estado.llamadas = [];
+      await page.getByRole('link', { name: 'Módulos', exact: true }).click(); await page.getByRole('heading', { level: 1, name: '2 de 6 módulos tienen algo fallando' }).waitFor();
+      const s = async x => page.locator(x).innerText(), t = await s('main');
+      ok(estado.llamadas.length === 1 && !estado.llamadas[0].tenant && await page.locator('#nav-modulos').getAttribute('aria-current') === 'page' && await page.locator('#nav-personas').getAttribute('aria-current') === null, 'módulos: una llamada y menú marcado');
+      ok(/Apagados o sin uso/.test(t) && /Traen datos/.test(t) && /Con fallas/.test(t) && /No se pudo calcular/.test(t) && t.indexOf('No se pudo calcular') < t.indexOf('Con fallas'), 'cuatro grupos; lo que no se pudo calcular va primero');
+      ok(/El equipo no pudo aplicarlo/.test(t) && /One responde, pero la lista llega vacía/.test(t) && /No se puede leer el registro de accesos/.test(t) && /Sin detalle/.test(t) && !/codigo_que_no_existe/.test(t) && /160 personas/.test(t) && /No depende de equipos/.test(t), 'qué falla y equipos con dato');
+      ok(await page.locator('.camino').first().getAttribute('aria-label').then(x => /Se captura: /.test(x)), 'el recorrido se lee con lector de pantalla');
+      await limpio(page, `módulos ${ancho}`); await page.screenshot({ path: path.join(SHOTS, `modulos-${ancho}.png`), fullPage: true });
+      await page.locator('#mq').fill('ubicacion'); ok(await page.locator('.fila').count() === 1, 'busca sin tildes'); await page.locator('#mq').fill('zzz'); await page.getByRole('button', { name: 'Quitar filtros' }).click(); ok(await page.locator('.fila').count() === 6, 'quitar filtros');
+      await page.locator('[data-origen="external"]').click(); ok(await page.locator('.fila').count() === 1 && await page.evaluate(() => document.activeElement.dataset.origen === 'external'), 'filtra por origen y conserva el foco'); await page.locator('[data-origen=""]').click();
+      await page.locator('a.fila', { hasText: 'Instalación' }).click(); await page.getByText('Equipo por equipo').waitFor();
+      const m = await s('main'); ok(/8 equipos/.test(m) && /179 equipos/.test(m) && /Agente 4.0.30/.test(m) && /144 equipos/.test(m) && /El agente no lo reporta/.test(m) && /Equipo de <img/.test(m) && !/raro/.test(m), 'un módulo: fallas, datos y equipos');
+      ok((await page.locator('#equipos tbody tr').first().innerText()).includes('Con falla'), 'primero los que fallan');
+      await limpio(page, `módulo ${ancho}`); await page.screenshot({ path: path.join(SHOTS, `modulo-${ancho}.png`), fullPage: true });
+      await page.getByRole('button', { name: 'Cargar más' }).click(); await page.waitForFunction(() => document.querySelectorAll('#equipos tbody tr').length === 3); ok(true, 'cargar más equipos');
+      await page.locator('#equipos a').first().click(); await page.getByText('Todo el período cabe en').waitFor(); ok(/#\/p\//.test(page.url()), 'el equipo lleva a la ficha');
+      await page.goto(`${BASE}/motor/#/m/noexiste`); await page.reload(); await page.getByText('Este módulo no está').waitFor();
+      estado.atrasado = true; await page.goto(`${BASE}/motor/#/modulos`); await page.reload(); await page.getByText('El cálculo está atrasado').waitFor(); estado.atrasado = false;
+      estado.calculado = null; await page.reload(); await page.getByText('Todavía no se ha calculado').waitFor(); ok(/158 de 222|158 de 220/.test(await s('main')), 'sin calcular no rompe'); estado.calculado = hace(4);
+      estado.caida = '/engine/modules'; await page.reload(); await page.getByText('No se pudo leer el estado de los módulos').waitFor(); estado.caida = ''; await page.locator('[data-reintentar]').click(); await page.getByRole('heading', { level: 1, name: '2 de 6' }).waitFor();
+      estado.llamadas = []; await page.locator('#empresa').selectOption(A); await page.waitForTimeout(200); ok(estado.llamadas.some(x => x.p === '/engine/modules' && x.q.tenant_id === A) && await page.locator('#caja-firma').isHidden(), 'la empresa filtra y la firma no aplica');
+      ok(!errores.length, `módulos ${ancho}: consola limpia ${errores.join(' | ')}`); await ctx.close();
+    }
+
     // Ficha.
     for (const ancho of [1366, 375]) {
       const { ctx, page, errores } = await abrir({ tenant: null, plataforma: true }, ancho);
@@ -134,6 +175,7 @@ const ordenes = { data: [{ id: id(800), type: 'restart', status: 'succeeded', cr
       ok(estado.llamadas.filter(x => !x.p.startsWith('/engine/')).every(x => x.tenant === A), 'cada lectura lleva su empresa');
       ok(await page.evaluate(() => document.activeElement.id === 'main'), 'el foco pasa a la ficha');
       const s = async x => page.locator(x).innerText();
+      ok(!estado.llamadas.some(x => /diagnosis/.test(x.p)), 'el diagnóstico no se pide al abrir');
       ok(/41,7 %/.test(await s('#s-pct')) && /56,3 %/.test(await s('#s-pct')) && /3 h 20 min de 8 h 00 min/.test(await s('#s-pct')) && /4 h 00 min de 8 h 00 min/.test(await s('#s-pct')), 'porcentajes de la API con su cuenta');
       ok(/Bloqueado\s+Sin datos/.test(await s('#cifras')), 'bloqueado sin medir no es cero');
       ok(/21 min tarde/.test(await s('#s-dias')), 'llegada tarde');
@@ -148,13 +190,18 @@ const ordenes = { data: [{ id: id(800), type: 'restart', status: 'succeeded', cr
       await page.locator('[data-grupo="pagina"]').click(); ok(/Página sin reconocer/.test(await s('#s-apps table')) && /Su navegador/.test(await s('#s-apps table')) && /WhatsApp Web/.test(await s('#s-apps table')), 'por página, con quién lo configuró');
       await page.locator('#s-apps details').first().locator('summary').click(); ok(/Caso <img/.test(await s('#s-apps')), 'el título se muestra como texto');
       await page.locator('[data-clase="unproductive"]').click(); ok(/Spotify/.test(await s('#s-apps table')) && !/WINWORD/.test(await s('#s-apps table')), 'filtro por clasificación'); await page.locator('[data-clase=""]').click();
-      ok(await page.locator('#s-bloques .seg').count() === 3 && await page.locator('#s-bloques .seg.uso').evaluate(x => parseFloat(x.style.width) > 0 && x.offsetWidth > 0), 'bloques con ancho');
+      ok(await page.locator('#s-bloques .seg').count() === 4 && await page.locator('#s-bloques .pista .seg.fuera').count() === 1 && await page.locator('#s-bloques .pista .jornada').count() === 1 && await page.locator('#s-bloques .seg.uso').first().evaluate(x => parseFloat(x.style.width) > 0 && x.offsetWidth > 0), 'bloques con ancho, con la jornada y lo de fuera de horario marcado');
+      ok(/Fuera de horario/.test(await s('#s-bloques')) && /1 h 15 min fuera de horario/.test(await s('#cifras')), 'fuera de horario en las cifras y en el día');
+      await page.locator('#s-bloques summary').click(); ok(/En uso, fuera de horario/.test(await s('#s-bloques')), 'y en la lista de bloques');
       await limpio(page, `ficha ${ancho}`); await page.screenshot({ path: path.join(SHOTS, `ficha-${ancho}.png`), fullPage: true });
       estado.llamadas = []; await page.locator('[data-periodo="semana"]').click(); await page.getByText('No laborable: festivo').waitFor(); await page.waitForTimeout(150);
       ok(estado.llamadas.map(x => x.p.split('/').pop()).sort().join() === 'activity,productivity,windows', `cambiar de período solo lee lo suyo (${estado.llamadas.map(x => x.p.split('/').pop())})`);
-      ok(/Sin datos: el equipo no se conectó/.test(await s('#s-dias')) && await page.locator('#s-bloques').isHidden() && /1 de 3 días laborables sin datos/.test(await s('#cifras')), 'un día sin datos no es cero');
+      ok(/Sin datos: el equipo no se conectó/.test(await s('#s-dias')) && await page.locator('#s-bloques').isHidden() && /1 de 4 días laborables sin datos/.test(await s('#cifras')), 'un día sin datos no es cero');
+      ok(await page.locator('#s-dias tbody .mini.aviso', { hasText: '1 h 15 min' }).count() === 1 && /Sin datos/.test(await page.locator('#s-dias tbody tr').nth(1).locator('td').nth(5).innerText()) && /^0 min/.test(await page.locator('#s-dias tbody tr').first().locator('td').nth(5).innerText()), 'columna fuera de horario: con tiempo, sin dato y en cero');
       await limpio(page, `ficha semana ${ancho}`);
       estado.caida = '/windows'; await page.locator('[data-periodo="ayer"]').click(); await page.locator('#s-apps [data-reintentar]').waitFor(); ok(/Mé?|En uso/.test(await s('#s-dias')) && await page.locator('#s-dias table').count() === 1, 'una sección caída no tapa las demás'); estado.caida = ''; await page.locator('#s-apps [data-reintentar]').click(); await page.getByText('Todo el período cabe en').waitFor();
+      await page.locator('[data-ir="s-diag"]').click(); await page.getByText('Caídas de la captura: 19').waitFor();
+      ok(/1 con falla, 1 sin dato y 0 apagados/.test(await s('#s-diag')) && /Completo, paso 7/.test(await s('#s-diag')) && /30 min en llamada/.test(await s('#s-diag')) && /Sin detalle/.test(await s('#s-diag')) && !/codigo_raro/.test(await s('#s-diag')) && await page.locator('#s-diag a[href="#/m/sesion"]').count() === 1 && estado.llamadas.filter(x => /diagnosis/.test(x.p)).length === 1, 'diagnóstico: una llamada, fallas primero y enlace al módulo');
       await page.locator('[data-ir="s-prot"]').click(); ok(await page.evaluate(() => document.activeElement.id === 's-prot'), 'el índice lleva a la sección');
       await page.getByRole('link', { name: 'Todas las personas' }).click(); await page.getByRole('heading', { level: 1, name: 'Busca a una persona' }).waitFor();
       ok(!errores.length, `ficha ${ancho}: consola limpia ${errores.join(' | ')}`);
@@ -162,6 +209,7 @@ const ordenes = { data: [{ id: id(800), type: 'restart', status: 'succeeded', cr
       estado.actividad = { data: [D(hoy, { reported: false, active_seconds: 0, first_activity: null, last_activity: null, status: 'sin_actividad' })], totals: { ...totales, active_seconds: 0, locked_seconds: null, productivity_percent: null, focus_score: null, workday_expected_seconds: 0 } }; estado.llamadas = [];
       await page.goto(`${BASE}/motor/#/p/${A}/${P3.id}`); await page.reload(); await page.getByText('no tiene ningún equipo en Keeper').waitFor(); await page.getByText('no se calcula ningún porcentaje').waitFor();
       ok(/Sin datos: no tiene equipo en Keeper/.test(await s('#s-dias')) && !estado.llamadas.some(x => x.p.startsWith('/devices/') || x.p === '/reports/productivity') && !/0 min/.test(await s('#cifras')), 'sin equipo: sin datos y sin llamadas de más'); await limpio(page, `sin equipo ${ancho}`);
+      estado.diag = { ...diagnostico, device_id: null, data: [] }; await page.locator('[data-ir="s-diag"]').click(); await page.getByText('Sin equipo no hay diagnóstico').waitFor(); estado.diag = null;
       estado.actividad = null; estado.seg = null; await page.goto(`${BASE}/motor/#/p/${A}/${P1.id}`); await page.reload(); await page.getByText('no ha enviado su primer reporte').waitFor(); estado.seg = seguridad;
       await page.goto(`${BASE}/motor/#/p/${A}/${id(999)}`); await page.reload(); await page.getByText('No encontramos a esta persona').waitFor();
       await page.goto(`${BASE}/motor/#/p/no/vale`); await page.reload(); await page.getByRole('heading', { level: 1, name: 'Busca a una persona' }).waitFor(); ok(true, 'rutas raras no rompen');

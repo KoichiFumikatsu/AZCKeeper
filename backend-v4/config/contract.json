@@ -1,5 +1,5 @@
 {
-  "source_sha256": "2936579ba7541401bada00d44784a2bdf348cd62b522f91c45c739620c9e5745",
+  "source_sha256": "5954da469ac28c04dc59d53b9bb622bd9452b3a4ed8960e618f7fd4a35188e4c",
   "paths": {
     "/me": {
       "get": {
@@ -24935,6 +24935,220 @@
         }
       }
     },
+    "/engine/modules": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "getEngineModules",
+        "x-multi-tenant": true,
+        "x-platform-only": true,
+        "summary": "Motor: getEngineModules",
+        "description": "Los módulos con su estado, calculado cada 10 minutos. Con varias empresas, el peor estado y la suma.",
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "x-permission": "equipos.ver",
+        "x-tenant-boundary": "Un contexto por empresa, con su permiso y alcance; X-Tenant-ID no filtra, tenant_id sí.",
+        "x-resources": [
+          "EngineHealth"
+        ],
+        "parameters": [
+          {
+            "name": "tenant_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Estado de los módulos",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineModules"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/engine/modules/{code}": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "getEngineModule",
+        "x-multi-tenant": true,
+        "x-platform-only": true,
+        "summary": "Motor: getEngineModule",
+        "description": "Un módulo y, si se mide por equipo, sus equipos (primero los que fallan).",
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "x-permission": "equipos.ver",
+        "x-tenant-boundary": "Un contexto por empresa, con su permiso y alcance; X-Tenant-ID no filtra, tenant_id sí.",
+        "x-resources": [
+          "EngineHealth"
+        ],
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9]{2,32}$"
+            }
+          },
+          {
+            "name": "tenant_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 50
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 2048
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Estado de los módulos",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineModulePage"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/users/{id}/diagnosis": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "getUserDiagnosis",
+        "x-platform-only": true,
+        "summary": "Motor: getUserDiagnosis",
+        "description": "El estado del equipo de la persona en cada módulo que se mide por equipo.",
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "x-permission": "equipos.ver",
+        "x-tenant-boundary": "Tenant validado contra sesión y alcance de rol (fuera del alcance, 404).",
+        "x-resources": [
+          "EngineHealth"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Tenant"
+          },
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Estado de los módulos",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonDiagnosis"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
     "/engine/companies": {
       "get": {
         "tags": [
@@ -31118,6 +31332,18 @@
         }
       }
     },
+    "EngineCalculated": {
+      "description": "Cuándo se calculó (la empresa más atrasada); null si todavía no se ha calculado.",
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "date-time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "EngineCompanies": {
       "type": "object",
       "additionalProperties": false,
@@ -31230,6 +31456,368 @@
           },
           "name": {
             "type": "string"
+          }
+        }
+      }
+    },
+    "EngineModule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "name",
+        "brings",
+        "from",
+        "origin",
+        "per_device",
+        "state",
+        "with_data",
+        "expected",
+        "last_data_at",
+        "steps",
+        "failures",
+        "companies"
+      ],
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "brings": {
+          "type": "string"
+        },
+        "from": {
+          "type": "string"
+        },
+        "origin": {
+          "type": "string",
+          "enum": [
+            "device",
+            "server",
+            "external"
+          ]
+        },
+        "per_device": {
+          "type": "boolean"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "failing",
+            "ok",
+            "off",
+            "unknown"
+          ],
+          "description": "failing con un solo equipo fallando; off apagado o sin uso; unknown no se pudo calcular."
+        },
+        "with_data": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expected": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last_data_at": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "steps": {
+          "type": "array",
+          "minItems": 5,
+          "maxItems": 5,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "state",
+              "text"
+            ],
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "failing",
+                  "warn",
+                  "ok",
+                  "off",
+                  "na",
+                  "unknown"
+                ]
+              },
+              "text": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "failures": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "code",
+              "step",
+              "warn",
+              "amount"
+            ],
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "step": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4
+              },
+              "warn": {
+                "type": "boolean"
+              },
+              "amount": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "companies": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "name",
+              "state"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "failing",
+                  "ok",
+                  "off",
+                  "unknown"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "EngineModulePage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "generated_at",
+        "calculated_at",
+        "stale",
+        "module",
+        "facts",
+        "counts",
+        "devices",
+        "next_cursor"
+      ],
+      "properties": {
+        "generated_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "calculated_at": {
+          "$ref": "#/components/schemas/EngineCalculated"
+        },
+        "stale": {
+          "type": "boolean"
+        },
+        "module": {
+          "$ref": "#/components/schemas/EngineModule"
+        },
+        "facts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "tenant_id",
+              "facts"
+            ],
+            "properties": {
+              "tenant_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "facts": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "counts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "failing",
+            "missing",
+            "off",
+            "ok"
+          ],
+          "properties": {
+            "failing": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "missing": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "off": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "ok": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "devices": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "tenant_id",
+              "device_id",
+              "hostname",
+              "user",
+              "state",
+              "reason",
+              "amount",
+              "last_data_at"
+            ],
+            "properties": {
+              "tenant_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "device_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "hostname": {
+                "type": "string"
+              },
+              "user": {
+                "$ref": "#/components/schemas/EngineUnit"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "failing",
+                  "ok",
+                  "off",
+                  "missing"
+                ]
+              },
+              "reason": {
+                "type": "string"
+              },
+              "amount": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "last_data_at": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "next_cursor": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "EngineModules": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "generated_at",
+        "calculated_at",
+        "stale",
+        "data"
+      ],
+      "properties": {
+        "generated_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "calculated_at": {
+          "$ref": "#/components/schemas/EngineCalculated"
+        },
+        "stale": {
+          "type": "boolean"
+        },
+        "data": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/EngineModule"
           }
         }
       }
@@ -37032,6 +37620,96 @@
         }
       }
     },
+    "PersonDiagnosis": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "user_id",
+        "device_id",
+        "calculated_at",
+        "stale",
+        "data"
+      ],
+      "properties": {
+        "user_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "device_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "calculated_at": {
+          "$ref": "#/components/schemas/EngineCalculated"
+        },
+        "stale": {
+          "type": "boolean"
+        },
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "code",
+              "name",
+              "state",
+              "reason",
+              "amount",
+              "last_data_at"
+            ],
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "failing",
+                  "ok",
+                  "off",
+                  "missing"
+                ]
+              },
+              "reason": {
+                "type": "string"
+              },
+              "amount": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "last_data_at": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
     "PersonFunctions": {
       "type": "object",
       "additionalProperties": false,
@@ -40943,7 +41621,8 @@
                 "type": "string",
                 "enum": [
                   "productivity",
-                  "retention"
+                  "retention",
+                  "health"
                 ]
               },
               "label": {
