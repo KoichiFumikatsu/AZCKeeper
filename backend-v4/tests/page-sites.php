@@ -4,7 +4,8 @@ use Keeper\{AccessScope,Database,Ingest,ProductivityWorker,Util};
 
 // Paginas del navegador (decision del dueño 2026-11-24). El sitio se busca en el titulo SIN el nombre del navegador: antes
 // «Google Chrome» hacia que casi toda ventana de Chrome quedara como sitio «Google». Una pagina que no se reconoce cuenta
-// como sin clasificar (no hereda la categoria del navegador) y sale en «paginas por revisar» si la usan 3 o mas personas.
+// como su navegador (decision del dueño 2026-11-25, hasta que el agente lea el dominio) y sale en «paginas por revisar» si
+// la usan 3 o mas personas.
 function pageTitleTests(): void
 {
     $before = $GLOBALS['checks'];
@@ -13,6 +14,14 @@ function pageTitleTests(): void
         'Recibidos - Gmail - Google Chrome' => 'Recibidos - Gmail', 'Expediente 12 - Google Chrome (Incógnito)' => 'Expediente 12', 'Case 12 - Google Chrome (Incognito)' => 'Case 12',
         "Caso 7 - Personal: Microsoft$zw Edge" => 'Caso 7', 'Caso 7 - Personal: Microsoft Edge' => 'Caso 7', "Caso 7 - Trabajo: Microsoft$zw Edge" => 'Caso 7',
         "Caso 7 - Gestor y 2 páginas más - Trabajo: Microsoft$zw Edge" => 'Caso 7 - Gestor', 'Caso 7 y 1 página más - Personal: Microsoft Edge' => 'Caso 7', "Caso 7 - Microsoft$zw Edge" => 'Caso 7',
+        // Edge en ingles, o en español con guion: el perfil va entre guiones (2026-11-25, 194 de 212 ventanas sin reconocer).
+        "Caso 7 - Gestor and 2 more pages - Profile 1 - Microsoft$zw Edge" => 'Caso 7 - Gestor', "Caso 7 and 1 more page - Work - Microsoft$zw Edge" => 'Caso 7',
+        "Caso 7 - Gestor - Work - Microsoft$zw Edge" => 'Caso 7 - Gestor', 'Caso 7 - Profile 2 - Microsoft Edge' => 'Caso 7', 'Caso 7 - Perfil 1 - Microsoft Edge' => 'Caso 7',
+        'Caso 7 - Personal - Microsoft Edge' => 'Caso 7', 'Caso 7 - Trabajo - Microsoft Edge' => 'Caso 7', "Nueva pestaña - [InPrivate] - Microsoft$zw Edge" => 'Nueva pestaña',
+        // Con «y N paginas mas» lo que sigue es siempre el perfil, se llame como se llame; sin eso, solo los nombres de Edge.
+        'Caso 7 - Gestor and 2 more pages - Firma Uno - Microsoft Edge' => 'Caso 7 - Gestor', 'Caso 7 y 2 páginas más - Firma Uno - Microsoft Edge' => 'Caso 7',
+        'Caso 7 - Gestor AZC - Microsoft Edge' => 'Caso 7 - Gestor AZC', 'Horario - Work in progress - Microsoft Edge' => 'Horario - Work in progress',
+        'Caso 7 - Work - Google Chrome' => 'Caso 7 - Work', 'Work - Microsoft Edge' => 'Work', 'Caso 7 - Work - Work - Microsoft Edge' => 'Caso 7 - Work',
         "Caso: prueba - Perfil azc-legal: Microsoft$zw Edge" => 'Caso: prueba', "Nueva pestaña - [InPrivate]: Microsoft$zw Edge" => 'Nueva pestaña',
         'Caso 9 — Mozilla Firefox' => 'Caso 9', 'Caso 9 - Mozilla Firefox' => 'Caso 9', 'Caso 9 — Navegación privada de Mozilla Firefox' => 'Caso 9',
         'Caso 9 — Mozilla Firefox Private Browsing' => 'Caso 9', 'Caso 9 - Opera' => 'Caso 9', 'Caso 9 - Brave' => 'Caso 9', 'Caso 9 - Vivaldi' => 'Caso 9', 'Caso 9 - Internet Explorer' => 'Caso 9',
@@ -55,8 +64,8 @@ function pageSitesTests(Database $db): void
         $db->run('UPDATE device_assignments SET starts_at=UTC_TIMESTAMP(6)-INTERVAL 9 DAY WHERE tenant_id=? AND device_id=?', [$t, Util::bin($token['device_id'])]);
         $people[$name] = ['user' => $o[$name]['id'], 'uid' => Util::id($o[$name]['id']), 'key' => $key, 'bearer' => $token['access_token'], 'device' => Util::bin($token['device_id']), 'at' => new DateTimeImmutable("$day 09:00", $zone), 'seq' => 0];
     }
-    // La empresa marco productivos el navegador y el sitio Google (como en produccion).
-    foreach (['chrome', 'msedge', 'firefox', 'site:Google'] as $k) { expect(adminRequest($platform, 'PUT', '/app-classification', ['key' => $k, 'category' => 'productive']), 200, "company classifies $k"); }
+    // La empresa marco productivos el navegador y el sitio Google (como en produccion), y un navegador poco productivo.
+    foreach (['chrome' => 'productive', 'msedge' => 'productive', 'firefox' => 'productive', 'site:Google' => 'productive', 'chrome.exe' => 'unproductive'] as $k => $c) { expect(adminRequest($platform, 'PUT', '/app-classification', ['key' => $k, 'category' => $c]), 200, "company classifies $k"); }
     expect(adminRequest($platform, 'POST', '/app-sites', ['name' => 'Sistema Raro', 'pattern' => 'Sistema Raro']), 200, 'company site without its own category');
     // Episodio enviado por el agente (batch o sync); devuelve lo guardado.
     $send = function (string $who, string $process, ?string $title, int $seconds, string $door = 'batch') use ($db, $t, &$people, $utc): array {
@@ -92,18 +101,19 @@ function pageSitesTests(Database $db): void
     $db->run('INSERT INTO episodes (tenant_id,device_id,event_id,user_id,device_assignment_id,user_assignment_id,event_date,started_at,ended_at,process_name,window_title,active_seconds,idle_seconds,call_seconds,body_hash) VALUES (?,?,?,?,?,?,?,?,?,?,?,80,0,0,?)',
         [$t, $old['device'], Util::bin(Util::uuid()), $old['user'], $da, $ua, $from->format('Y-m-d'), $from->format('Y-m-d H:i:s'), $from->modify('+80 seconds')->format('Y-m-d H:i:s'), 'chrome', 'Anterior - Gestor AZC - Google Chrome', random_bytes(32)]);
 
-    // 2) Calculo del dia: la pagina sin reconocer es sin clasificar aunque chrome y msedge sean productivos.
+    // 2) Calculo del dia: la pagina sin reconocer toma la categoria de su navegador (msedge productivo, chrome.exe no).
     $calc = function () use ($db, $t, $tid, $day): void {
         $db->run('INSERT INTO rollup_days (tenant_id,day) VALUES (?,?) ON DUPLICATE KEY UPDATE dirty=TRUE,input_revision=input_revision+1,finalized_at=NULL', [$t, $day]);
         for ($i = 0; $i < 10 && (new ProductivityWorker($db))->run($tid, 40, 60)['days'] > 0; $i++) {}
     };
     $summary = fn (string $who): array => array_map('intval', $db->one('SELECT window_active_seconds w,productive_seconds p,unproductive_seconds n,unclassified_seconds u FROM day_summary WHERE tenant_id=? AND day=? AND user_id=?', [$t, $day, $people[$who]['user']]));
     $calc();
-    // 600 Gmail + 330 Google + 200 Sistema Raro (hereda chrome) + 120 sin pagina + 900 Word + 80 viejo = 2230; 600 sin reconocer.
-    check($summary('ag808') === ['w' => 2830, 'p' => 2230, 'n' => 0, 'u' => 600], 'unrecognized pages are unclassified, the rest as before ' . json_encode($summary('ag808')));
+    // 600 Gmail + 330 Google + 200 Sistema Raro (hereda chrome) + 120 sin pagina + 900 Word + 80 viejo = 2230; sin reconocer:
+    // 100 en msedge (productivo) y 500 en chrome.exe (poco productivo).
+    check($summary('ag808') === ['w' => 2830, 'p' => 2330, 'n' => 500, 'u' => 0], 'unrecognized pages count as their browser, the rest as before ' . json_encode($summary('ag808')));
     check($summary('coord2') === ['w' => 700, 'p' => 700, 'n' => 0, 'u' => 0], 'person without sitios: still by browser ' . json_encode($summary('coord2')));
     $byCategory = $db->run("SELECT process_name,category,active_seconds s FROM episode_daily WHERE tenant_id=? AND day=? AND user_id=? AND process_name IN ('chrome','chrome.exe','msedge') ORDER BY process_name,category", [$t, $day, $old['user']])->fetchAll();
-    check(array_map(fn ($r) => [$r['process_name'], $r['category'], (int) $r['s']], $byCategory) === [['chrome', 'productive', 1300], ['chrome.exe', 'unclassified', 500], ['msedge', 'unclassified', 100]], 'episode_daily by category ' . json_encode($byCategory));
+    check(array_map(fn ($r) => [$r['process_name'], $r['category'], (int) $r['s']], $byCategory) === [['chrome', 'productive', 1300], ['chrome.exe', 'unproductive', 500], ['msedge', 'productive', 100]], 'episode_daily by category ' . json_encode($byCategory));
 
     // 3) Nadie puede clasificar la pagina sin reconocer; y si hubiera una fila en la base, el calculo no la usa.
     foreach (['productive', 'neutral', 'unproductive', 'unclassified'] as $c) {
@@ -123,8 +133,15 @@ function pageSitesTests(Database $db): void
     $db->run("INSERT INTO app_classification (tenant_id,id,process_name,category) VALUES (?,?,?,'productive')", [$t, Util::bin(Util::uuid()), $unknownKey]);
     $db->run("INSERT INTO app_classification_overrides (tenant_id,id,process_name,category,area_id) VALUES (?,?,?,'productive',?)", [$t, Util::bin(Util::uuid()), $unknownKey, $o['agentes']]);
     $calc();
-    check($summary('ag808') === ['w' => 2830, 'p' => 2230, 'n' => 0, 'u' => 600], 'a row in the catalogue does not classify it either');
+    check($summary('ag808') === ['w' => 2830, 'p' => 2330, 'n' => 500, 'u' => 0], 'a row in the catalogue does not classify it either');
     $db->run('DELETE FROM app_classification WHERE tenant_id=? AND process_name=?', [$t, $unknownKey]); $db->run('DELETE FROM app_classification_overrides WHERE tenant_id=? AND process_name=?', [$t, $unknownKey]);
+    // La excepcion por area del navegador tambien vale para sus paginas sin reconocer; y sin clasificacion, sin clasificar.
+    $db->run("INSERT INTO app_classification_overrides (tenant_id,id,process_name,category,area_id) VALUES (?,?,'chrome.exe','neutral',?)", [$t, Util::bin(Util::uuid()), $o['agentes']]);
+    $calc();
+    check($summary('ag808') === ['w' => 2830, 'p' => 2330, 'n' => 0, 'u' => 0], 'the exception of the browser applies to its unrecognized pages ' . json_encode($summary('ag808')));
+    $db->run("DELETE FROM app_classification_overrides WHERE tenant_id=? AND process_name='chrome.exe'", [$t]); $db->run("DELETE FROM app_classification WHERE tenant_id=? AND process_name='chrome.exe'", [$t]);
+    $calc();
+    check($summary('ag808') === ['w' => 2830, 'p' => 2330, 'n' => 0, 'u' => 500], 'unclassified browser: its unrecognized pages are unclassified ' . json_encode($summary('ag808')));
 
     // 4) Regla de 3 personas: «Gestor AZC» lo usan tres (una con otras mayusculas); «Portal Dos», dos; un nombre propio, una.
     $send('agTorre', 'chrome', 'Expediente 44 - GESTOR AZC - Google Chrome', 300); $send('jur808', 'firefox', 'Expediente 45 — Gestor AZC — Mozilla Firefox', 200);
@@ -141,14 +158,14 @@ function pageSitesTests(Database $db): void
     check($review['active_seconds'] === 1390 && $review['browser_seconds'] === $browser && $browser === 1930 + 700 + 450 + 250 + 90, 'review: unrecognized time over browser time ' . json_encode([$review['browser_seconds'], $browser]));
     $apps = array_column($first['apps'], null, 'key');
     check(($apps[$unknownKey]['active_seconds_30d'] ?? null) === 1390 && $apps[$unknownKey]['people_30d'] === 4 && $apps[$unknownKey]['classifiable'] === false && $apps[$unknownKey]['label'] === $unknown
-        && $apps[$unknownKey]['base_category'] === null && $apps[$unknownKey]['company_category'] === null, 'the list shows it as unclassified and not classifiable ' . json_encode($apps[$unknownKey] ?? null));
+        && $apps[$unknownKey]['base_category'] === null && $apps[$unknownKey]['company_category'] === null, 'the list shows it without category and not classifiable ' . json_encode($apps[$unknownKey] ?? null));
     check($apps['chrome']['classifiable'] === true && $apps['site:Gmail']['classifiable'] === true, 'the others are classifiable');
-    // Lo mismo en todas las lecturas: sin clasificar del dia = tiempo de la pagina sin reconocer.
+    // Lo mismo en todas las lecturas: sin clasificar del dia = solo lo del navegador sin clasificar (chrome.exe).
     $unclassified = array_sum(array_map(fn ($w) => $summary($w)['u'], array_keys($people)));
-    check($unclassified === 1390, 'unclassified seconds of the day equal the unrecognized time ' . $unclassified);
+    check($unclassified === 500, 'unclassified seconds of the day are only those of the unclassified browser ' . $unclassified);
     $uid = $people['ag808']['uid'];
     $activity = expect(adminRequest($platform, 'GET', "/users/$uid/activity?from=$day&to=$next"), 200, 'activity')['totals'];
-    check($activity['unclassified_percent'] == round(100 * 600 / 2830, 2), 'unclassified_percent of the person ' . json_encode($activity['unclassified_percent']));
+    check($activity['unclassified_percent'] == round(100 * 500 / 2830, 2), 'unclassified_percent of the person ' . json_encode($activity['unclassified_percent']));
     $windows = expect(adminRequest($platform, 'GET', "/users/$uid/windows?from=$day&to=$next"), 200, 'windows')['data'];
     $sites = []; foreach ($windows as $w) { $sites[$w['site'] ?? '-'] = ($sites[$w['site'] ?? '-'] ?? 0) + $w['active_seconds']; } ksort($sites);
     check($sites === ['-' => 1100, 'Gmail' => 600, 'Google' => 330, $unknown => 600, 'Sistema Raro' => 200], 'windows: unrecognized pages with their own site label ' . json_encode($sites, JSON_UNESCAPED_UNICODE));
@@ -178,7 +195,7 @@ function pageSitesTests(Database $db): void
     expect(adminRequest($platform, 'POST', '/app-sites', ['name' => 'Gestor AZC', 'pattern' => 'Gestor AZC', 'category' => 'productive']), 200, 'create the site from the list');
     check($send('ag808', 'chrome', 'Expediente 13 - Gestor AZC - Google Chrome', 100)['site'] === 'Gestor AZC', 'from now on the page is recognized');
     $calc();
-    check($summary('ag808') === ['w' => 2930, 'p' => 2330, 'n' => 0, 'u' => 600], 'new time classified, the old one stays unclassified');
+    check($summary('ag808') === ['w' => 2930, 'p' => 2430, 'n' => 0, 'u' => 500], 'new time classified by its site, the old one still by its browser');
 
     // 7) Tope de 100 nombres: los demas, aunque los usen 3 personas, se suman en «otras»; nada de hace mas de 7 dias.
     $users = array_map(fn ($p) => $p['user'], array_slice(array_values($people), 0, 3));

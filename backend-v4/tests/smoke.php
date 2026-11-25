@@ -431,7 +431,7 @@ try {
     $db->run('UPDATE device_sessions SET created_at=UTC_TIMESTAMP(6)-INTERVAL 55 MINUTE,expires_at=UTC_TIMESTAMP(6)+INTERVAL 5 MINUTE WHERE tenant_id=? AND token_hash=?', [$tenant, hash('sha256', $bearer, true)]);
     $renewKey = Util::uuid(); $renew = request('POST', '/client/sync', $sync, $key, $bearer, $renewKey);
     $renewed = expect($renew, 200, 'token renewal'); check(isset($renewed['token']), 'less than ten minutes renews');
-    $renew2 = request('POST', '/client/sync', $sync, $key, $bearer, $renewKey); expect($renew2, 200, 'renewal replay'); check($renew[3] === $renew2[3], 'same renewed token replay');
+    $renew2 = request('POST', '/client/sync', $sync, $key, $bearer, $renewKey); expect($renew2, 200, 'renewal replay'); check(withoutServerTime($renew[3]) === withoutServerTime($renew2[3]), 'same renewed token replay');
     $stored = $db->one('SELECT response_ciphertext FROM idempotency_keys WHERE tenant_id=? AND idempotency_key=?', [$tenant, Util::bin($renewKey)]); check(!str_contains($stored['response_ciphertext'], $renewed['token']['access_token']), 'persisted response encrypted');
     $db->run('UPDATE device_sessions SET created_at=UTC_TIMESTAMP(6)-INTERVAL 61 MINUTE,expires_at=UTC_TIMESTAMP(6)-INTERVAL 1 MINUTE WHERE tenant_id=? AND token_hash=?', [$tenant, hash('sha256', $bearer, true)]);
     expect(request('POST', '/client/sync', $sync, $key, $bearer, Util::uuid()), 401, 'expired token');
