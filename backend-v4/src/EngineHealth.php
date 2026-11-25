@@ -6,7 +6,7 @@ namespace Keeper;
  * Lecturas del estado de los modulos (motor, fase 2): solo lee lo que dejo EngineHealthWorker. Con varias empresas, cada
  * modulo lleva el peor estado y la suma; cada empresa se autoriza con equipos.ver y su alcance.
  */
-final class EngineHealth
+final class EngineHealth extends EngineReader
 {
     /** Minutos desde los que el calculo se da por atrasado (especificacion: 30). */
     public const STALE_MINUTES = 30;
@@ -14,25 +14,9 @@ final class EngineHealth
     private const STEP_WORST = ['failing' => 0, 'unknown' => 1, 'warn' => 2, 'ok' => 3, 'off' => 4, 'na' => 5];
     private const DEVICE_ORDER = ['failing' => 0, 'missing' => 1, 'off' => 2, 'ok' => 3];
 
-    public function __construct(private Database $db, private array $c) {}
-
     public function dispatch(string $op, ?string $code): array
     {
-        return AdminApi::response($op === 'getEngineModules' ? $this->modules() : $this->module((string) $code), 200, ['Cache-Control' => 'no-store']);
-    }
-
-    /** @return list<array> un contexto por empresa legible */
-    private function contexts(): array
-    {
-        $only = isset($_GET['tenant_id']) ? Util::bin($_GET['tenant_id']) : null; $out = [];
-        foreach ((new AdminAuth($this->db, new RateLimiter()))->supervisorContexts($this->c) as $c) {
-            if ($only !== null && $c['tenant_id'] !== $only) { continue; }
-            try { $c['access'] = new AdminAccess($this->db, $c, 'equipos.ver', 'listTenantDevices'); }
-            catch (ApiError $e) { if ($e->status !== 403) { throw $e; } continue; }
-            $out[] = $c;
-        }
-        if ($only !== null && !$out) { throw new ApiError(404, 'resource_not_found'); }
-        return $out;
+        return $this->limited(fn (): array => $op === 'getEngineModules' ? $this->modules() : $this->module((string) $code));
     }
 
     /** Filas guardadas de las empresas, por modulo. */
@@ -81,7 +65,7 @@ final class EngineHealth
 
     private function modules(): array
     {
-        $saved = $this->saved($this->contexts()); $data = [];
+        $saved = $this->saved($this->contexts('equipos.ver', 'listTenantDevices', self::only())); $data = [];
         foreach (array_keys(EngineModules::LIST) as $code) { if ($m = self::merge($code, $saved[$code] ?? [])) { $data[] = $m; } }
         return ['generated_at' => Util::now()] + self::when($saved) + ['data' => $data];
     }
@@ -89,7 +73,7 @@ final class EngineHealth
     private function module(string $code): array
     {
         if (!isset(EngineModules::LIST[$code])) { throw new ApiError(404, 'resource_not_found'); }
-        $contexts = $this->contexts(); $saved = $this->saved($contexts, $code); $m = self::merge($code, $saved[$code] ?? []);
+        $contexts = $this->contexts('equipos.ver', 'listTenantDevices', self::only()); $saved = $this->saved($contexts, $code); $m = self::merge($code, $saved[$code] ?? []);
         if ($m === null) { throw new ApiError(404, 'resource_not_found'); }
         $facts = []; foreach ($saved[$code] as $r) { $facts[] = ['tenant_id' => Util::id($r['tenant_id']), 'facts' => (object) $r['facts']]; }
         $rows = [];
@@ -103,21 +87,12 @@ final class EngineHealth
             }
             usort($rows, static fn (array $a, array $b): int => $a['sort'] <=> $b['sort']);
         }
-        $count = array_count_values(array_column($rows, 'state')); [$page, $next] = $this->cut($rows, $code);
+        $count = array_count_values(array_column($rows, 'state')); [$page, $next] = $this->cut($rows, 'engine-module', $code);
         return ['generated_at' => Util::now()] + self::when($saved) + ['module' => $m, 'facts' => $facts,
             'counts' => ['failing' => $count['failing'] ?? 0, 'missing' => $count['missing'] ?? 0, 'off' => $count['off'] ?? 0, 'ok' => $count['ok'] ?? 0],
             'devices' => array_map(static fn (array $r): array => ['tenant_id' => Util::id($r['tenant_id']), 'device_id' => Util::id($r['device_id']), 'hostname' => $r['hostname'], 'user' => ['id' => Util::id($r['user_id']), 'name' => $r['display_name']],
                 'state' => $r['state'], 'reason' => $r['reason'], 'amount' => $r['amount'] === null ? null : (int) $r['amount'], 'last_data_at' => $r['last_data_at'] === null ? null : Util::time($r['last_data_at'])], $page),
             'next_cursor' => $next];
-    }
-
-    private function cut(array $rows, string $code): array
-    {
-        $query = $_GET; unset($query['cursor']); ksort($query);
-        $resources = new Resources($this->db, ['cursor_context' => Util::json(['engine-module', $code, bin2hex($this->c['admin_tenant_id']), bin2hex($this->c['admin_id']), $query])], new Validator());
-        if (isset($_GET['cursor'])) { $after = $resources->decodeCursor($_GET['cursor'])['after']; $rows = array_values(array_filter($rows, static fn (array $r): bool => ($r['sort'] <=> $after) > 0)); }
-        $limit = (int) ($_GET['limit'] ?? EngineApi::PAGE); $page = array_slice($rows, 0, $limit);
-        return [$page, count($rows) > $limit ? $resources->encodeCursor(['after' => end($page)['sort'], 'exp' => time() + 900]) : null];
     }
 
     /** Diagnostico de una persona: el estado de su equipo en cada modulo que se mide por equipo. */
