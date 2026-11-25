@@ -102,6 +102,14 @@ function engineHealthTests(Database $db): void
     $db->run("INSERT INTO dual_job_alerts (tenant_id,id,user_id,day,alert_type,severity,reviewed,source) VALUES (?,?,?,?,'suspicious_idle','low',FALSE,'worker')", [$t, Util::bin(Util::uuid()), $o['bl1']['id'], $today]); $run();
     check($m('cumplimiento')['state'] === 'failing' && $codes($m('cumplimiento')) === ['unreviewed' => 1, 'empty_list' => null] && $m('cumplimiento')['facts'] === ['suspicious_idle' => 1], 'alerts without review');
     CronRun::start($db, 'productivity'); CronRun::failed($db, 'productivity', 'X', 'y'); $run(); check($m('productividad')['state'] === 'failing' && $codes($m('productividad')) === ['cron_failed' => null], 'productivity as in server health'); CronRun::ok($db, 'productivity'); $run(); check($m('productividad')['state'] === 'ok', 'and back');
+    // Tarea programada: una vuelta deja su fila en Salud; por web no responde; si falla, queda registrada y sale con codigo 1.
+    $db->run("DELETE FROM cron_runs WHERE job='health'");
+    [$exit, $err] = cronScript('health-cron.php', []); $job = cronJob(CronRun::health($db), 'health');
+    check($exit === 0 && $err === '' && $job['status'] === 'ok' && $job['stale_after_minutes'] === 30 && $job['label'] === 'Estado de los módulos', 'the scheduled task runs and is seen in server health ' . $err);
+    $db->run("UPDATE cron_runs SET last_success_at=UTC_TIMESTAMP(6)-INTERVAL 31 MINUTE WHERE job='health'"); check(cronJob(CronRun::health($db), 'health')['status'] === 'stale', 'late after 30 minutes');
+    $db->run('RENAME TABLE module_health TO module_health_away'); [$exit, $err] = cronScript('health-cron.php', []); $db->run('RENAME TABLE module_health_away TO module_health');
+    $job = cronJob(CronRun::health($db), 'health'); check($exit === 1 && str_starts_with($err, 'health_failed: PDOException') && $job['status'] === 'failed' && $job['error_class'] === 'PDOException', 'a failed round is registered');
+    [$exit] = cronScript('health-cron.php', []); check($exit === 0 && cronJob(CronRun::health($db), 'health')['status'] === 'ok', 'and the next one recovers');
     // 8) Guardado: nada cambia si nada cambio; un equipo dado de baja sale; una falla no tumba a las demas.
     $rows = fn (): array => $db->run('SELECT module,device_id,state,reason,amount,last_data_at FROM module_health_devices WHERE tenant_id=? ORDER BY module,device_id', [$t])->fetchAll();
     $was = $rows(); $run(); check($rows() === $was, 'a second round without changes leaves the same rows');

@@ -21983,7 +21983,7 @@ components:
             properties:
               job:
                 type: string
-                enum: [productivity, retention]
+                enum: [productivity, retention, health]
               label:
                 type: string
                 maxLength: 80

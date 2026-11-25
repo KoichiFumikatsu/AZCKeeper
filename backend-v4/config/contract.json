@@ -1,5 +1,5 @@
 {
-  "source_sha256": "2936579ba7541401bada00d44784a2bdf348cd62b522f91c45c739620c9e5745",
+  "source_sha256": "e86bf6e289d9c0e0329d19a1f43b71c6d3b435abfbaed0627470f81acbed6313",
   "paths": {
     "/me": {
       "get": {
@@ -40943,7 +40943,8 @@
                 "type": "string",
                 "enum": [
                   "productivity",
-                  "retention"
+                  "retention",
+                  "health"
                 ]
               },
               "label": {

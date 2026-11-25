@@ -82,7 +82,8 @@ function enginePeopleTests(Database $db): void
     check($by['ag808']['today'] === ['day' => $today, 'reported' => false, 'active_seconds' => null, 'productivity_percent' => null], 'no data is not zero ' . json_encode($by['ag808']['today']));
     foreach ($all['data'] as $p) {
         $totals = expect(adminRequest($admin, 'GET', "/users/{$p['id']}/activity?from=$today&to=$next"), 200, 'activity of today')['totals'];
-        check($p['today']['productivity_percent'] === $totals['productivity_percent'] && ($p['today']['active_seconds'] ?? 0) === $totals['active_seconds'], 'same numbers as the person page: ' . $p['display_name']);
+        // La jornada transcurrida avanza entre las dos lecturas: se admite ese segundo.
+        check(abs(($p['today']['productivity_percent'] ?? -1) - ($totals['productivity_percent'] ?? -1)) <= 0.02 && ($p['today']['active_seconds'] ?? 0) === $totals['active_seconds'], 'same numbers as the person page: ' . $p['display_name']);
     }
     // Busqueda por persona y por equipo, con comodines literales.
     check(array_column($list('&q=PC-bl1')['data'], 'display_name') === ['bl1'] && array_column($list('&q=BL2')['data'], 'display_name') === ['bl2'], 'search by device and by name');
