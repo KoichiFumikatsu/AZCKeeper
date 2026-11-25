@@ -7408,8 +7408,9 @@ paths:
       operationId: assignDevice
       summary: Reasignar miembro dentro del tenant
       description: Reasignar miembro dentro del tenant Autorización de acción/objeto obligatoria además de CSRF;
-        registrar auditoría. Revoca tokens/clave y requiere enrolamiento nuevo ligado al miembro; validar tiempo
-        de eventos contra vigencia de asignación.
+        registrar auditoría. Cierra las sesiones y cancela las órdenes pendientes;
+        la llave del equipo sigue (2026-11-25) y con ella entra de nuevo a nombre del nuevo miembro; validar tiempo
+        de eventos contra vigencia de asignación. El total del día del cambio queda con quien tenía el equipo.
       security:
       - adminSession: []
         csrfToken: []

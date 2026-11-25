@@ -1,5 +1,5 @@
 {
-  "source_sha256": "5395f8527062b775c71642e97f93052a151447cc2e3617ec413d62337cec7408",
+  "source_sha256": "124d5888dee269ce2e62d99406073ed5ea7d76ee331bdb5fadb39272bcf853bb",
   "paths": {
     "/me": {
       "get": {
@@ -11394,7 +11394,7 @@
         ],
         "operationId": "assignDevice",
         "summary": "Reasignar miembro dentro del tenant",
-        "description": "Reasignar miembro dentro del tenant Autorización de acción/objeto obligatoria además de CSRF; registrar auditoría. Revoca tokens/clave y requiere enrolamiento nuevo ligado al miembro; validar tiempo de eventos contra vigencia de asignación.",
+        "description": "Reasignar miembro dentro del tenant Autorización de acción/objeto obligatoria además de CSRF; registrar auditoría. Cierra las sesiones y cancela las órdenes pendientes; la llave del equipo sigue (2026-11-25) y con ella entra de nuevo a nombre del nuevo miembro; validar tiempo de eventos contra vigencia de asignación. El total del día del cambio queda con quien tenía el equipo.",
         "security": [
           {
             "adminSession": [],
