@@ -1,5 +1,5 @@
 {
-  "source_sha256": "e577f3a8856c3d69ff7dd6f5035667dc4f370288dd567ad52a56e8d6423e389b",
+  "source_sha256": "2936579ba7541401bada00d44784a2bdf348cd62b522f91c45c739620c9e5745",
   "paths": {
     "/me": {
       "get": {
@@ -865,6 +865,15 @@
             "schema": {
               "type": "string",
               "format": "date"
+            }
+          },
+          {
+            "name": "classes",
+            "in": "query",
+            "required": false,
+            "description": "true agrega a cada fila cómo cuenta (category) y quién lo decidió (category_source).",
+            "schema": {
+              "type": "boolean"
             }
           },
           {
@@ -24808,12 +24817,303 @@
         ]
       }
     },
+    "/users/{id}/functions": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "getUserFunctions",
+        "x-platform-only": true,
+        "summary": "Motor: alcance de una persona",
+        "description": "Qué funciones tiene, si funcionan, quién lo decide y por qué, con su plan, horario, jefe y monitoreo. Solo lectura; no compila reglas pendientes.",
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "x-permission": "usuarios.ver",
+        "x-tenant-boundary": "Tenant validado contra sesión y alcance de rol (fuera del alcance, 404).",
+        "x-resources": [
+          "PersonFunctions"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Tenant"
+          },
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Alcance de la persona",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonFunctions"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/users/{id}/delivery": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "getUserDelivery",
+        "x-platform-only": true,
+        "summary": "Motor: qué se entrega al Portal de una persona",
+        "description": "Dato por dato, la ruta del Portal que lo entrega y si hoy lleva datos. Solo lectura.",
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "x-permission": "usuarios.ver",
+        "x-tenant-boundary": "Tenant validado contra sesión y alcance de rol (fuera del alcance, 404).",
+        "x-resources": [
+          "PersonDelivery"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Tenant"
+          },
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Entrega al Portal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonDelivery"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/engine/companies": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "getEngineCompanies",
+        "x-multi-tenant": true,
+        "x-platform-only": true,
+        "summary": "Motor: empresas de la cuenta",
+        "description": "Empresas activas con sus personas, equipos y cuántas personas enviaron datos hoy (día local de cada empresa). Si una empresa no se puede leer, las demás se muestran y esa sale en failed.",
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "x-permission": "usuarios.ver",
+        "x-tenant-boundary": "Un contexto por empresa, con su permiso y alcance; X-Tenant-ID no filtra.",
+        "x-resources": [
+          "EngineApi"
+        ],
+        "responses": {
+          "200": {
+            "description": "Empresas de la cuenta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineCompanies"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/engine/people": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "getEnginePeople",
+        "x-multi-tenant": true,
+        "x-platform-only": true,
+        "summary": "Motor: personas de todas las empresas",
+        "description": "Personas activas con su equipo más reciente, si envía datos y su uso de hoy (los mismos números que /users/{id}/activity). Primero las que no envían. firm_id y user_id exigen tenant_id.",
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "x-permission": "usuarios.ver",
+        "x-tenant-boundary": "Un contexto por empresa, con su permiso y alcance; X-Tenant-ID no filtra, tenant_id sí.",
+        "x-resources": [
+          "EngineApi"
+        ],
+        "parameters": [
+          {
+            "name": "tenant_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "firm_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "user_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "sending",
+                "silent",
+                "no_device"
+              ]
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 120
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 50
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 2048
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Personas",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnginePeople"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
     "/reports/supervisor": {
       "get": {
         "tags": [
           "admin"
         ],
         "operationId": "getSupervisorOverview",
+        "x-multi-tenant": true,
         "summary": "Supervisor: Overview",
         "description": "Lectura autorizada por cliente y sección. Protección omitida salvo plataforma o rol IT. Margen configurado del cliente (15 si no existe).",
         "security": [
@@ -30818,6 +31118,407 @@
         }
       }
     },
+    "EngineCompanies": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "generated_at",
+        "data",
+        "failed"
+      ],
+      "properties": {
+        "generated_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "name",
+              "timezone",
+              "today",
+              "people",
+              "devices",
+              "people_with_device",
+              "sending_today",
+              "companies",
+              "firms"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string"
+              },
+              "timezone": {
+                "type": "string"
+              },
+              "today": {
+                "type": "string",
+                "format": "date"
+              },
+              "people": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "devices": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "people_with_device": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "sending_today": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Personas cuyo equipo tuvo contacto desde la medianoche local de la empresa."
+              },
+              "companies": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Empresas internas (unidades «company»)."
+              },
+              "firms": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "failed": {
+          "$ref": "#/components/schemas/EngineFailed"
+        }
+      }
+    },
+    "EngineFailed": {
+      "type": "array",
+      "description": "Empresas que no se pudieron leer en esta consulta.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "EnginePeople": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "generated_at",
+        "counts",
+        "data",
+        "next_cursor",
+        "failed"
+      ],
+      "properties": {
+        "generated_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "counts": {
+          "type": "object",
+          "description": "Personas que cumplen los filtros, sin contar el de estado.",
+          "additionalProperties": false,
+          "required": [
+            "total",
+            "sending",
+            "silent",
+            "no_device"
+          ],
+          "properties": {
+            "total": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "sending": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "silent": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "no_device": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "data": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "$ref": "#/components/schemas/EnginePerson"
+          }
+        },
+        "next_cursor": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "failed": {
+          "$ref": "#/components/schemas/EngineFailed"
+        }
+      }
+    },
+    "EnginePerson": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tenant_id",
+        "tenant_name",
+        "id",
+        "display_name",
+        "firm",
+        "company",
+        "site",
+        "area",
+        "position",
+        "state",
+        "device",
+        "devices",
+        "today",
+        "last_door_at",
+        "hardening"
+      ],
+      "properties": {
+        "tenant_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "tenant_name": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "display_name": {
+          "type": "string"
+        },
+        "firm": {
+          "$ref": "#/components/schemas/EngineUnit"
+        },
+        "company": {
+          "$ref": "#/components/schemas/EngineUnit"
+        },
+        "site": {
+          "$ref": "#/components/schemas/EngineUnit"
+        },
+        "area": {
+          "$ref": "#/components/schemas/EngineUnit"
+        },
+        "position": {
+          "$ref": "#/components/schemas/EngineUnit"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "sending",
+            "silent",
+            "no_device"
+          ],
+          "description": "sending = su equipo tuvo contacto hoy; silent = tiene equipo y hoy no; no_device = sin equipo activo."
+        },
+        "device": {
+          "description": "El equipo activo con contacto más reciente.",
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "hostname",
+                "agent_version",
+                "last_seen_at"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "hostname": {
+                  "type": "string"
+                },
+                "agent_version": {
+                  "type": "string"
+                },
+                "last_seen_at": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "devices": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "today": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "day",
+            "reported",
+            "active_seconds",
+            "productivity_percent"
+          ],
+          "properties": {
+            "day": {
+              "type": "string",
+              "format": "date"
+            },
+            "reported": {
+              "type": "boolean",
+              "description": "Llegó algo del equipo hoy; con false no hay ceros, hay «sin datos»."
+            },
+            "active_seconds": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "productivity_percent": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        },
+        "last_door_at": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hardening": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "state",
+                "last_step"
+              ],
+              "properties": {
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "none",
+                    "pending",
+                    "hardened",
+                    "recovery_required",
+                    "panel_wait"
+                  ]
+                },
+                "last_step": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "EngineUnit": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "name"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "name": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "EnrollmentApproval": {
       "type": "object",
       "additionalProperties": false,
@@ -36238,6 +36939,344 @@
         }
       }
     },
+    "PersonDelivery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "user_id",
+        "data"
+      ],
+      "properties": {
+        "user_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "code",
+              "route",
+              "state",
+              "reason",
+              "at"
+            ],
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "activity",
+                  "day",
+                  "windows",
+                  "timeline",
+                  "presence",
+                  "device",
+                  "security",
+                  "doors",
+                  "absences",
+                  "plan",
+                  "location",
+                  "agent_log",
+                  "returns"
+                ]
+              },
+              "route": {
+                "description": "Ruta de /portal/v1; null si no se entrega.",
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "delivered",
+                  "no_data",
+                  "missing",
+                  "not_delivered"
+                ]
+              },
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "now",
+                  "every_10_min",
+                  "hourly",
+                  "no_device",
+                  "silent",
+                  "no_report",
+                  "no_pass",
+                  "none_received",
+                  "no_route"
+                ]
+              },
+              "at": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "PersonFunctions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "user_id",
+        "plan",
+        "monitoring",
+        "employment_status",
+        "boss",
+        "schedule",
+        "functions"
+      ],
+      "properties": {
+        "user_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "plan": {
+          "$ref": "#/components/schemas/EngineUnit"
+        },
+        "monitoring": {
+          "type": "string",
+          "enum": [
+            "monitored",
+            "excluded"
+          ]
+        },
+        "employment_status": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "boss": {
+          "$ref": "#/components/schemas/EngineUnit"
+        },
+        "schedule": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "name",
+                "timezone",
+                "days",
+                "start_local",
+                "end_local",
+                "lunch_start_local",
+                "lunch_end_local",
+                "margin_minutes",
+                "holiday_calendar"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "timezone": {
+                  "type": "string"
+                },
+                "days": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 7
+                  }
+                },
+                "start_local": {
+                  "type": "string"
+                },
+                "end_local": {
+                  "type": "string"
+                },
+                "lunch_start_local": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "lunch_end_local": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "margin_minutes": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "holiday_calendar": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "functions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "code",
+              "name",
+              "state",
+              "decided_by",
+              "reason",
+              "detail"
+            ],
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "working",
+                  "partial",
+                  "inactive",
+                  "failing"
+                ]
+              },
+              "decided_by": {
+                "type": "string",
+                "enum": [
+                  "client",
+                  "plan",
+                  "person",
+                  "rule",
+                  "agent",
+                  "keeper",
+                  "windows",
+                  "admin",
+                  "source",
+                  "nobody"
+                ]
+              },
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "ok",
+                  "not_contracted",
+                  "not_in_plan",
+                  "not_monitored",
+                  "no_device",
+                  "silent",
+                  "no_rule",
+                  "rules_unresolved",
+                  "control_failed",
+                  "control_unsupported",
+                  "only_warns",
+                  "no_report",
+                  "rule_pending",
+                  "applied",
+                  "agent_old",
+                  "waiting_order",
+                  "in_progress",
+                  "pending_logoff",
+                  "recovery_required",
+                  "done",
+                  "no_pass",
+                  "none_received"
+                ]
+              },
+              "detail": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "plan_name": {
+                    "type": "string"
+                  },
+                  "last_at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "rule_scope": {
+                    "type": "string",
+                    "enum": [
+                      "global",
+                      "tenant",
+                      "site",
+                      "area",
+                      "user",
+                      "device"
+                    ]
+                  },
+                  "rule_target": {
+                    "type": "string"
+                  },
+                  "blocked": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "allowed": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "last_step": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "PersonPlan": {
       "type": "object",
       "additionalProperties": false,
@@ -36499,6 +37538,29 @@
         "sessions": {
           "type": "integer",
           "minimum": 0
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "productive",
+            "neutral",
+            "unproductive",
+            "unclassified",
+            "system"
+          ],
+          "description": "Solo con classes=true. Cómo cuenta hoy para esta persona, con el mismo orden del cálculo (cargo, área, empresa, base, navegador). Con un cambio de área o cargo en el periodo, la de hoy."
+        },
+        "category_source": {
+          "type": "string",
+          "enum": [
+            "position",
+            "area",
+            "company",
+            "base",
+            "browser",
+            "nobody"
+          ],
+          "description": "Solo con classes=true. Quién decidió la categoría."
         },
         "titles": {
           "type": "array",

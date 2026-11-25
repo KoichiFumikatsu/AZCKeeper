@@ -48,13 +48,15 @@ final class AdminAuth
         $s = $this->read; $this->read = null;
         if ($s !== null && strtotime($s['last_seen_at'] . ' UTC') <= time() - self::TOUCH_SECONDS) { $this->touch($s); }
     }
+    /** Lectura de varias empresas (marca x-multi-tenant del contrato): el contexto es el de la cuenta, no X-Tenant-ID. */
+    public static function multiTenant(Request $r): bool { return $r->method === 'GET' && ($r->operation['x-multi-tenant'] ?? false) === true; }
     public function context(Request $r): array
     {
         $s = $this->identity($r);
         // Contraseña temporal: solo /auth/password, /auth/logout y /auth/csrf hasta que la persona la cambie.
         if ($s['must_change_password']) { throw new ApiError(403, 'password_change_required'); }
         $tenantRoute = str_starts_with($r->route, '/tenants/{id}') || str_starts_with($r->route, '/admin/tenants/{id}');
-        $tenant = $r->operation['operationId']==='getSupervisorOverview' ? $s['tenant_id'] : ($tenantRoute ? Util::bin($r->resourceId) : ($r->header('x-tenant-id') !== '' ? Util::bin($r->header('x-tenant-id')) : $s['tenant_id']));
+        $tenant = self::multiTenant($r) ? $s['tenant_id'] : ($tenantRoute ? Util::bin($r->resourceId) : ($r->header('x-tenant-id') !== '' ? Util::bin($r->header('x-tenant-id')) : $s['tenant_id']));
         // Una cuenta de grupo (§8.5) entra tambien a las otras empresas de su grupo donde tiene roles; nunca a otras.
         $foreign = !$s['is_platform_admin'] && $tenant !== $s['tenant_id'];
         if ($foreign && !in_array($tenant, $this->groupTenants($s), true)) { throw new ApiError(404, 'resource_not_found'); }

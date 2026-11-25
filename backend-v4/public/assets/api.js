@@ -66,8 +66,9 @@ export async function api(method, path, { body, tenant = tenantId, idempotencyKe
   method = method.toUpperCase();
   if (!path.startsWith('/') || path.startsWith('//') || path.includes('://')) throw new Error('Ruta de API inválida.');
   const headers = { Accept: raw ? 'application/zip, application/json, application/problem+json' : 'application/json, application/problem+json' };
-  const supervisorOverview = method === 'GET' && path.split('?')[0] === '/reports/supervisor' && tenant === null;
-  if (!path.startsWith('/auth/') && !supervisorOverview) {
+  // Lecturas de varias empresas (x-multi-tenant en el contrato): sin X-Tenant-ID.
+  const manyTenants = method === 'GET' && tenant === null && (path.split('?')[0] === '/reports/supervisor' || path.startsWith('/engine/'));
+  if (!path.startsWith('/auth/') && !manyTenants) {
     if (!isUuid(tenant)) throw new Error('Selecciona una empresa válida para consultar los datos.');
     headers['X-Tenant-ID'] = tenant;
   } else if (isUuid(tenant)) headers['X-Tenant-ID'] = tenant;

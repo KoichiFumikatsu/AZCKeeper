@@ -1,0 +1,172 @@
+// Motor, fase 1: Personas y ficha en un navegador de verdad (Firefox por defecto; KEEPER_BROWSER=chromium), con la API simulada.
+// Uso: KEEPER_PLAYWRIGHT_MODULE=<ruta> node tests/motor-panel.cjs
+const playwright = require(process.env.KEEPER_PLAYWRIGHT_MODULE || 'playwright');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+
+const PORT = Number(process.env.KEEPER_MOTOR_PORT || 18792), BASE = `http://127.0.0.1:${PORT}`;
+const SHOTS = process.env.KEEPER_SHOTS || path.join(require('os').tmpdir(), 'keeper-motor-shots');
+const id = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const A = id(100), B = id(200), F1 = id(301), F2 = id(302), DEV = id(400);
+const dia = n => { const d = new Date(Date.now() + n * 86400000); return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota' }).format(d); };
+const hoy = dia(0), ahora = new Date().toISOString(), hace = min => new Date(Date.now() - min * 60000).toISOString();
+const MALO = '<img src=x onerror="window.atacado=1">';
+const u = (n, name) => ({ id: id(n), name });
+const gente = (n, x = {}) => ({ tenant_id: A, tenant_name: 'Grupo Uno', id: id(n), display_name: `Persona ${n}`, firm: u(301, 'Firma Alfa'), company: u(500, 'Empresa interna'), site: u(501, 'Sede Norte'), area: u(502, 'Jurídica'), position: u(503, 'Abogada'),
+  state: 'sending', device: { id: DEV, hostname: `PC-${n}`, agent_version: '4.0.30', last_seen_at: hace(2) }, devices: 1, today: { day: hoy, reported: true, active_seconds: 11520, productivity_percent: 69.81 }, last_door_at: null, hardening: { state: 'none', last_step: 0 }, ...x });
+const P1 = gente(1, { display_name: `Ana ${MALO}`, last_door_at: hace(120), hardening: { state: 'hardened', last_step: 7 } });
+const P2 = gente(2, { state: 'silent', device: { id: DEV, hostname: 'PC-2', agent_version: '4.0.28', last_seen_at: hace(6000) }, today: { day: hoy, reported: false, active_seconds: null, productivity_percent: null } });
+const P3 = gente(3, { state: 'no_device', device: null, devices: 0, hardening: null, position: null, today: { day: hoy, reported: false, active_seconds: null, productivity_percent: null } });
+const P4 = gente(4, { tenant_id: B, tenant_name: 'Empresa Dos', firm: null, company: null });
+const TODOS = [P2, P3, P1, P4];
+const D = (day, x = {}) => ({ day, reported: true, active_seconds: 15000, idle_seconds: 1200, locked_seconds: null, call_seconds: 600, productive_seconds: 12000, window_active_seconds: 15000, unclassified_seconds: 150, unclassified_percent: 1, productivity_percent: 41.67, focus_score: 50, distraction_percent: 50,
+  first_activity: `${day}T12:56:00Z`, last_activity: `${day}T21:10:00Z`, late_seconds: 1260, status: 'tarde', non_working_reason: null, expected_seconds: 28800, workday_expected_seconds: 28800, workday_productive_seconds: 12000, workday_neutral_seconds: 2400, ...x });
+const totales = { active_seconds: 15000, idle_seconds: 1200, locked_seconds: null, call_seconds: 600, productivity_percent: 41.67, focus_score: 50, distraction_percent: 50, unclassified_percent: 1, unclassified_seconds: 150, window_active_seconds: 15000, workday_expected_seconds: 28800, workday_productive_seconds: 12000, workday_neutral_seconds: 2400 };
+const semana = [D(dia(-6), { reported: false, active_seconds: 0, idle_seconds: 0, expected_seconds: 0, non_working_reason: 'holiday', status: 'no_laborable', first_activity: null, last_activity: null }), D(dia(-5), { reported: false, active_seconds: 0, status: 'sin_actividad', first_activity: null, last_activity: null }), D(dia(-4), { status: 'a_tiempo', locked_seconds: 900 }), D(hoy)];
+const fn = (code, name, state, decided_by, reason, detail = {}) => ({ code, name, state, decided_by, reason, detail });
+const alcance = { user_id: P1.id, plan: u(600, 'Completo'), monitoring: 'monitored', employment_status: 'contratado', boss: u(601, 'Jefa Uno'), schedule: { id: id(602), name: 'Oficina', timezone: 'America/Bogota', days: [1, 2, 3, 4, 5], start_local: '08:00', end_local: '17:30', lunch_start_local: '12:30', lunch_end_local: '13:30', margin_minutes: 15, holiday_calendar: 'Colombia' },
+  functions: [fn('productividad', 'Actividad y productividad', 'working', 'plan', 'ok'), fn('web', 'Bloqueo de sitios web', 'working', 'rule', 'applied', { rule_scope: 'site', rule_target: 'Sede Norte', blocked: 8, allowed: 1 }), fn('instalaciones', 'Control de instalación', 'partial', 'keeper', 'only_warns', { rule_scope: 'tenant', blocked: 1, allowed: 0 }),
+    fn('endurecimiento', 'Endurecimiento de Windows', 'partial', 'person', 'pending_logoff', { last_step: 7 }), fn('ausencias', 'Ausencias', 'failing', 'source', 'none_received'), fn('nueva', 'Función nueva', 'partial', 'agent', 'codigo_que_no_existe')] };
+const entrega = { user_id: P1.id, data: [{ code: 'activity', route: '/users/{id}/activity', state: 'delivered', reason: 'every_10_min', at: ahora }, { code: 'absences', route: '/absences', state: 'missing', reason: 'none_received', at: null }, { code: 'location', route: null, state: 'not_delivered', reason: 'no_route', at: null }] };
+const ventanas = [{ process_name: 'chrome', app: 'Google Chrome', site: 'Página sin reconocer', active_seconds: 6000, idle_seconds: 0, sessions: 9, category: 'productive', category_source: 'browser', titles: [{ title: `Caso ${MALO}`, active_seconds: 4000 }] }, { process_name: 'chrome', app: 'Google Chrome', site: 'WhatsApp Web', active_seconds: 3000, idle_seconds: 0, sessions: 4, category: 'productive', category_source: 'company', titles: [] },
+  ...['WINWORD', 'OUTLOOK', 'EXCEL', 'Zoom', 'raro', 'Spotify', 'notepad'].map((x, i) => ({ process_name: x, app: x, site: null, active_seconds: 900 - i * 100, idle_seconds: 0, sessions: 1, category: x === 'raro' ? 'unclassified' : x === 'Spotify' ? 'unproductive' : x === 'notepad' ? 'neutral' : 'productive', category_source: x === 'raro' ? 'nobody' : 'base' })), { process_name: 'Keeper', app: 'Keeper', site: null, active_seconds: 50, idle_seconds: 0, sessions: 1, category: 'system', category_source: 'base' }];
+const bloques = { user_id: P1.id, day: hoy, timezone: 'America/Bogota', working_day: true, non_working_reason: null, schedule: { start_local: '08:00', end_local: '17:30', lunch_start_local: '12:30', lunch_end_local: '13:30' }, moments: {}, lunch: null, totals: {},
+  blocks: [{ kind: 'activity', started_at: `${hoy}T13:00:00Z`, ended_at: `${hoy}T15:00:00Z`, active_seconds: 7000, idle_seconds: 200, period: 'work_hours', apps: [{ process_name: 'WINWORD', app: 'Word', active_seconds: 7000 }] }, { kind: 'away', started_at: `${hoy}T15:00:00Z`, ended_at: `${hoy}T15:30:00Z`, period: 'work_hours' }] };
+const equipo = { id: DEV, hostname: 'PC-1', asset_code: null, agent_version: '4.0.30', os_edition: 'Windows 11 Pro', cpu: 'Procesador', ram_bytes: 17179869184, disk_bytes: 511000000000, policy_version: 12, last_seen_at: hace(2), legacy_k3: { running: false, autostart: false, installed: true }, smart_app_control: 'off' };
+const seguridad = { device_id: DEV, event_id: id(700), observed_at: hace(50), controls: [{ control_id: 'WebEnforcer', state: 'applied', observed_at: ahora }, { control_id: 'InstallEnforcer', state: 'unknown', error_code: 'audit_not_blocking', observed_at: ahora }, { control_id: 'UpdateManager', state: 'failed', error_code: 'InvalidOperationException', observed_at: ahora }, { control_id: 'ControlNuevo', state: 'unknown', observed_at: ahora }] };
+const ordenes = { data: [{ id: id(800), type: 'restart', status: 'succeeded', created_at: hace(3000) }], next_cursor: null, generated_at: ahora, data_through: ahora };
+
+(async () => {
+  fs.mkdirSync(SHOTS, { recursive: true });
+  const server = spawn('php', ['-S', `127.0.0.1:${PORT}`, '-t', 'public', 'public/index.php'], { cwd: path.resolve(__dirname, '..'), stdio: 'ignore' });
+  const browser = await playwright[process.env.KEEPER_BROWSER || 'firefox'].launch({ headless: true });
+  let checks = 0; const ok = (c, t) => { assert.ok(c, t); checks++; };
+  try {
+    for (let i = 0; i < 50; i++) { try { await fetch(`${BASE}/login.php`); break; } catch { await new Promise(r => setTimeout(r, 100)); } }
+    const estado = { caida: '', failed: [], llamadas: [], seg: seguridad, dash: 0, actividad: null };
+    const responder = async route => {
+      const url = new URL(route.request().url()), p = url.pathname.slice(3), q = url.searchParams, tenant = route.request().headers()['x-tenant-id'];
+      estado.llamadas.push({ p, q: Object.fromEntries(q), tenant });
+      const json = (body, status = 200) => route.fulfill({ status, contentType: status === 200 ? 'application/json' : 'application/problem+json', body: JSON.stringify(body) });
+      if (estado.caida && p.includes(estado.caida)) return json({ code: 'temporarily_unavailable', title: 'x', status: 503 }, 503);
+      if (p === '/engine/companies') return json({ generated_at: ahora, failed: [], data: [{ id: A, name: 'Grupo Uno', timezone: 'America/Bogota', today: hoy, people: 220, devices: 188, people_with_device: 179, sending_today: 158, companies: 5, firms: [{ id: F1, name: 'Firma Alfa' }, { id: F2, name: 'Firma Beta' }] }, { id: B, name: 'Empresa Dos', timezone: 'America/Bogota', today: hoy, people: 2, devices: 0, people_with_device: 0, sending_today: 0, companies: 0, firms: [] }] });
+      if (p === '/engine/people') {
+        let l = TODOS.filter(x => (!q.get('tenant_id') || x.tenant_id === q.get('tenant_id')) && (!q.get('user_id') || x.id === q.get('user_id')) && (!q.get('q') || x.display_name.toLowerCase().includes(q.get('q').toLowerCase())));
+        const counts = { total: l.length, sending: l.filter(x => x.state === 'sending').length, silent: l.filter(x => x.state === 'silent').length, no_device: l.filter(x => x.state === 'no_device').length };
+        if (q.get('state')) l = l.filter(x => x.state === q.get('state'));
+        const todo = !q.get('user_id') && !q.get('q') && !q.get('state') && !q.get('tenant_id'), otra = q.get('cursor') === 'sigue';
+        return json({ generated_at: ahora, counts, data: todo ? (otra ? l.slice(3) : l.slice(0, 3)) : l, next_cursor: todo && !otra ? 'sigue' : null, failed: estado.failed });
+      }
+      if (p === '/dashboard') { estado.dash++; const laborable = estado.dash >= 3; return json({ person_days_expected: laborable ? 219 : 0, person_days_reported: laborable ? 163 : 0, no_data_percent: laborable ? 25.57 : null, productivity_percent: laborable ? 69.84 : null }); }
+      if (/\/activity$/.test(p)) return json(estado.actividad || { user_id: P1.id, from: q.get('from'), to: q.get('to'), contact: {}, data: q.get('from') === dia(-6) ? semana : [D(q.get('from'))], totals: totales });
+      if (p === '/reports/productivity') return json({ coverage_percent: 56.25 });
+      if (/\/day-summary$/.test(p)) return json(bloques);
+      if (/\/windows$/.test(p)) return json({ data: ventanas });
+      if (/\/functions$/.test(p)) return json(alcance);
+      if (/\/delivery$/.test(p)) return json(entrega);
+      if (/\/security$/.test(p)) return estado.seg ? json(estado.seg) : json({ code: 'resource_not_found', status: 404, title: 'x' }, 404);
+      if (/\/commands$/.test(p)) return json(ordenes);
+      if (p === `/devices/${DEV}`) return json(equipo);
+      return json({ code: 'resource_not_found', status: 404, title: p }, 404);
+    };
+    const abrir = async (sesion, ancho = 1366) => {
+      const ctx = await browser.newContext({ viewport: { width: ancho, height: 900 } }), page = await ctx.newPage(), errores = [];
+      page.on('pageerror', e => errores.push(e.message));
+      page.on('console', m => { if (m.type() === 'error' && !/status of 503|status of 404|503 \(|404 \(/.test(m.text())) errores.push(m.text()); });
+      if (sesion) await page.addInitScript(s => { sessionStorage.setItem('keeper.presentation.session', JSON.stringify({ tenant_id: s.tenant, is_platform_admin: s.plataforma, expires_at: '2099-01-01T00:00:00Z' })); sessionStorage.setItem('keeper.admin.csrf', 'x'); }, sesion);
+      await page.route('**/v1/**', responder);
+      return { ctx, page, errores };
+    };
+    const limpio = async (page, donde) => {
+      const t = await page.locator('body').innerText();
+      ok(!/undefined|NaN|\[object|\bnull\b/.test(t), `${donde}: sin valores rotos: ${(t.match(/.{30}(undefined|NaN|\[object|\bnull\b).{30}/s) || [''])[0]}`);
+      ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${donde}: sin desborde (${await page.evaluate(() => `${document.documentElement.scrollWidth} de ${innerWidth}`)})`);
+      ok(await page.evaluate(() => !window.atacado), `${donde}: un nombre con marcado no se ejecuta`);
+    };
+
+    // Sin sesión y con cuenta de cliente.
+    { const { ctx, page } = await abrir(null); await page.goto(`${BASE}/motor/`); await page.waitForURL('**/login.php*'); ok(true, 'sin sesión'); await ctx.close(); }
+    { const { ctx, page, errores } = await abrir({ tenant: A, plataforma: false }); estado.llamadas = []; await page.goto(`${BASE}/motor/`); await page.getByRole('heading', { name: 'Tu cuenta todavía usa el panel actual' }).waitFor(); ok(!estado.llamadas.length && !errores.length, 'cuenta de cliente: ninguna llamada'); await ctx.close(); }
+    { const r = await fetch(`${BASE}/motor`, { redirect: 'manual' }); ok(r.status === 308 && r.headers.get('location') === '/motor/', '/motor lleva a /motor/'); const csp = (await fetch(`${BASE}/motor/`)).headers.get('content-security-policy'); ok(/style-src 'self';/.test(csp) && /frame-ancestors 'none'/.test(csp) && !/unsafe/.test(csp), 'política de seguridad'); }
+
+    // Personas.
+    for (const ancho of [1366, 375]) {
+      estado.dash = 0; estado.llamadas = [];
+      const { ctx, page, errores } = await abrir({ tenant: null, plataforma: true }, ancho);
+      await page.goto(`${BASE}/motor/`);
+      await page.getByText('PC-1, agente 4.0.30').waitFor(); await page.getByText('163 de 219 personas').waitFor();
+      ok(estado.llamadas.filter(x => x.p.startsWith('/engine/')).every(x => !x.tenant), 'varias empresas: sin X-Tenant-ID');
+      ok(estado.dash === 3, 'un día sin jornada no se muestra: retrocede');
+      const t = await page.locator('main').innerText();
+      ok(/Busca a una persona/.test(t) && /163 de 219 personas/.test(t) && /56 de 219, fuera del promedio/.test(t) && /158 de 220/.test(t) && /5 empresas internas, 2 firmas/.test(t), 'cifras y empresas');
+      ok(/Ana <img src=x/.test(t) && /Instalar Keeper o marcar que no se monitorea/.test(t) && /Revisar el equipo/.test(t) && /Endurecido/.test(t), 'estados y qué revisar');
+      ok((await page.locator('.equipos li').first().innerText()).includes('Persona 2'), 'primero quien no envía');
+      await limpio(page, `personas ${ancho}`);
+      await page.screenshot({ path: path.join(SHOTS, `personas-${ancho}.png`), fullPage: true });
+      await page.getByRole('button', { name: 'Cargar más' }).click(); await page.getByText('Empresa Dos. PC-4').waitFor();
+      ok(await page.locator('.equipos li').count() === 4, 'cargar más agrega');
+      estado.llamadas = []; await page.locator('#q').pressSequentially('persona 2', { delay: 20 }); await page.waitForFunction(() => document.querySelectorAll('.equipos li').length === 1);
+      ok(estado.llamadas.filter(x => x.p === '/engine/people').length === 1, `la búsqueda espera y llama una vez (${estado.llamadas.length})`);
+      await page.locator('#q').fill('zzz'); await page.getByText('Nadie coincide').waitFor(); await page.getByRole('button', { name: 'Quitar filtros' }).click(); await page.getByText('PC-1, agente 4.0.30').waitFor();
+      ok(await page.locator('#q').inputValue() === '', 'quitar filtros');
+      await page.getByRole('button', { name: /Sin equipo/ }).click(); await page.waitForFunction(() => document.querySelectorAll('.equipos li').length === 1);
+      ok(await page.evaluate(() => document.activeElement.dataset.estado === 'no_device' && document.activeElement.getAttribute('aria-pressed') === 'true'), 'el filtro conserva el foco');
+      await page.getByRole('button', { name: /Todas/ }).click();
+      await page.locator('#empresa').selectOption(A); await page.getByRole('heading', { level: 1, name: 'Grupo Uno' }).waitFor(); await page.locator('#firma').selectOption(F2); await page.waitForTimeout(150);
+      ok(estado.llamadas.some(x => x.q.firm_id === F2 && x.q.tenant_id === A), 'firma y empresa van en la consulta');
+      await page.locator('#empresa').selectOption(B); await page.waitForTimeout(150);
+      ok(await page.locator('#caja-firma').isHidden() && estado.llamadas.at(-1).q.firm_id === undefined || !estado.llamadas.some(x => x.q.tenant_id === B && x.q.firm_id), 'cambiar de empresa quita la firma');
+      estado.failed = [{ id: A, name: 'Grupo Uno' }]; await page.locator('#empresa').selectOption(''); await page.getByText('No se pudo leer Grupo Uno').waitFor(); estado.failed = [];
+      estado.caida = '/engine/people'; await page.getByRole('button', { name: /Envía datos/ }).click(); await page.getByText('Keeper no respondió').waitFor(); estado.caida = ''; await page.locator('#lista [data-reintentar]').click(); await page.getByText('PC-1, agente 4.0.30').waitFor();
+      ok(!errores.length, `personas ${ancho}: consola limpia ${errores.join(' | ')}`);
+      await ctx.close();
+    }
+
+    // Ficha.
+    for (const ancho of [1366, 375]) {
+      const { ctx, page, errores } = await abrir({ tenant: null, plataforma: true }, ancho);
+      await page.goto(`${BASE}/motor/`); await page.getByText('PC-1, agente 4.0.30').waitFor(); estado.llamadas = [];
+      const enlace = page.locator('a.persona', { hasText: 'PC-1,' }); await enlace.focus(); await page.keyboard.press('Enter');
+      await page.getByText('Todo el período cabe en').waitFor(); await page.getByText('Reiniciar: hecha').waitFor(); await page.getByText('Solo avisa, no bloquea').first().waitFor(); await page.getByText('56,3 %').waitFor();
+      ok(estado.llamadas.length <= 10, `la ficha hace ${estado.llamadas.length} llamadas`);
+      ok(estado.llamadas.filter(x => !x.p.startsWith('/engine/')).every(x => x.tenant === A), 'cada lectura lleva su empresa');
+      ok(await page.evaluate(() => document.activeElement.id === 'main'), 'el foco pasa a la ficha');
+      const s = async x => page.locator(x).innerText();
+      ok(/41,7 %/.test(await s('#s-pct')) && /56,3 %/.test(await s('#s-pct')) && /3 h 20 min de 8 h 00 min/.test(await s('#s-pct')) && /4 h 00 min de 8 h 00 min/.test(await s('#s-pct')), 'porcentajes de la API con su cuenta');
+      ok(/Bloqueado\s+Sin datos/.test(await s('#cifras')), 'bloqueado sin medir no es cero');
+      ok(/21 min tarde/.test(await s('#s-dias')), 'llegada tarde');
+      ok(/Regla de la sede: Sede Norte/.test(await s('#s-alc')) && /8 bloqueos y 1 permitido/.test(await s('#s-alc')) && /La persona/.test(await s('#s-alc')) && /One no ha entregado ninguna/.test(await s('#s-alc')) && /Sin detalle/.test(await s('#s-alc')) && !/codigo_que_no_existe/.test(await s('#s-alc')), 'alcance con sus motivos');
+      ok(/8:00 a\. m\./.test(await s('#s-alc')) && !/m\.\./.test(await s('main')) && /lun, mar, mié, jue, vie/.test(await s('#s-alc')) && /Colombia/.test(await s('#s-alc')), 'horario');
+      ok(/No llega/.test(await s('#s-ent')) && /Sin ruta/.test(await s('#s-ent')), 'entrega');
+      ok(/Windows 11 Pro/.test(await s('#s-equipo')) && /16 GB/.test(await s('#s-equipo')) && /Instalado, no corre/.test(await s('#s-equipo')) && /Sin dato/.test(await s('#s-equipo')), 'equipo');
+      ok(/El agente no pudo completar la acción/.test(await s('#s-prot')) && /ControlNuevo/.test(await s('#s-prot')) && /Todavía no informa/.test(await s('#s-prot')), 'protección');
+      ok(/Jefa Uno/.test(await s('#s-pres')) && /Firma Alfa/.test(await s('#s-pres')), 'datos de la persona');
+      const v = await s('#s-apps'); ok(/WhatsApp|2 páginas/.test(v) && /Por revisar/.test(v) && /Otras \(2\)/.test(v) && !/Keeper\n/.test(v), 'ventanas agrupadas, sin las del sistema');
+      await page.locator('#vq').fill('whatsapp'); await page.waitForTimeout(50); ok(/Google Chrome/.test(await s('#s-apps table')) && !/WINWORD/.test(await s('#s-apps table')) && await page.evaluate(() => document.activeElement.id === 'vq'), 'buscar ventana conserva el foco'); await page.locator('#vq').fill('');
+      await page.locator('[data-grupo="pagina"]').click(); ok(/Página sin reconocer/.test(await s('#s-apps table')) && /Su navegador/.test(await s('#s-apps table')) && /WhatsApp Web/.test(await s('#s-apps table')), 'por página, con quién lo configuró');
+      await page.locator('#s-apps details').first().locator('summary').click(); ok(/Caso <img/.test(await s('#s-apps')), 'el título se muestra como texto');
+      await page.locator('[data-clase="unproductive"]').click(); ok(/Spotify/.test(await s('#s-apps table')) && !/WINWORD/.test(await s('#s-apps table')), 'filtro por clasificación'); await page.locator('[data-clase=""]').click();
+      ok(await page.locator('#s-bloques .seg').count() === 3 && await page.locator('#s-bloques .seg.uso').evaluate(x => parseFloat(x.style.width) > 0 && x.offsetWidth > 0), 'bloques con ancho');
+      await limpio(page, `ficha ${ancho}`); await page.screenshot({ path: path.join(SHOTS, `ficha-${ancho}.png`), fullPage: true });
+      estado.llamadas = []; await page.locator('[data-periodo="semana"]').click(); await page.getByText('No laborable: festivo').waitFor(); await page.waitForTimeout(150);
+      ok(estado.llamadas.map(x => x.p.split('/').pop()).sort().join() === 'activity,productivity,windows', `cambiar de período solo lee lo suyo (${estado.llamadas.map(x => x.p.split('/').pop())})`);
+      ok(/Sin datos: el equipo no se conectó/.test(await s('#s-dias')) && await page.locator('#s-bloques').isHidden() && /1 de 3 días laborables sin datos/.test(await s('#cifras')), 'un día sin datos no es cero');
+      await limpio(page, `ficha semana ${ancho}`);
+      estado.caida = '/windows'; await page.locator('[data-periodo="ayer"]').click(); await page.locator('#s-apps [data-reintentar]').waitFor(); ok(/Mé?|En uso/.test(await s('#s-dias')) && await page.locator('#s-dias table').count() === 1, 'una sección caída no tapa las demás'); estado.caida = ''; await page.locator('#s-apps [data-reintentar]').click(); await page.getByText('Todo el período cabe en').waitFor();
+      await page.locator('[data-ir="s-prot"]').click(); ok(await page.evaluate(() => document.activeElement.id === 's-prot'), 'el índice lleva a la sección');
+      await page.getByRole('link', { name: 'Todas las personas' }).click(); await page.getByRole('heading', { level: 1, name: 'Busca a una persona' }).waitFor();
+      ok(!errores.length, `ficha ${ancho}: consola limpia ${errores.join(' | ')}`);
+      // Sin equipo, sin reporte, sin datos y persona que no existe.
+      estado.actividad = { data: [D(hoy, { reported: false, active_seconds: 0, first_activity: null, last_activity: null, status: 'sin_actividad' })], totals: { ...totales, active_seconds: 0, locked_seconds: null, productivity_percent: null, focus_score: null, workday_expected_seconds: 0 } }; estado.llamadas = [];
+      await page.goto(`${BASE}/motor/#/p/${A}/${P3.id}`); await page.reload(); await page.getByText('no tiene ningún equipo en Keeper').waitFor(); await page.getByText('no se calcula ningún porcentaje').waitFor();
+      ok(/Sin datos: no tiene equipo en Keeper/.test(await s('#s-dias')) && !estado.llamadas.some(x => x.p.startsWith('/devices/') || x.p === '/reports/productivity') && !/0 min/.test(await s('#cifras')), 'sin equipo: sin datos y sin llamadas de más'); await limpio(page, `sin equipo ${ancho}`);
+      estado.actividad = null; estado.seg = null; await page.goto(`${BASE}/motor/#/p/${A}/${P1.id}`); await page.reload(); await page.getByText('no ha enviado su primer reporte').waitFor(); estado.seg = seguridad;
+      await page.goto(`${BASE}/motor/#/p/${A}/${id(999)}`); await page.reload(); await page.getByText('No encontramos a esta persona').waitFor();
+      await page.goto(`${BASE}/motor/#/p/no/vale`); await page.reload(); await page.getByRole('heading', { level: 1, name: 'Busca a una persona' }).waitFor(); ok(true, 'rutas raras no rompen');
+      await ctx.close();
+    }
+    console.log(`PASS motor panel ${process.env.KEEPER_BROWSER || 'firefox'} (${checks} comprobaciones). Capturas: ${SHOTS}`);
+  } finally { await browser.close(); server.kill(); }
+})().catch(e => { console.error(e.message.split('\n').slice(0, 6).join('\n'), e.stack.split('\n').find(l => /motor-panel/.test(l)) || ''); process.exit(1); });
