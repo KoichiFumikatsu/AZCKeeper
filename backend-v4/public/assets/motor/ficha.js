@@ -74,7 +74,7 @@ export function abrir(main, { empresa, persona }, { empresaDe, titulo }) {
     const s = a.totals, hay = a.data.some(d => d.reported), laborables = a.data.filter(d => d.expected_seconds > 0), vacios = laborables.filter(d => !d.reported).length;
     const tarde = a.data.filter(d => d.status === 'tarde').length, ultimo = [...a.data].reverse().find(d => d.first_activity);
     const cifra = (n, v, sub) => html`<div><dt>${n}</dt><dd>${hay ? v : SIN}</dd>${hay && sub ? html`<small>${sub}</small>` : ''}</div>`;
-    return html`<dl class="cifras">${cifra('En uso', hm(s.active_seconds))}${cifra('Inactivo', hm(s.idle_seconds))}${cifra('Bloqueado', hm(s.locked_seconds))}${cifra('En llamada', hm(s.call_seconds), 'Incluida en el uso')}
+    return html`<dl class="cifras">${cifra('En uso', hm(s.active_seconds), s.after_hours_active_seconds ? html`${hm(s.after_hours_active_seconds)} fuera de horario` : '')}${cifra('Inactivo', hm(s.idle_seconds))}${cifra('Bloqueado', hm(s.locked_seconds))}${cifra('En llamada', hm(s.call_seconds), 'Incluida en el uso')}
       ${cifra('Productividad', pct(s.productivity_percent), s.workday_expected_seconds ? html`${hm(s.workday_productive_seconds)} de ${hm(s.workday_expected_seconds)} de jornada` : '')}${cifra('Llegadas tarde', tarde, ultimo ? `Primera actividad: ${hora(ultimo.first_activity, zona)}` : '')}</dl>
       ${vacios ? html`<p class="nota">${vacios} de ${laborables.length} ${laborables.length === 1 ? 'día laborable' : 'días laborables'} sin datos. No cuentan como cero.</p>` : ''}`;
   }
@@ -84,13 +84,13 @@ export function abrir(main, { empresa, persona }, { empresaDe, titulo }) {
     const filas = [...a.data].reverse().map(d => {
       const dia = fechaDia(d.day);
       if (!d.reported) return d.expected_seconds > 0
-        ? html`<tr class="falla"><th scope="row">${dia}</th><td colspan="9">${mini('falla', `Sin datos: ${p.device ? 'el equipo no se conectó' : 'no tiene equipo en Keeper'}`)}</td></tr>`
-        : html`<tr class="fila-vacia"><th scope="row">${dia}</th><td colspan="9">No laborable${t.NO_LABORABLE[d.non_working_reason] ? `: ${t.NO_LABORABLE[d.non_working_reason].toLowerCase()}` : ''}</td></tr>`;
+        ? html`<tr class="falla"><th scope="row">${dia}</th><td colspan="10">${mini('falla', `Sin datos: ${p.device ? 'el equipo no se conectó' : 'no tiene equipo en Keeper'}`)}</td></tr>`
+        : html`<tr class="fila-vacia"><th scope="row">${dia}</th><td colspan="10">No laborable${t.NO_LABORABLE[d.non_working_reason] ? `: ${t.NO_LABORABLE[d.non_working_reason].toLowerCase()}` : ''}</td></tr>`;
       return html`<tr><th scope="row">${dia}</th><td class="reparto"><span class="apilada" role="img" aria-label="En uso ${hm(d.active_seconds)}, inactivo ${hm(d.idle_seconds)}, bloqueado ${d.locked_seconds === null ? 'sin datos' : hm(d.locked_seconds)}">${seg('En uso', 'uso', d.active_seconds)}${seg('Inactivo', 'inactivo', d.idle_seconds)}${seg('Bloqueado', 'bloqueado', d.locked_seconds)}</span></td>
-        <td>${hm(d.active_seconds)}</td><td>${hm(d.idle_seconds)}</td><td>${hm(d.locked_seconds)}</td><td>${hm(d.call_seconds)}</td><td>${d.expected_seconds > 0 ? pct(d.productivity_percent) : html`<span class="tenue">No laborable</span>`}</td>
+        <td>${hm(d.active_seconds)}</td><td>${hm(d.idle_seconds)}</td><td>${hm(d.locked_seconds)}</td><td>${hm(d.call_seconds)}</td><td>${d.after_hours_active_seconds ? mini('aviso', hm(d.after_hours_active_seconds)) : hm(d.after_hours_active_seconds)}</td><td>${d.expected_seconds > 0 ? pct(d.productivity_percent) : html`<span class="tenue">No laborable</span>`}</td>
         <td>${d.first_activity ? hora(d.first_activity, zona) : SIN}</td><td>${d.last_activity ? hora(d.last_activity, zona) : SIN}</td><td>${d.status === 'tarde' ? mini('aviso', `${Math.round(d.late_seconds / 60)} min tarde`) : ['a_tiempo', 'temprano'].includes(d.status) ? 'A tiempo' : html`<span class="tenue">No aplica</span>`}</td></tr>`;
     });
-    return html`${fuente('resumen de actividad del equipo, calculado cada 10 minutos')}${tabla('Día por día', 'dias', ['Día', 'Reparto', 'En uso', 'Inactivo', 'Bloqueado', 'En llamada', 'Productividad', 'Primera', 'Última', 'Llegada'], filas)}
+    return html`${fuente('resumen de actividad del equipo, calculado cada 10 minutos')}${tabla('Día por día', 'dias', ['Día', 'Reparto', 'En uso', 'Inactivo', 'Bloqueado', 'En llamada', 'Fuera de horario', 'Productividad', 'Primera', 'Última', 'Llegada'], filas)}
       <p class="leyenda"><span class="uso">En uso</span><span class="inactivo">Inactivo</span><span class="bloqueado">Bloqueado</span></p>`;
   }
   function pintarPorcentajes(a, r) {
@@ -109,17 +109,17 @@ export function abrir(main, { empresa, persona }, { empresaDe, titulo }) {
   function pintarBloques(d) {
     if (!d.blocks.length) return html`<p class="nada">Sin actividad registrada ese día.</p>`;
     const minuto = iso => { const [h, m] = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: d.timezone }).format(new Date(iso)).split(':').map(Number); return h * 60 + m; };
-    const B = d.blocks.map(b => ({ a: minuto(b.started_at), b: Math.max(minuto(b.ended_at), minuto(b.started_at) + 1), kind: b.kind, texto: b.kind === 'activity' ? b.apps.map(x => x.app || x.process_name).join(', ') : 'Sin actividad del equipo' }));
-    const ini = Math.floor(Math.min(420, ...B.map(b => b.a)) / 60) * 60, fin = Math.ceil(Math.max(1080, ...B.map(b => b.b)) / 60) * 60, pos = m => (100 * (m - ini) / (fin - ini)).toFixed(2);
+    const B = d.blocks.map(b => ({ a: minuto(b.started_at), b: Math.max(minuto(b.ended_at), minuto(b.started_at) + 1), kind: b.kind, fuera: b.kind === 'activity' && b.period === 'after_hours', texto: b.kind === 'activity' ? b.apps.map(x => x.app || x.process_name).join(', ') : 'Sin actividad del equipo' }));
+    const ini = Math.floor(Math.min(420, ...B.map(b => b.a)) / 60) * 60, fin = Math.ceil(Math.max(1080, ...B.map(b => b.b)) / 60) * 60 + (B.some(b => b.b > 1080) ? 60 : 0), pos = m => (100 * (m - ini) / (fin - ini)).toFixed(2);
     const L = d.schedule?.lunch_start_local ? [minutosDe(d.schedule.lunch_start_local), minutosDe(d.schedule.lunch_end_local)] : null;
-    const nombre = k => k === 'activity' ? 'En uso' : 'Lejos del equipo', marcas = Array.from({ length: Math.floor((fin - ini) / 120) + 1 }, (_, i) => ini + i * 120).filter(m => m < fin);
+    const J = d.schedule ? [minutosDe(d.schedule.start_local), minutosDe(d.schedule.end_local)] : null, nombre = b => b.kind !== 'activity' ? 'Lejos del equipo' : b.fuera ? 'En uso, fuera de horario' : 'En uso', marcas = Array.from({ length: Math.floor((fin - ini) / 120) + 1 }, (_, i) => ini + i * 120).filter(m => m < fin);
     const ahora = vista.periodo === 'hoy' ? minuto(new Date().toISOString()) : null;
-    return html`${fuente('teclado, mouse y ventana al frente del equipo')}<div class="dia" role="img" aria-label="${B.map(b => `${nombre(b.kind)} de ${reloj(b.a)} a ${reloj(b.b)}`).join(', ')}"><div class="pista">
-      ${B.map(b => html`<span class="seg ${b.kind === 'activity' ? 'uso' : 'lejos'}" data-desde="${pos(b.a)}" data-ancho="${(pos(b.b) - pos(b.a)).toFixed(2)}" data-tip="${nombre(b.kind)}, ${reloj(b.a)} a ${reloj(b.b)}. ${b.texto}"></span>`)}
+    return html`${fuente('teclado, mouse y ventana al frente del equipo')}<div class="dia" role="img" aria-label="${B.map(b => `${nombre(b)} de ${reloj(b.a)} a ${reloj(b.b)}`).join(', ')}"><div class="pista">${J && J[1] > J[0] ? html`<span class="jornada" data-desde="${pos(J[0])}" data-ancho="${(pos(J[1]) - pos(J[0])).toFixed(2)}"></span>` : ''}
+      ${B.map(b => html`<span class="seg ${b.kind !== 'activity' ? 'lejos' : b.fuera ? 'fuera' : 'uso'}" data-desde="${pos(b.a)}" data-ancho="${(pos(b.b) - pos(b.a)).toFixed(2)}" data-tip="${nombre(b)}, ${reloj(b.a)} a ${reloj(b.b)}. ${b.texto}"></span>`)}
       ${L ? html`<span class="seg almuerzo" data-desde="${pos(L[0])}" data-ancho="${(pos(L[1]) - pos(L[0])).toFixed(2)}" data-tip="Almuerzo, ${reloj(L[0])} a ${reloj(L[1])}"></span>` : ''}${ahora !== null && ahora >= ini && ahora <= fin ? html`<span class="ahora" data-desde="${pos(ahora)}"></span>` : ''}</div>
       <div class="horas">${marcas.map(m => html`<span data-desde="${pos(m)}">${reloj(m).replace(':00', '')}</span>`)}</div></div>
-      <p class="leyenda"><span class="uso">En uso</span><span class="lejos">Lejos del equipo</span>${L ? html`<span class="almuerzo">Almuerzo</span>` : ''}</p>
-      <details class="detalle"><summary>Ver los bloques en lista</summary>${tabla('Bloques del día', 'corta', ['Desde', 'Hasta', 'Estado', 'Qué había al frente'], B.map(b => html`<tr><th scope="row">${reloj(b.a)}</th><td>${reloj(b.b)}</td><td>${nombre(b.kind)}</td><td>${b.texto}</td></tr>`))}</details>`;
+      <p class="leyenda"><span class="uso">En uso</span>${B.some(b => b.fuera) ? html`<span class="fuera">Fuera de horario</span>` : ''}<span class="lejos">Lejos del equipo</span>${J ? html`<span class="jornada">Jornada</span>` : ''}${L ? html`<span class="almuerzo">Almuerzo</span>` : ''}</p>
+      <details class="detalle"><summary>Ver los bloques en lista</summary>${tabla('Bloques del día', 'corta', ['Desde', 'Hasta', 'Estado', 'Qué había al frente'], B.map(b => html`<tr><th scope="row">${reloj(b.a)}</th><td>${reloj(b.b)}</td><td>${nombre(b)}</td><td>${b.texto}</td></tr>`))}</details>`;
   }
 
   // ---- Ventanas ----------------------------------------------------------------------------------------------------------
