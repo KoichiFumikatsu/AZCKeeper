@@ -1,5 +1,5 @@
 {
-  "source_sha256": "408dfd595e73bab6af02adb7365448d5a237d2c6e568b4f4828cbc689bbe8a28",
+  "source_sha256": "e577f3a8856c3d69ff7dd6f5035667dc4f370288dd567ad52a56e8d6423e389b",
   "paths": {
     "/me": {
       "get": {
@@ -26770,7 +26770,7 @@
               },
               "classifiable": {
                 "type": "boolean",
-                "description": "false solo en «Página sin reconocer» (2026-11-24): páginas de navegador cuyo título no corresponde a ningún sitio. Siempre cuentan como sin clasificar, aunque el navegador esté clasificado; clasificar esa clave responde 422 reserved_site. Se resuelve agregando el sitio (POST /app-sites)."
+                "description": "false solo en «Página sin reconocer» (2026-11-24): páginas de navegador cuyo título no corresponde a ningún sitio. Cuentan como su navegador (2026-11-25); clasificar esa clave responde 422 reserved_site. Se resuelve agregando el sitio (POST /app-sites)."
               },
               "overrides": {
                 "type": "array",
@@ -36433,7 +36433,7 @@
               "type": "null"
             }
           ],
-          "description": "Sitio reconocido por el título de la página; «Página sin reconocer» si ninguno coincide (2026-11-24, cuenta como sin clasificar). null si no es navegador, no hay título, la persona no tiene «Sitios web visitados» o es anterior."
+          "description": "Sitio reconocido por el título de la página; «Página sin reconocer» si ninguno coincide (2026-11-24, cuenta como su navegador). null si no es navegador, no hay título, la persona no tiene «Sitios web visitados» o es anterior."
         },
         "started_at": {
           "type": "string",
@@ -36486,7 +36486,7 @@
               "type": "null"
             }
           ],
-          "description": "Sitio reconocido por el título de la página; «Página sin reconocer» si ninguno coincide (2026-11-24, cuenta como sin clasificar). null si no es navegador, no hay título, la persona no tiene «Sitios web visitados» o es anterior."
+          "description": "Sitio reconocido por el título de la página; «Página sin reconocer» si ninguno coincide (2026-11-24, cuenta como su navegador). null si no es navegador, no hay título, la persona no tiene «Sitios web visitados» o es anterior."
         },
         "active_seconds": {
           "type": "integer",

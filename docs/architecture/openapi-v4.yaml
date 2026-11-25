@@ -17417,7 +17417,7 @@ components:
           - type: 'null'
           description: >-
             Sitio reconocido por el título de la página; «Página sin reconocer» si ninguno coincide (2026-11-24, cuenta como
-            sin clasificar). null si no es navegador, no hay título, la persona no tiene «Sitios web visitados» o es anterior.
+            su navegador). null si no es navegador, no hay título, la persona no tiene «Sitios web visitados» o es anterior.
         active_seconds:
           type: integer
           minimum: 0
@@ -17496,7 +17496,7 @@ components:
           - type: 'null'
           description: >-
             Sitio reconocido por el título de la página; «Página sin reconocer» si ninguno coincide (2026-11-24, cuenta como
-            sin clasificar). null si no es navegador, no hay título, la persona no tiene «Sitios web visitados» o es anterior.
+            su navegador). null si no es navegador, no hay título, la persona no tiene «Sitios web visitados» o es anterior.
         started_at:
           type: string
           format: date-time
@@ -18208,8 +18208,8 @@ components:
                 type: boolean
                 description: >-
                   false solo en «Página sin reconocer» (2026-11-24): páginas de navegador cuyo título no corresponde a ningún
-                  sitio. Siempre cuentan como sin clasificar, aunque el navegador esté clasificado; clasificar esa clave
-                  responde 422 reserved_site. Se resuelve agregando el sitio (POST /app-sites).
+                  sitio. Cuentan como su navegador (2026-11-25); clasificar esa clave responde 422 reserved_site. Se resuelve
+                  agregando el sitio (POST /app-sites).
               overrides:
                 type: array
                 items:

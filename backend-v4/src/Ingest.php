@@ -87,12 +87,15 @@ final class Ingest
     public const BROWSERS = ['chrome', 'msedge', 'firefox', 'brave', 'opera', 'vivaldi', 'iexplore'];
     /**
      * Valor reservado de episodes.site: pagina con titulo que ningun sitio reconoce (decision del dueno 2026-11-24). Cuenta
-     * como sin clasificar, sin heredar la categoria del navegador (ProductivityWorker), y nadie la puede clasificar
-     * (AppClassification). Sin la funcion sitios, o sin pagina en el titulo, site sigue NULL: se clasifica por el navegador.
+     * como su navegador hasta que el agente lea el dominio (ProductivityWorker, decision del dueno 2026-11-25) y nadie la puede
+     * clasificar aparte (AppClassification). Sin la funcion sitios, o sin pagina en el titulo, site sigue NULL.
      */
     public const UNKNOWN_SITE = 'Página sin reconocer';
-    // Nombre del navegador al final del titulo. Edge agrega el perfil y las otras pestanas, y pone un U+200B antes de «Edge».
-    private const BROWSER_SUFFIX = '/(?:(?:\s+y\s+\d+\s+páginas?\s+más)?(?:^|\s)\s*[-–—]\s+|^\s*)(?:(?:(?!\s[-–—]\s).)+:\s+)?Microsoft[\s\x{200B}]+Edge[\s\x{200B}]*$'
+    // Nombre del navegador al final del titulo. Edge agrega las otras pestanas y el perfil («Personal: Microsoft Edge» en
+    // español, «Profile 1 - Microsoft Edge» en ingles), y pone un U+200B antes de «Edge». Tras «y N paginas mas» lo que sigue
+    // es el perfil, con cualquier nombre; sin eso, entre guiones solo se quitan los nombres que pone Edge (2026-11-25).
+    private const BROWSER_SUFFIX = '/(?:(?:\s+(?:y\s+\d+\s+páginas?\s+más|and\s+\d+\s+more\s+pages?)(?:\s+[-–—]\s+(?:(?!\s[-–—]\s).)+)?'
+        . '|\s+[-–—]\s+(?:Personal|Work|Trabajo|(?:Profile|Perfil)\s+\d+|\[InPrivate\]))?(?:^|\s)\s*[-–—]\s+|^\s*)(?:(?:(?!\s[-–—]\s).)+:\s+)?Microsoft[\s\x{200B}]+Edge[\s\x{200B}]*$'
         . '|(?:(?:^|\s)\s*[-–—]\s+|^\s*)(?:Google\s+Chrome(?:\s+\((?:Incógnito|Incognito)\))?|(?:Navegación\s+privada\s+de\s+)?Mozilla\s+Firefox(?:\s+Private\s+Browsing)?|Opera|Brave|Vivaldi|Internet\s+Explorer)\s*$/ui';
     /** Titulo de la pagina: el de la ventana sin el nombre del navegador (solo como sufijo, una vez). Vacio si no hay pagina. */
     public static function pageTitle(?string $title): string

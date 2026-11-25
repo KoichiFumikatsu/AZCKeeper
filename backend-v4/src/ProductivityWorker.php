@@ -105,23 +105,23 @@ final class ProductivityWorker
               COALESCE(FLOOR(call_seconds*FLOOR(active_seconds*b/duration)/NULLIF(active_seconds,0))-FLOOR(call_seconds*FLOOR(active_seconds*a/duration)/NULLIF(active_seconds,0)),0) calls
             FROM (SELECT e.user_id,e.user_assignment_id,e.device_id,e.event_id,e.process_name,
               -- Sistema (Keeper, pantalla de bloqueo) es de la base de la plataforma y manda sobre empresa y excepciones.
-              -- Pagina sin reconocer (Ingest::UNKNOWN_SITE): sin clasificar siempre, ni del navegador ni de una fila del catalogo.
-              IF(kp.category='system','system',IF(e.site=?,'unclassified',COALESCE(op.category,oa.category,NULLIF(kt.category,'unclassified'),NULLIF(kp.category,'unclassified'),
-                IF(e.site IS NULL,NULL,COALESCE(NULLIF(bt.category,'unclassified'),NULLIF(bp.category,'unclassified'))),'unclassified'))) category,e.active_seconds,e.idle_seconds,e.call_seconds,
+              -- Pagina sin reconocer (Ingest::UNKNOWN_SITE): se clasifica por su navegador, nunca por una fila propia (2026-11-25).
+              IF(kp.category='system','system',COALESCE(op.category,oa.category,NULLIF(kt.category,'unclassified'),NULLIF(kp.category,'unclassified'),
+                IF(e.site IS NULL,NULL,COALESCE(NULLIF(bt.category,'unclassified'),NULLIF(bp.category,'unclassified'))),'unclassified')) category,e.active_seconds,e.idle_seconds,e.call_seconds,
               GREATEST(e.started_at,c.starts_at) first_at,LEAST(e.ended_at,c.ends_at) last_at,
               TIMESTAMPDIFF(MICROSECOND,e.started_at,e.ended_at) duration,
               TIMESTAMPDIFF(MICROSECOND,e.started_at,GREATEST(e.started_at,c.starts_at)) a,
               TIMESTAMPDIFF(MICROSECOND,e.started_at,LEAST(e.ended_at,c.ends_at)) b
             FROM episodes e FORCE INDEX (episode_rollup_day) JOIN user_assignments u ON u.tenant_id=e.tenant_id AND u.id=e.user_assignment_id
             JOIN activity_calendar c ON c.schedule_id=COALESCE(u.schedule_id,(SELECT default_schedule_id FROM tenants WHERE tenant_id=u.tenant_id))
-            LEFT JOIN app_classification_overrides op ON op.tenant_id=e.tenant_id AND op.position_id=u.position_id AND op.process_name=IF(e.site IS NULL,e.process_name,CONCAT('site:',e.site))
-            LEFT JOIN app_classification_overrides oa ON oa.tenant_id=e.tenant_id AND oa.area_id=u.area_id AND oa.process_name=IF(e.site IS NULL,e.process_name,CONCAT('site:',e.site))
-            LEFT JOIN app_classification kt ON kt.tenant_id=e.tenant_id AND kt.process_name=IF(e.site IS NULL,e.process_name,CONCAT('site:',e.site))
-            LEFT JOIN app_classification kp ON kp.tenant_id=0x00000000000040008000000000000001 AND kp.process_name=IF(e.site IS NULL,e.process_name,CONCAT('site:',e.site))
+            LEFT JOIN app_classification_overrides op ON op.tenant_id=e.tenant_id AND op.position_id=u.position_id AND op.process_name=IF(e.site IS NULL OR e.site=?,e.process_name,CONCAT('site:',e.site))
+            LEFT JOIN app_classification_overrides oa ON oa.tenant_id=e.tenant_id AND oa.area_id=u.area_id AND oa.process_name=IF(e.site IS NULL OR e.site=?,e.process_name,CONCAT('site:',e.site))
+            LEFT JOIN app_classification kt ON kt.tenant_id=e.tenant_id AND kt.process_name=IF(e.site IS NULL OR e.site=?,e.process_name,CONCAT('site:',e.site))
+            LEFT JOIN app_classification kp ON kp.tenant_id=0x00000000000040008000000000000001 AND kp.process_name=IF(e.site IS NULL OR e.site=?,e.process_name,CONCAT('site:',e.site))
             LEFT JOIN app_classification bt ON bt.tenant_id=e.tenant_id AND bt.process_name=e.process_name
             LEFT JOIN app_classification bp ON bp.tenant_id=0x00000000000040008000000000000001 AND bp.process_name=e.process_name
             WHERE e.tenant_id=? AND e.event_date BETWEEN DATE_SUB(?,INTERVAL 2 DAY) AND DATE_ADD(?,INTERVAL 1 DAY)
-              AND e.started_at<c.ends_at AND e.ended_at>c.starts_at) x",[Ingest::UNKNOWN_SITE,$tenant,$day,$day]);
+              AND e.started_at<c.ends_at AND e.ended_at>c.starts_at) x",[Ingest::UNKNOWN_SITE,Ingest::UNKNOWN_SITE,Ingest::UNKNOWN_SITE,Ingest::UNKNOWN_SITE,$tenant,$day,$day]);
         // Las ventanas de sistema (0056) no cuentan en ninguna medida de ventanas: ni uso por app, ni productividad,
         // distraccion o sin clasificar, ni rachas de focus, cambios de contexto o constancia. Se quitan aqui para que
         // un vistazo a Keeper entre dos ratos de Word no corte la racha ni cuente dos cambios.
