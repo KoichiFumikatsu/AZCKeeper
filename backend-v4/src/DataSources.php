@@ -49,6 +49,12 @@ final class DataSources
         return $db->one("SELECT s.name FROM data_domain_owners o JOIN data_sources s ON s.tenant_id=o.tenant_id AND s.id=o.source_id JOIN entity_links l ON l.tenant_id=o.tenant_id AND l.source_id=s.id AND l.entity_type='user' AND l.entity_id=? WHERE o.tenant_id=? AND o.domain='personas'", [$user, $tenant])['name'] ?? null;
     }
 
+    /** Referencia de una persona o unidad en la fuente duena del dominio (AZC One: emp-N, firma-N); null si no tiene. */
+    public static function externalId(Database $db, string $tenant, string $domain, string $type, string $id): ?string
+    {
+        return $db->one('SELECT l.external_id FROM data_domain_owners o JOIN entity_links l ON l.tenant_id=o.tenant_id AND l.source_id=o.source_id AND l.entity_type=? AND l.entity_id=? WHERE o.tenant_id=? AND o.domain=?', [$type, $id, $tenant, $domain])['external_id'] ?? null;
+    }
+
     private function find(?string $id): array
     {
         $s = $this->db->one('SELECT * FROM data_sources WHERE tenant_id=? AND id=? FOR UPDATE', [$this->tenant, $id]);

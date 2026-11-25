@@ -36,6 +36,43 @@ function portalLogin(string $email, string $password): array
     return portalRequest('POST', '/login', ['email' => $email, 'password' => $password]);
 }
 
+/** external_id (pedido del Portal, 2026-11-25): la referencia de la fuente duena de personas o firmas; solo por /portal/v1. */
+function portalExternalIdTests(Database $db): void
+{
+    $before = $GLOBALS['checks']; $o = accessOrg($db); $t = $o['tenant'];
+    accessResetPreloginQuota();
+    $all = accessAccount($db, $o, 'coord2', ['usuarios.ver', 'organizacion.ver'], AccessScope::all());
+    $own = accessAccount($db, $o, 'agTorre', ['usuarios.ver', 'organizacion.ver'], AccessScope::own());
+    foreach (['coord2', 'agTorre'] as $k) { $db->run('UPDATE users SET portal_login_enabled=TRUE WHERE tenant_id=? AND id=?', [$t, $o[$k]['id']]); }
+    $tok = expect(portalLogin($all['email'], $all['password']), 200, 'external id login')['access_token'];
+    $ownTok = expect(portalLogin($own['email'], $own['password']), 200, 'external id own login')['access_token'];
+    $source = function (string $name) use ($db, $t): string {
+        $id = Util::bin(Util::uuid()); $db->run("INSERT INTO data_sources (tenant_id,id,name,kind,config_ciphertext) VALUES (?,?,?,'rest','x')", [$t, $id, $name]); return $id;
+    };
+    $link = fn (string $type, string $entity, string $src, string $ext) => $db->run("INSERT INTO entity_links (tenant_id,entity_type,entity_id,source_id,external_id,link_method) VALUES (?,?,?,?,?,'manual')", [$t, $type, $entity, $src, $ext]);
+    $own1 = fn (string $domain, string $src) => $db->run('INSERT INTO data_domain_owners (tenant_id,domain,source_id) VALUES (?,?,?) ON DUPLICATE KEY UPDATE source_id=VALUES(source_id)', [$t, $domain, $src]);
+    $firm = $o['base']['firm_id'];
+    $users = fn (string $token): array => array_column(expect(portalRequest('GET', '/users?limit=100', null, $token), 200, 'portal users')['data'], null, 'display_name');
+    $units = fn (): array => array_column(expect(portalRequest('GET', '/organization?limit=100', null, $tok), 200, 'portal organization')['data'], null, 'id');
+    $one = $source('AZC One'); $other = $source('Otra fuente');
+    // Vinculada pero sin fuente duena: no se sabe de quien es el numero.
+    $link('user', $o['bl1']['id'], $one, 'emp-7'); $link('user', $o['bl1']['id'], $other, 'emp-99'); $link('user', $o['bl2']['id'], $other, 'emp-7'); $link('org_unit', $firm, $one, 'firma-3'); $link('org_unit', $o['med'], $one, 'sede-1');
+    $u = $users($tok); check($u['bl1']['external_id'] === null && array_key_exists('external_id', $u['zafra']) && $units()[Util::id($firm)]['external_id'] === null, 'without an owner source there is no external id');
+    $own1('personas', $one); $own1('firmas', $one); $own1('sedes', $one);
+    $u = $users($tok); $n = $units();
+    check($u['bl1']['external_id'] === 'emp-7' && $u['bl2']['external_id'] === null && $u['zafra']['external_id'] === null, 'external id only from the source that owns people');
+    check($n[Util::id($firm)]['external_id'] === 'firma-3' && !array_filter($n, fn ($x) => $x['kind'] !== 'firm' && array_key_exists('external_id', $x)), 'external id of firms only');
+    $g = expect(portalRequest('GET', '/users/' . Util::id($o['bl1']['id']), null, $tok), 200, 'portal user');
+    check($g['external_id'] === 'emp-7', 'external id in the person detail'); (new Validator())->named('User', json_decode(Util::json($g))); (new Validator())->named('OrgUnit', json_decode(Util::json($n[Util::id($firm)])));
+    check(array_keys($users($ownTok)) === ['agTorre'], 'the scope still applies');
+    // Otra fuente pasa a ser la duena de personas: cambia el numero, no se mezclan.
+    $own1('personas', $other); $u = $users($tok); check($u['bl1']['external_id'] === 'emp-99' && $u['bl2']['external_id'] === 'emp-7', 'the owner decides which number');
+    // Fuera del Portal no sale: panel e integraciones siguen igual.
+    $panel = expect(adminRequest($all, 'GET', '/users?limit=100'), 200, 'panel users')['data']; $punits = expect(adminRequest($all, 'GET', '/organization?limit=100'), 200, 'panel organization')['data'];
+    check(!array_filter([...$panel, ...$punits], fn ($x) => array_key_exists('external_id', $x)), 'the panel does not carry it');
+    echo 'PASS portal external id (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
+}
+
 function portalEffectivePlanTests(Database $db): void
 {
     $before = $GLOBALS['checks'];

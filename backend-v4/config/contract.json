@@ -1,5 +1,5 @@
 {
-  "source_sha256": "d60eca25b2590d88d6d170de7ee1132a5358842a6cf9002cc406799131b09823",
+  "source_sha256": "5395f8527062b775c71642e97f93052a151447cc2e3617ec413d62337cec7408",
   "paths": {
     "/me": {
       "get": {
@@ -36129,6 +36129,18 @@
         "placeholder"
       ],
       "properties": {
+        "external_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 160
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Solo por /portal/v1 y solo en kind=firm (2026-11-25): referencia de la firma en la fuente dueña de «firmas» (AZC One: firma-N). null si no tiene. Es única dentro de esa fuente; no prueba identidad ni permiso."
+        },
         "placeholder": {
           "type": "boolean",
           "description": "Unidad vacía de Keeper (\"Sin firma\", \"Sin sede\", \"Sin área\", \"Sin cargo\") para personas sin ese dato. Se reconoce por esta marca, no por el nombre; conviene distinguirla en filtros y selectores de alcance."
@@ -45065,6 +45077,18 @@
         "document"
       ],
       "properties": {
+        "external_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 160
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Solo por /portal/v1 (2026-11-25): referencia de la persona en la fuente dueña de «personas» (AZC One: emp-N). null si no tiene o si ninguna fuente es dueña. Es única dentro de esa fuente; no prueba identidad ni permiso."
+        },
         "company_id": {
           "anyOf": [
             {

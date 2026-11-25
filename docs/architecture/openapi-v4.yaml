@@ -23497,6 +23497,14 @@ components:
       - city
       - placeholder
       properties:
+        external_id:
+          anyOf:
+          - type: string
+            maxLength: 160
+          - type: 'null'
+          description: >-
+            Solo por /portal/v1 y solo en kind=firm (2026-11-25): referencia de la firma en la fuente dueña de «firmas»
+            (AZC One: firma-N). null si no tiene. Es única dentro de esa fuente; no prueba identidad ni permiso.
         placeholder:
           type: boolean
           description: >-
@@ -23847,6 +23855,14 @@ components:
       - version
       - document
       properties:
+        external_id:
+          anyOf:
+          - type: string
+            maxLength: 160
+          - type: 'null'
+          description: >-
+            Solo por /portal/v1 (2026-11-25): referencia de la persona en la fuente dueña de «personas» (AZC One: emp-N). null
+            si no tiene o si ninguna fuente es dueña. Es única dentro de esa fuente; no prueba identidad ni permiso.
         company_id:
           anyOf:
           - type: string

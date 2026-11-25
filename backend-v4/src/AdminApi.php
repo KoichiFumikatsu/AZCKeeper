@@ -416,7 +416,7 @@ final class AdminApi
         $this->audit('org_unit',$id,['name']); $this->dirty();
         return ['status'=>204,'json'=>'','headers'=>[]];
     }
-    private function orgDto(array $r): array { return ['id'=>Util::id($r['id']),'tenant_id'=>Util::id($r['tenant_id']),'kind'=>$r['kind'],'name'=>$r['name'],'parent_id'=>$r['parent_id']===null?null:Util::id($r['parent_id']),'active'=>(bool)$r['active'],'version'=>(int)$r['version'],'country_code'=>$r['country_code'],'city'=>$r['city'],'placeholder'=>(bool)$r['placeholder']]; }
+    private function orgDto(array $r): array { return (($this->c['channel']??null)==='portal' && $r['kind']==='firm'?['external_id'=>DataSources::externalId($this->db,$this->tenant,'firmas','org_unit',$r['id'])]:[])+['id'=>Util::id($r['id']),'tenant_id'=>Util::id($r['tenant_id']),'kind'=>$r['kind'],'name'=>$r['name'],'parent_id'=>$r['parent_id']===null?null:Util::id($r['parent_id']),'active'=>(bool)$r['active'],'version'=>(int)$r['version'],'country_code'=>$r['country_code'],'city'=>$r['city'],'placeholder'=>(bool)$r['placeholder']]; }
     private function organization(string $op,?string $id,?object $b): array
     {
         // Leer la estructura (empresas, sedes, areas, cargos) no es dato de personas: quien delega la necesita para elegir el alcance.
@@ -566,6 +566,7 @@ final class AdminApi
         $out['managed_by']=DataSources::managedBy($this->db,$this->tenant,$r['id']);
         $out['reports_to_user_id']=$r['reports_to_user_id']===null?null:Util::id($r['reports_to_user_id']);
         $out['monitoring_override']=$r['monitoring_override']; $out['monitoring']=RoleRules::monitoring($this->db,$r);
+        if (($this->c['channel']??null)==='portal') { $out['external_id']=DataSources::externalId($this->db,$this->tenant,'personas','user',$r['id']); }
         return $out;
     }
     private function portalAccess(string $id,object $b): array
