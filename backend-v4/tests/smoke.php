@@ -52,6 +52,7 @@ require __DIR__ . '/features.php';
 require __DIR__ . '/plans.php';
 require __DIR__ . '/plan-commands.php';
 require __DIR__ . '/portal.php';
+require __DIR__ . '/portal-keys.php';
 require __DIR__ . '/access.php';
 require __DIR__ . '/batch-users.php';
 require __DIR__ . '/onboarding.php';
@@ -202,7 +203,7 @@ try {
     if (getenv('KEEPER_TEST_SUPERVISOR_ONLY')==='1') { supervisorTests($db); echo "SUPERVISOR SMOKE PASS: $checks assertions\n"; exit(0); }
     if (getenv('KEEPER_TEST_PANEL_READ_ONLY')==='1') { panelReadLockTests($db); noDataTests($db); noDataPercentTests($db); echo "PANEL READ SMOKE PASS: $checks assertions
 "; exit(0); }
-    if (getenv('KEEPER_TEST_ENGINE_ONLY')==='1') { portalExternalIdTests($db); firmRulesTests($db); engineHealthTests($db); engineTests($db); engineDeviceTests($db); echo "ENGINE SMOKE PASS: $checks assertions\n"; exit(0); }
+    if (getenv('KEEPER_TEST_ENGINE_ONLY')==='1') { portalKeyTests($db); portalExternalIdTests($db); firmRulesTests($db); engineHealthTests($db); engineTests($db); engineDeviceTests($db); echo "ENGINE SMOKE PASS: $checks assertions\n"; exit(0); }
     if (getenv('KEEPER_TEST_SITES_ONLY')==='1') { pageSitesTests($db); appClassificationTests($db); appUsageTests($db); windowTitlesTests($db); retentionTests($db); productivityBatchTests($db); echo "SITES SMOKE PASS: $checks assertions\n"; exit(0); }
     if (getenv('KEEPER_TEST_LOCATION_ONLY')==='1') { locationTests($db); echo "LOCATION SMOKE PASS: $checks assertions\n"; exit(0); }
     if (getenv('KEEPER_TEST_ACTIVITY_ONLY')==='1') { activityMigrationTests($db); echo "A1 SMOKE PASS: $checks assertions\n"; exit(0); }
@@ -529,7 +530,7 @@ try {
     agentUpgradeRecompileTests($db);
     featureExternalAndCommandTests($db);
     planCommandTests($db);
-    portalTests($db); portalExternalIdTests($db);
+    portalTests($db); portalExternalIdTests($db); portalKeyTests($db);
     accessMigrationTests($db);
     accessScopeTests($db);
     accessEvaluationTests($db);
