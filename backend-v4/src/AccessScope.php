@@ -5,13 +5,14 @@ namespace Keeper;
 /**
  * Alcance de un acceso (docs/architecture/v4-clientes-funciones-accesos.md §4): que datos ve una persona.
  * all = todo el cliente; filters = Empresa, Ciudad, Sede y Area (lista vacia = «todas»; dentro de un filtro se suman (O),
- * entre filtros se cruzan (Y)); team = el y quienes le reportan; self = solo el (por defecto).
+ * entre filtros se cruzan (Y)); team = el y quienes le reportan; self = solo el (por defecto); people = lista fija de
+ * personas (llave del Portal, PortalSubject; nunca se guarda en access_grants).
  * Ids en binario; ciudades como el texto de la sede (org_units.city). Un filters sin valores no ve nada.
  */
 final class AccessScope
 {
     /** @param list<string> $companies @param list<string> $cities @param list<string> $sites @param list<string> $areas */
-    public function __construct(public readonly string $kind, public readonly array $companies = [], public readonly array $cities = [], public readonly array $sites = [], public readonly array $areas = []) {}
+    public function __construct(public readonly string $kind, public readonly array $companies = [], public readonly array $cities = [], public readonly array $sites = [], public readonly array $areas = [], public readonly array $people = []) {}
 
     public static function all(): self { return new self('all'); }
     public static function own(): self { return new self('self'); }

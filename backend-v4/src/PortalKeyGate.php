@@ -22,6 +22,48 @@ final class PortalKeyGate
         return $account;
     }
 
+    /**
+     * Pedido de datos con la llave. $run recibe el autenticador para Application::admin (misma operacion del panel).
+     * Firma y numero en su propia transaccion (quedan gastados aunque el pedido falle); siempre una fila en el registro.
+     */
+    public function keyed(Request $r, callable $run): array
+    {
+        try { $key = $this->db->transaction(fn () => (new PortalKeys($this->db))->authenticate($r)); }
+        catch (ApiError $e) { error_log('keeper portal_key_rejected reason=' . (PortalSignature::$lastReason ?? $e->errorCode)); throw $e; }
+        $subject = null; $target = null;
+        try {
+            $this->account($r);
+            [$subject, $target] = $this->db->transaction(fn (): array => [PortalSubject::resolve($this->db, $key, $r), PortalSubject::target($this->db, $key['tenant_id'], $r)]);
+            $response = $run(fn (): array => $this->context($r, $key, $subject, $target));
+            PortalRequestLog::write($this->db, $key, $subject, $r, $target, (int) ($response['status'] ?? 200), null);
+            return $response;
+        } catch (ApiError $e) {
+            PortalRequestLog::write($this->db, $key, $subject, $r, $target, $e->status, $e);
+            throw $e;
+        }
+    }
+
+    /** Contexto de la operacion: empresa de la llave, actor 'integration', alcance de quien pide. */
+    private function context(Request $r, array $key, ?PortalSubject $subject, ?string $target): array
+    {
+        $tenant = $key['tenant_id'];
+        $routeTenant = str_starts_with($r->route, '/tenants/{id}') ? Util::bin($r->resourceId) : null;
+        $headerTenant = $r->header('x-tenant-id') !== '' ? Util::bin($r->header('x-tenant-id')) : null;
+        if (($routeTenant ?? $tenant) !== $tenant || ($headerTenant ?? $tenant) !== $tenant) { throw new ApiError(404, 'resource_not_found'); }
+        if ($subject === null) { throw new ApiError(403, 'permission_denied', [], 'subject_required'); }
+        $subject->check($this->db, $r, $target);
+        // Limite por llave + quien pide (decision 2026-11-26): 120/min, rafaga 30, como el de una cuenta; el de la empresa no cambia.
+        $this->limiter->take([['portal-key', bin2hex($tenant . $key['id'] . $subject->kind . $subject->id), Config::number('PORTAL_KEY_RATE', 120), Config::number('PORTAL_KEY_BURST', 30)],
+            ['tenant', 'admin:' . bin2hex($tenant), Config::number('ADMIN_TENANT_RATE', 600), Config::number('ADMIN_TENANT_BURST', 100)]]);
+        $t = $this->db->one('SELECT * FROM tenants WHERE tenant_id=?' . ($r->method === 'GET' ? '' : ' FOR UPDATE'), [$tenant]);
+        if (!$t || $t['deleted_at'] !== null) { throw new ApiError(404, 'resource_not_found'); }
+        if ($t['archived_at'] !== null && $r->method !== 'GET') { throw new ApiError(409, 'invalid_transition', [], 'tenant_archived'); }
+        // admin_id = id de la llave: algunas rutas arman cursores con el; no hay cuenta del panel detras.
+        return ['tenant_id' => $tenant, 'admin_tenant_id' => $tenant, 'admin_id' => $key['id'], 'user_id' => $subject->kind === 'person' ? $subject->id : null, 'group_id' => null,
+            'platform' => false, 'actor_type' => 'integration', 'integration_id' => $key['id'], 'principal_id' => $key['principal_id'], 'timezone' => $t['timezone'],
+            'auth_revision' => (int) $t['auth_version'], 'session_id' => null, 'reauthenticated_at' => null, 'channel' => 'portal', 'portal_subject' => $subject];
+    }
+
     /** GET /portal/v1/firms: id de Keeper, nombre y numero de One de cada firma. Sin nombre de quien pide. */
     public function firms(Request $r): array
     {

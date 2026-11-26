@@ -40,9 +40,10 @@ final class Application
             elseif ($r->portal) {
                 // Misma API, otra puerta: sesion propia del Portal o la operacion del panel con el contexto del token.
                 $portal = new Portal($db, $this->limiter);
-                $response = str_starts_with($r->route, Portal::PREFIX . '/')
-                    ? $this->afterRollback($db, fn () => $db->transaction(fn () => $portal->session($r)))
-                    : $this->admin($db, $r, fn () => $portal->context($r), $id);
+                if (str_starts_with($r->route, Portal::PREFIX . '/')) { $response = $this->afterRollback($db, fn () => $db->transaction(fn () => $portal->session($r))); }
+                // Llave del Portal (servidor a servidor, 2026-11-26): a nombre de una firma, una persona o un jefe.
+                elseif (PortalKeyGate::usesKey($r)) { $response = (new PortalKeyGate($db, $this->limiter))->keyed($r, fn (callable $context): array => $this->admin($db, $r, $context, $id)); }
+                else { $response = $this->admin($db, $r, fn () => $portal->context($r), $id); }
             }
             elseif (str_starts_with($r->route, '/auth/')) { $response = $auth->admin()->handle($r); }
             elseif (!str_starts_with($r->route, '/client/')) {

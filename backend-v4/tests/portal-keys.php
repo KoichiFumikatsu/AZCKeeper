@@ -7,6 +7,7 @@ function portalKeyTests(Database $db): void
 {
     portalKeyCreateTests($db);
     portalKeySignatureTests($db);
+    portalKeySubjectTests($db);
 }
 
 function portalKeyCreateTests(Database $db): void
@@ -106,4 +107,59 @@ function portalKeySignatureTests(Database $db): void
     [$s] = portalKeyRequest($key, 'GET', '/firms');
     check($s === 401, 'a revoked key stops working at once');
     echo 'PASS portal key signature (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
+}
+
+function portalKeySubjectTests(Database $db): void
+{
+    $before = $GLOBALS['checks'];
+    $o = accessOrg($db); $t = $o['tenant']; $key = (new PortalKeys($db))->create($t, 'Quien pide');
+    $id = fn (string $k): string => Util::id($o[$k]['id']);
+    $get = fn (string $path, string $subject): array => portalKeyRequest($key, 'GET', $path, null, $subject);
+    $detail = fn (array $r): ?string => $r[1]['detail'] ?? null;
+    // Permisos fijos por tipo = los x-permission de sus rutas (+ titulos para firma y jefe): si el contrato cambia, esto avisa.
+    $contract = (new Validator())->contract;
+    foreach (PortalSubject::OPERATIONS as $kind => $ops) {
+        $need = [];
+        foreach ($contract['paths'] as $methods) { foreach ($methods as $op) { if (is_array($op) && in_array($op['operationId'] ?? '', $ops, true)) { $need[] = $op['x-permission']; } } }
+        $need = array_values(array_unique($need));
+        check(array_diff($need, PortalSubject::PERMISSIONS[$kind]) === [] && array_values(array_diff(PortalSubject::PERMISSIONS[$kind], $need)) === ($kind === 'person' ? [] : ['actividad.titulos_ver']), "permissions of $kind match its routes");
+    }
+    // Persona: solo lo suyo y nunca su actividad.
+    $me = 'person=' . $id('agTorre');
+    check($get('/users/' . $id('agTorre'), $me)[0] === 200, 'a person reads her own record');
+    check($detail($get('/users/' . $id('juan'), $me)) === 'subject_scope', 'a person does not read someone else');
+    check($detail($get('/users/' . $id('agTorre') . '/activity?from=2026-09-10&to=2026-09-11', $me)) === 'subject_route', 'a person never gets her activity');
+    check($detail($get('/me', $me)) === 'subject_route', 'there is no "me" with the key');
+    $absence = ['kind' => 'vacaciones', 'starts_at' => '2026-10-05T05:00:00Z', 'ends_at' => '2026-10-06T05:00:00Z', 'all_day' => true];
+    check(portalKeyRequest($key, 'POST', '/absences', ['user_id' => $id('agTorre')] + $absence, $me)[0] === 201, 'a person registers her own absence');
+    check($detail(portalKeyRequest($key, 'POST', '/absences', ['user_id' => $id('juan')] + $absence, $me)) === 'portal_self_only', 'and nobody else\'s');
+    check($detail(portalKeyRequest($key, 'POST', '/absences', ['user_id' => $id('juan')] + $absence, 'firm=' . Util::id($o['base']['firm_id']))) === 'subject_route', 'a firm does not register absences');
+    // Jefe: quienes le reportan, sin el mismo.
+    $boss = 'boss=' . $id('coord2');
+    check($get('/users/' . $id('jur808'), $boss)[0] === 200, 'a boss reads someone two levels below');
+    check($detail($get('/users/' . $id('coord2'), $boss)) === 'subject_scope', 'a boss does not read himself as boss');
+    check($detail($get('/users/' . $id('juan'), $boss)) === 'subject_scope', 'a boss does not read outside his team');
+    // Nombre que falta, mal escrito, de otra empresa o desconocido.
+    check($detail(portalKeyRequest($key, 'GET', '/users/' . $id('juan'))) === 'subject_required', 'without Keeper-On-Behalf there is no data');
+    check($detail($get('/users/' . $id('juan'), 'firm=x')) === 'subject_invalid', 'a malformed name is a 422');
+    $foreign = secondTenant($db);
+    check($detail($get('/users/' . $id('juan'), 'firm=' . Util::id($foreign['firm_id']))) === 'subject_unknown', 'a firm of another company does not exist here');
+    check($get('/tenants/' . Util::id($foreign['tenant_id']) . '/devices', 'firm=' . Util::id($o['base']['firm_id']))[0] === 404, 'another company in the route is 404');
+    // El nombre va firmado: cambiarlo despues de firmar rompe la firma.
+    [$s] = portalKeyRequest($key, 'GET', '/users/' . $id('juan'), null, $me, ['send_subject' => 'firm=' . Util::id($o['base']['firm_id'])]);
+    check($s === 401, 'the name cannot be swapped after signing');
+    [$s] = portalKeyRequest($key, 'GET', '/users/' . $id('agTorre'), null, $me, ['send_path' => '/users/' . $id('juan')]);
+    check($s === 401, 'the person in the route cannot be swapped after signing');
+    check(portalKeyRequest($key, 'GET', '/absences?from=2026-09-10', null, $me)[0] === 200, 'a signed query works');
+    [$s] = portalKeyRequest($key, 'GET', '/absences?from=2026-09-10', null, $me, ['send_path' => '/absences?from=2026-01-01']);
+    check($s === 401, 'the query cannot be changed after signing');
+    // Registro: entregado con su persona, negado con su motivo, cuenta del Portal guardada.
+    $rows = $db->run('SELECT operation,outcome,reason,subject_kind,target_user_id,portal_account FROM portal_requests WHERE tenant_id=? AND key_id=?', [$t, Util::bin($key['id'])])->fetchAll();
+    $hit = fn (callable $f): bool => (bool) array_filter($rows, $f);
+    check($hit(fn ($x) => $x['operation'] === 'getUser' && $x['outcome'] === 'delivered' && $x['subject_kind'] === 'person' && $x['target_user_id'] === $o['agTorre']['id'] && $x['portal_account'] === 'portal:prueba'), 'a delivered request is logged with its person');
+    check($hit(fn ($x) => $x['operation'] === 'getUserActivity' && $x['outcome'] === 'denied' && $x['reason'] === 'subject_route'), 'a denied request is logged with its reason');
+    // Limite por llave + quien pide: su contador existe aparte del de la empresa.
+    $bucket = hash('sha256', 'portal-key:' . bin2hex($t . Util::bin($key['id']) . 'person' . $o['agTorre']['id']));
+    check(is_file(Config::get('RATE_DIR') . '/' . substr($bucket, 0, 2) . '/' . $bucket . '.json'), 'the limit counts per key and name');
+    echo 'PASS portal key subject (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
 }

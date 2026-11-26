@@ -29,7 +29,7 @@
 | Vigencia de una llave | 365 días; se rota creando otra antes de que venza | `PortalKeys::DAYS` |
 | Registro | se borra lo de más de 90 días, como mucho 1.000 filas por minuto y llave | `PortalKeys::authenticate` |
 | Jefe | ve a quienes le reportan, directa o indirectamente, **sin él mismo** (si no, vería su propia actividad) | `PortalSubject::resolve` |
-| Persona y puertas | fuera: las marcas de puerta dicen a qué hora entró y salió (jornada). Si no cuentan como jornada, se agregan en `PortalSubject::OPERATIONS['person']` | `PortalSubject.php` |
+| Persona y puertas | **dentro** (decisión de Koichi 2026-11-26: «que dependa del plan en portal»): Keeper entrega sus pasos por puerta y el plan de la persona (función `puertas`, por persona, `Features.php:19`) decide si el Portal los muestra | `PortalSubject.php` |
 | Títulos de ventanas | firma y jefe sí (permiso `actividad.titulos_ver`, como una cuenta que lo tiene) | `PortalSubject::PERMISSIONS` |
 | Firma que pierde a alguien | si una persona pasa de A a B, A deja de verla, también sus días en A. Ver los días de A exige recortar fecha por ruta y queda fuera de este plan | `PortalSubject::firmPeople` |
 | Reporte de varios días | una persona aparece en el reporte de su firma solo si el periodo empieza el día que entró o después | `PortalSubject::firmPeople` |
@@ -820,15 +820,16 @@ final class PortalSubject
     public const OPERATIONS = [
         'firm' => self::SHARED,
         'boss' => self::SHARED,
-        // Persona: lo suyo, nunca su actividad ni su jornada (entrega 4 del Portal). Puertas fuera: dicen a que hora entro y salio.
+        // Persona: lo suyo, nunca su actividad (entrega 4 del Portal). Sus pasos por puerta si: dependen de su plan (funcion
+        // 'puertas', por persona), que el Portal lee en effective-plan (decision de Koichi 2026-11-26).
         'person' => ['getUser', 'getUserEffectivePlan', 'listUserEffectivePlans', 'listHolidays', 'listHolidayCalendars', 'listAbsences', 'createAbsence',
-            'listTenantDevices', 'getDevice', 'getDeviceSecurity', 'listSchedules'],
+            'listTenantDevices', 'getDevice', 'getDeviceSecurity', 'listSchedules', 'getDoorDaily', 'listDoorPasses'],
     ];
     /** x-permission de esas operaciones (la prueba lo compara con el contrato) + titulos de ventanas para firma y jefe. */
     public const PERMISSIONS = [
         'firm' => ['reportes.ver', 'usuarios.ver', 'festivos.ver', 'presencia.ver', 'equipos.ver', 'horarios.ver', 'organizacion.ver', 'cobertura.ver', 'actividad.titulos_ver'],
         'boss' => ['reportes.ver', 'usuarios.ver', 'festivos.ver', 'presencia.ver', 'equipos.ver', 'horarios.ver', 'organizacion.ver', 'cobertura.ver', 'actividad.titulos_ver'],
-        'person' => ['usuarios.ver', 'reportes.ver', 'festivos.ver', 'presencia.ver', 'usuarios.editar', 'equipos.ver', 'horarios.ver'],
+        'person' => ['usuarios.ver', 'reportes.ver', 'festivos.ver', 'presencia.ver', 'usuarios.editar', 'equipos.ver', 'horarios.ver', 'organizacion.ver'],
     ];
     /** Sin from devolverian toda la historia, tambien la de antes de entrar a la firma. */
     public const FIRM_NEEDS_DATE = ['listAbsences', 'getAdminDashboard'];
