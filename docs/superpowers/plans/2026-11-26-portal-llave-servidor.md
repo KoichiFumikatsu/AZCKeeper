@@ -1178,6 +1178,19 @@ Tamaño esperado: como el arreglo de equipos entregados (unos 8 archivos). Sin m
 
 ---
 
+## Resultado de la entrega 1 (2026-11-26)
+
+- Commits en `motor-1125`: `a51ed9c` (0079 y llaves), `6fc4da5` (firma HMAC y lista de firmas), `3e17eac` (quién pide y registro), `9f014af` (entrada a la firma), `d1f9822` (revisión ruta por ruta y puertas), `9f077e5` (prueba de la tarea 5 con la llave), `91c586f` (prueba de la lista blanca con `portalKey`). Variante: `motor-1125-devkeep` en `b68ea77`.
+- Pruebas: llaves 15, firma 11, quién pide 24, entrada a la firma 7, fugas 4 (junta todas las rutas en una sola comprobación), entrega 73. Suite completa: 9.726. Navegador: 259 + 259.
+- Comprobado que las pruebas fallan cuando la regla falla: regla de entrada a la firma rota → falla «firm B does not see the day before juan joined»; filtro de puertas en «todos» → fuga en pasos y resumen diario para firma, jefe y persona, y la firma vacía suma 8 personas.
+- Cambios sobre el plan:
+  - Persona **con** sus pasos por puerta (decisión de Koichi: «que dependa del plan en portal»; función `puertas`, por persona). Permiso `organizacion.ver` agregado al tipo persona.
+  - Fuera de la lista por la revisión: `getSupervisorOverview` y `getSupervisorPersonSummary` (500: arman su contexto desde la sesión del panel, `AdminAuth::supervisorContexts`), `listHolidays` (403 `scope_denied`: exige alcance total). Abrirlas para la llave es otro cambio.
+  - `getDeviceSecurity` sin reporte da 404 también con alcance total: la prueba lo compara con el panel.
+  - `tests/portal.php:600`: la lista blanca se compara con `portalBearer` o `portalKey`.
+- Pendiente de Koichi: el número de pedidos por minuto (hoy 120, ráfaga 30, por llave + nombre; `PORTAL_KEY_RATE` / `PORTAL_KEY_BURST` en la configuración, sin código). La sesión del Portal advierte que una firma de 40 personas pedida persona por persona pasa la ráfaga; se le indicaron los informes de varias personas.
+- Publicar arrastra la parte A de la fase 4: `migrate.php` corre 0078 antes de 0079 y `AdminAccess.php` lleva los dos cambios. 22 archivos (9 nuevos); los 13 existentes en devkeep son iguales a `1d3f815`. `POLICY-COMPILER.md` no se copia. Frase: «autorizo publicar en devkeep la parte A de la fase 4 y la llave del Portal con las migraciones 0078 y 0079».
+
 ## Self-review
 
 - Pedido 1 (llave, a nombre de quién, firma HMAC, cuenta del Portal): Tasks 1-3. Pedido 2 (límites por tipo, negado aunque el Portal se equivoque): Tasks 3-5. Pedido 3 (registro): Tasks 2-3, vistas en entrega 2. Pedido 4a-d: entrega 2. Pedido 4e: Task 6 Step 1.
