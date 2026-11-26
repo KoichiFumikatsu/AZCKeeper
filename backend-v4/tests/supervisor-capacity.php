@@ -50,7 +50,9 @@ function supervisorCapacityTests(Database $db): void
     $account=adminFixture($db,$clients[0],$permissions); $group=Util::bin(Util::uuid());
     $db->run("INSERT INTO company_groups (id,name) VALUES (?,'Capacity isolated group')",[$group]);
     $db->run('UPDATE admin_accounts SET group_tenant_id=?,group_id=? WHERE tenant_id=? AND id=?',[Util::bin(Keeper\AdminAuth::PLATFORM),$group,$account['tenant'],$account['id']]);
-    $day=(new DateTimeImmutable('today',new DateTimeZone('America/Bogota')))->format('Y-m-d');
+    // Los 14 dias terminan ayer: el trigger de episodes rechaza lo que termina despues de ahora + 5 min, y los episodios de
+    // hoy (13:00-14:00 UTC) no habian pasado antes de las 08:55 de Bogota. Ayer siempre ya paso; la vista general lee hoy y ayer.
+    $day=(new DateTimeImmutable('yesterday',new DateTimeZone('America/Bogota')))->format('Y-m-d');
     $first=(new DateTimeImmutable($day))->modify('-13 days')->format('Y-m-d');
     $roles=[]; $people=[[],[],[]]; $devices=[];
     foreach ($clients as $n=>$u) {
