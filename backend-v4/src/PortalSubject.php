@@ -9,17 +9,22 @@ namespace Keeper;
  */
 final class PortalSubject
 {
-    /** Firma y jefe (lista aprobada 2026-11-26, sin cumplimiento, sin administracion de planes, /tenants, /features, /me ni /organization). */
+    /**
+     * Firma y jefe (lista aprobada 2026-11-26, sin cumplimiento, sin administracion de planes, /tenants, /features, /me ni
+     * /organization). Fuera tras la revision ruta por ruta (tests/portal-keys.php): getSupervisorOverview y
+     * getSupervisorPersonSummary (arman su contexto desde la sesion del panel, AdminAuth::supervisorContexts: 500 con la
+     * llave) y listHolidays (exige alcance total: 403 scope_denied).
+     */
     private const SHARED = ['getAdminDashboard', 'getDashboardProblems', 'listUsers', 'getUser', 'getUserActivity', 'getUserWindows', 'getUserTimeline', 'getUserDaySummary',
-        'getUserEffectivePlan', 'listUserEffectivePlans', 'getPeopleReport', 'getPresenceReport', 'getProductivity', 'getAppsReport', 'getSupervisorOverview',
-        'getSupervisorPersonSummary', 'listHolidays', 'listHolidayCalendars', 'listAbsences', 'listTenantDevices', 'getDevice', 'getTenantProtection', 'listSchedules',
+        'getUserEffectivePlan', 'listUserEffectivePlans', 'getPeopleReport', 'getPresenceReport', 'getProductivity', 'getAppsReport',
+        'listHolidayCalendars', 'listAbsences', 'listTenantDevices', 'getDevice', 'getTenantProtection', 'listSchedules',
         'getDoorDaily', 'listDoorPasses', 'listInstallCoverage', 'getDeviceSecurity'];
     public const OPERATIONS = [
         'firm' => self::SHARED,
         'boss' => self::SHARED,
         // Persona: lo suyo, nunca su actividad (entrega 4 del Portal). Sus pasos por puerta si: dependen de su plan (funcion
         // 'puertas', por persona), que el Portal lee en effective-plan (decision de Koichi 2026-11-26).
-        'person' => ['getUser', 'getUserEffectivePlan', 'listUserEffectivePlans', 'listHolidays', 'listHolidayCalendars', 'listAbsences', 'createAbsence',
+        'person' => ['getUser', 'getUserEffectivePlan', 'listUserEffectivePlans', 'listHolidayCalendars', 'listAbsences', 'createAbsence',
             'listTenantDevices', 'getDevice', 'getDeviceSecurity', 'listSchedules', 'getDoorDaily', 'listDoorPasses'],
     ];
     /** x-permission de esas operaciones (la prueba lo compara con el contrato) + titulos de ventanas para firma y jefe (confirmado 2026-11-26). */

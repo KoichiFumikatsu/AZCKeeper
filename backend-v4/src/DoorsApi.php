@@ -12,7 +12,9 @@ final class DoorsApi
 
     public function dispatch(string $op, ?string $id, ?object $b): array
     {
-        $this->access->requireFull();
+        // Llave del Portal (2026-11-26): firma, jefe y persona ven los pasos y el resumen diario de sus personas. El resto de
+        // puertas, y estas mismas para las cuentas del panel, siguen siendo de alcance total.
+        if (!(isset($this->c['portal_subject']) && in_array($op, ['listDoorPasses', 'getDoorDaily'], true))) { $this->access->requireFull(); }
         return match ($op) {
             'listDoors' => AdminApi::response(['data' => array_map(fn ($d) => $this->dto($d), $this->db->run('SELECT * FROM doors WHERE tenant_id=? ORDER BY name', [$this->tenant])->fetchAll())]),
             'createDoor' => $this->save(null, $b),
@@ -67,20 +69,22 @@ final class DoorsApi
     private function daily(): array
     {
         [$day, $from, $to] = $this->window();
+        [$scope, $scopeArgs] = $this->access->usersSql('u');
         $rows = $this->db->run("SELECT c.user_id,u.display_name,MIN(c.occurred_at) first_at,MAX(c.occurred_at) last_at,COUNT(*) n,
                 EXISTS(SELECT 1 FROM episodes e WHERE e.tenant_id=? AND e.user_id=c.user_id AND e.started_at>=? AND e.started_at<?) computer
             FROM check_ins c JOIN users u ON u.tenant_id=c.tenant_id AND u.id=c.user_id
-            WHERE c.tenant_id=? AND c.source='door' AND c.occurred_at>=? AND c.occurred_at<?
-            GROUP BY c.user_id,u.display_name ORDER BY first_at,u.display_name", [$this->tenant, $from, $to, $this->tenant, $from, $to])->fetchAll();
+            WHERE c.tenant_id=? AND c.source='door' AND c.occurred_at>=? AND c.occurred_at<? AND $scope
+            GROUP BY c.user_id,u.display_name ORDER BY first_at,u.display_name", [$this->tenant, $from, $to, $this->tenant, $from, $to, ...$scopeArgs])->fetchAll();
         // Puertas por persona, aparte: un nombre de puerta puede llevar cualquier caracter (sin separadores en GROUP_CONCAT).
         $names = [];
-        foreach ($this->db->run("SELECT DISTINCT c.user_id,d.name FROM check_ins c JOIN doors d ON d.tenant_id=c.tenant_id AND d.id=c.door_id
-            WHERE c.tenant_id=? AND c.source='door' AND c.occurred_at>=? AND c.occurred_at<? ORDER BY d.name", [$this->tenant, $from, $to])->fetchAll() as $x) {
+        foreach ($this->db->run("SELECT DISTINCT c.user_id,d.name FROM check_ins c JOIN doors d ON d.tenant_id=c.tenant_id AND d.id=c.door_id JOIN users u ON u.tenant_id=c.tenant_id AND u.id=c.user_id
+            WHERE c.tenant_id=? AND c.source='door' AND c.occurred_at>=? AND c.occurred_at<? AND $scope ORDER BY d.name", [$this->tenant, $from, $to, ...$scopeArgs])->fetchAll() as $x) {
             $names[bin2hex($x['user_id'])][] = $x['name'];
         }
         $data = array_map(static fn ($r) => ['user_id' => Util::id($r['user_id']), 'display_name' => $r['display_name'], 'first_pass_at' => Util::time($r['first_at']),
             'last_pass_at' => Util::time($r['last_at']), 'passes' => (int) $r['n'], 'doors' => $names[bin2hex($r['user_id'])] ?? [], 'computer_activity' => (bool) $r['computer']], $rows);
-        $waiting = (int) $this->db->one('SELECT COUNT(*) n FROM unmatched_check_ins WHERE tenant_id=? AND occurred_at>=? AND occurred_at<?', [$this->tenant, $from, $to])['n'];
+        // Pasos sin persona: son de la empresa, no de las personas del alcance.
+        $waiting = $this->access->full() ? (int) $this->db->one('SELECT COUNT(*) n FROM unmatched_check_ins WHERE tenant_id=? AND occurred_at>=? AND occurred_at<?', [$this->tenant, $from, $to])['n'] : 0;
         return AdminApi::response(['date' => $day, 'totals' => ['people' => count($data), 'door_only' => count(array_filter($data, static fn ($p) => !$p['computer_activity'])),
             'passes' => array_sum(array_column($data, 'passes')), 'waiting_passes' => $waiting], 'data' => $data]);
     }
@@ -94,6 +98,7 @@ final class DoorsApi
             JOIN org_units s ON s.tenant_id=c.tenant_id AND s.id=c.site_id
             WHERE c.tenant_id=? AND c.source='door' AND c.occurred_at>=? AND c.occurred_at<?";
         $params = [$this->tenant, $from, $to];
+        [$scope, $scopeArgs] = $this->access->usersSql('u'); $sql .= " AND $scope"; array_push($params, ...$scopeArgs);
         if (isset($_GET['door_id'])) { $sql .= ' AND c.door_id=?'; $params[] = Util::bin($_GET['door_id']); }
         $rows = $this->db->run($sql . ' ORDER BY c.occurred_at DESC,c.id LIMIT ' . (self::PASSES_LIMIT + 1), $params)->fetchAll();
         $data = array_map(static fn ($p) => ['id' => Util::id($p['id']), 'occurred_at' => Util::time($p['occurred_at']), 'direction' => $p['direction'], 'user_id' => Util::id($p['user_id']), 'display_name' => $p['display_name'],

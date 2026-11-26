@@ -9,6 +9,7 @@ function portalKeyTests(Database $db): void
     portalKeySignatureTests($db);
     portalKeySubjectTests($db);
     portalKeyFirmEntryTests($db);
+    portalKeyLeakTests($db);
 }
 
 function portalKeyCreateTests(Database $db): void
@@ -208,4 +209,81 @@ function portalKeyFirmEntryTests(Database $db): void
     $db->run('UPDATE users SET firm_id=? WHERE tenant_id=? AND id=?', [$o['base']['firm_id'], $t, $o['juan']['id']]);
     check($get($a, "/users/$juan/day-summary?day=2026-09-09")[1]['detail'] === 'before_firm_entry' && $get($a, "/users/$juan/day-summary?day=2026-09-12")[0] === 200, 'back in A, A sees him only from his return');
     echo 'PASS portal key firm entry (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
+}
+
+/** Un pedido GET por operacion de la lista, sobre la persona $probe (y su equipo). */
+function portalKeyCalls(Database $db, array $o, string $probe): array
+{
+    $t = $o['tenant']; $u = Util::id($o[$probe]['id']); $tid = Util::id($t);
+    $dev = Util::id($db->one('SELECT id FROM devices WHERE tenant_id=? AND user_id=?', [$t, $o[$probe]['id']])['id']);
+    $d = 'from=2026-09-10&to=2026-09-11';
+    return ['getAdminDashboard' => "/dashboard?$d", 'getDashboardProblems' => '/dashboard/problems', 'listUsers' => '/users?limit=100', 'getUser' => "/users/$u",
+        'getUserActivity' => "/users/$u/activity?$d", 'getUserWindows' => "/users/$u/windows?$d", 'getUserTimeline' => "/users/$u/timeline?day=2026-09-10",
+        'getUserDaySummary' => "/users/$u/day-summary?day=2026-09-10", 'getUserEffectivePlan' => "/users/$u/effective-plan", 'listUserEffectivePlans' => "/users/effective-plans?user_ids=$u",
+        'getPeopleReport' => "/reports/people?$d", 'getPresenceReport' => '/reports/presence?day=2026-09-10', 'getProductivity' => "/reports/productivity?$d", 'getAppsReport' => "/reports/apps?$d",
+        'getSupervisorOverview' => '/reports/supervisor', 'getSupervisorPersonSummary' => "/users/$u/supervisor-summary?day=2026-09-10", 'listHolidays' => '/schedules/holidays',
+        'listHolidayCalendars' => '/schedules/holiday-calendars', 'listAbsences' => "/absences?$d", 'listTenantDevices' => "/tenants/$tid/devices?limit=100", 'getDevice' => "/devices/$dev",
+        'getTenantProtection' => "/tenants/$tid/protection", 'listSchedules' => '/schedules', 'getDoorDaily' => '/doors/daily?date=2026-09-10', 'listDoorPasses' => '/doors/passes?date=2026-09-10',
+        'listInstallCoverage' => '/devices/install-coverage', 'getDeviceSecurity' => "/devices/$dev/security",
+        'listOrganization' => '/organization?limit=100', 'listTenants' => '/tenants', 'listDualJobAlerts' => '/reports/dual-job-alerts', 'getAppClassification' => '/app-classification', 'listDoors' => '/doors'];
+}
+
+/** Numeros de una respuesta, por ruta JSON, salvo los de configuracion. */
+function portalKeyNumbers(mixed $v, array $skip, string $path = ''): array
+{
+    if (is_int($v) || is_float($v)) { return [$path => $v]; }
+    if (!is_array($v)) { return []; }
+    $out = [];
+    foreach ($v as $k => $x) { if (!in_array((string) $k, $skip, true)) { $out += portalKeyNumbers($x, $skip, "$path/$k"); } }
+    return $out;
+}
+
+function portalKeyLeakTests(Database $db): void
+{
+    $before = $GLOBALS['checks'];
+    $o = accessOrg($db); $t = $o['tenant']; $key = (new PortalKeys($db))->create($t, 'Fugas');
+    portalKeyMoveToNewFirm($db, $o, ['jur808', 'zafra'], 'Firma B', '2026-09-02 12:00:00');
+    $everyone = ['zafra', 'bl1', 'bl2', 'juan', 'ag808', 'agTorre', 'jur808', 'coord2'];
+    // Un paso por puerta de cada persona el 2026-09-10 (mediodia UTC), para que pasos y resumen diario tengan de quien hablar.
+    $door = Util::bin(Util::uuid()); $db->run("INSERT INTO doors (tenant_id,id,site_id,name,source_ref) VALUES (?,?,?,'Puerta fugas','leak-door')", [$t, $door, $o['teq']]);
+    foreach ($everyone as $k) {
+        $cid = Util::bin(Util::uuid());
+        $db->run("INSERT INTO check_ins (tenant_id,id,event_id,source_identity,user_id,door_id,site_id,source,direction,occurred_at,body_hash) VALUES (?,?,?,'test:leak',?,?,?,'door','in','2026-09-10 17:00:00',?)",
+            [$t, $cid, $cid, $o[$k]['id'], $door, $o['teq'], random_bytes(32)]);
+    }
+    $ids = function (array $keys) use ($db, $o, $t): array {
+        $out = [];
+        foreach ($keys as $k) { $out[] = Util::id($o[$k]['id']); $out[] = Util::id($db->one('SELECT id FROM devices WHERE tenant_id=? AND user_id=?', [$t, $o[$k]['id']])['id']); }
+        return $out;
+    };
+    $cases = [['firm', Util::id($o['base']['firm_id']), 'juan', array_diff($everyone, ['jur808', 'zafra'])],
+        ['boss', Util::id($o['coord2']['id']), 'ag808', ['ag808', 'jur808']], ['person', Util::id($o['agTorre']['id']), 'agTorre', ['agTorre']]];
+    $fails = [];
+    $platform = adminFixture($db, [], [], true); $platform['tenant'] = $t;
+    foreach ($cases as [$kind, $sid, $probe, $visible]) {
+        // El id de quien pide puede salir (p. ej. reports_to del equipo de un jefe): el Portal ya lo mando.
+        $hidden = array_values(array_diff($ids(array_diff($everyone, $visible)), [$sid]));
+        foreach (portalKeyCalls($db, $o, $probe) as $op => $path) {
+            [$status, $json, , $raw] = portalKeyRequest($key, 'GET', $path, null, "$kind=$sid");
+            $fail = null;
+            if (!in_array($op, PortalSubject::OPERATIONS[$kind], true)) { if ($status !== 403 || ($json['detail'] ?? '') !== 'subject_route') { $fail = "should be subject_route, got $status"; } }
+            // 404 sin reporte de seguridad (u otro dato que no existe): vale si el panel con alcance total tambien da 404.
+            elseif ($status !== 200 && !($status === 404 && adminRequest($platform, 'GET', $path)[0] === 404)) { $fail = "status $status " . substr($raw, 0, 200); }
+            elseif ($leak = array_values(array_filter($hidden, static fn (string $x): bool => str_contains($raw, $x)))) { $fail = 'shows people outside ' . json_encode($leak); }
+            if ($fail !== null) { $fails[] = "$kind $op: $fail"; echo "LEAK-CHECK $kind $op: $fail\n"; }
+        }
+    }
+    // Firma sin personas: ningun numero de personas, equipos, tiempos ni pasos puede salir distinto de 0. Si sale, esa ruta
+    // suma a toda la empresa: se arregla para usar AdminAccess::usersSql o se saca de la lista (ver Step 3).
+    $empty = Util::bin(Util::uuid()); $db->run("INSERT INTO org_units (tenant_id,id,kind,name) VALUES (?,?,'firm','Firma vacia')", [$t, $empty]);
+    $config = ['limit', 'offset', 'version', 'calculation_version'];
+    $tenantConfig = ['listHolidays', 'listHolidayCalendars', 'listSchedules'];
+    foreach (portalKeyCalls($db, $o, 'juan') as $op => $path) {
+        if (!in_array($op, PortalSubject::OPERATIONS['firm'], true) || in_array($op, $tenantConfig, true) || str_contains($path, Util::id($o['juan']['id'])) || str_contains($path, '/devices/') && !str_contains($path, 'install-coverage')) { continue; }
+        [$status, $json, , $raw] = portalKeyRequest($key, 'GET', $path, null, 'firm=' . Util::id($empty));
+        $numbers = $status === 200 ? array_filter(portalKeyNumbers($json, $config)) : [];
+        if ($status !== 200 || $numbers !== []) { $fails[] = "empty firm $op: " . ($status !== 200 ? "status $status" : 'adds up ' . json_encode($numbers)); echo "LEAK-CHECK empty firm $op: $status " . json_encode($numbers) . "\n"; }
+    }
+    check($fails === [], 'every route keeps to its people ' . json_encode($fails));
+    echo 'PASS portal key leaks (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
 }
