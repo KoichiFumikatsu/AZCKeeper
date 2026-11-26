@@ -1,6 +1,6 @@
 <?php
 declare(strict_types=1);
-use Keeper\{AccessScope,AdminAuth,Database,Portal,Util,Validator};
+use Keeper\{AccessScope,AdminAuth,Database,Portal,PortalKeys,Util,Validator};
 
 // Motor (fase 1, plan 2026-11-25): lecturas de varias empresas, alcance y entrega de una persona, y como cuenta cada ventana.
 function engineContractTests(): void
@@ -234,14 +234,14 @@ function engineDeliveryTests(Database $db): void
     $db->run("INSERT INTO security_reports (tenant_id,device_id,event_id,observed_at,report_hash,controls) VALUES (?,?,?,UTC_TIMESTAMP(6),?,'[]')", [$t, $device, Util::bin(Util::uuid()), random_bytes(32)]);
     $db->run("INSERT INTO absences (tenant_id,id,user_id,kind,starts_at,ends_at) VALUES (?,?,?,'permiso','2026-11-20','2026-11-21')", [$t, Util::bin(Util::uuid()), $o['bl2']['id']]);
     check($of('bl1')['security'] === ['delivered', 'hourly'] && $of('bl1')['absences'] === ['delivered', 'now'], 'with report and absences');
-    // Lo que dice «se entrega» es lo mismo que recibe una cuenta del Portal, campo por campo.
+    // Lo que dice «se entrega» es lo mismo que recibe el Portal con su llave, a nombre de la firma de la persona, campo por campo.
+    $key = (new PortalKeys($db))->create($t, 'Entrega');
+    $path = '/users/' . Util::id($o['bl1']['id']) . '/activity?from=2026-09-10&to=2026-09-11';
+    $panel = expect(adminRequest($platform, 'GET', $path), 200, 'panel activity');
+    $portal = expect(portalKeyRequest($key, 'GET', $path, null, 'firm=' . Util::id($o['bl1']['firm_id'])), 200, 'portal activity');
+    check($panel['totals'] === $portal['totals'] && $panel['data'] === $portal['data'] && $panel['totals']['active_seconds'] > 0, 'the Portal receives the same numbers');
     accessResetPreloginQuota();
     $a = accessAccount($db, $o, 'zafra', ['usuarios.ver', 'reportes.ver', 'equipos.ver'], AccessScope::all());
-    $db->run('UPDATE users SET portal_login_enabled=TRUE WHERE tenant_id=? AND id=?', [$t, $o['zafra']['id']]);
-    $token = expect(portalLogin($a['email'], $a['password']), 200, 'portal login')['access_token'];
-    $path = '/users/' . Util::id($o['bl1']['id']) . '/activity?from=2026-09-10&to=2026-09-11';
-    $panel = expect(adminRequest($platform, 'GET', $path), 200, 'panel activity'); $portal = expect(portalRequest('GET', $path, null, $token), 200, 'portal activity');
-    check($panel['totals'] === $portal['totals'] && $panel['data'] === $portal['data'] && $panel['totals']['active_seconds'] > 0, 'the Portal receives the same numbers');
     $other = secondTenant($db);
     check(adminRequest($platform, 'GET', '/users/' . Util::id($other['id']) . '/delivery')[0] === 404 && adminRequest($a, 'GET', '/users/' . Util::id($o['bl1']['id']) . '/delivery')[0] === 403, 'another company 404, client account 403');
     echo 'PASS engine delivery (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
