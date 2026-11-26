@@ -597,10 +597,11 @@ function portalTests(Database $db): void
     $all = accessAccount($db, $o, 'zafra', $perms, AccessScope::all());
     $flag = fn (string $key, bool $on) => $db->run('UPDATE users SET portal_login_enabled=? WHERE tenant_id=? AND id=?', [(int) $on, $o['tenant'], $o[$key]['id']]);
 
-    // Contrato: la lista blanca del codigo es exactamente lo que el contrato marca con portalBearer.
+    // Contrato: la lista blanca del codigo es exactamente lo que el contrato marca con portalBearer o portalKey (la llave
+    // del Portal, 2026-11-26: GET /portal/v1/firms es solo de la llave).
     $declared = [];
     foreach ((new Validator())->contract['paths'] as $path => $ops) {
-        foreach ($ops as $method => $op) { if (is_array($op) && in_array('portalBearer', array_merge(...array_map('array_keys', $op['security'] ?? [[]])), true)) { $declared[] = strtoupper($method) . ' ' . $path; } }
+        foreach ($ops as $method => $op) { if (is_array($op) && array_intersect(['portalBearer', 'portalKey'], array_merge(...array_map('array_keys', $op['security'] ?? [[]])))) { $declared[] = strtoupper($method) . ' ' . $path; } }
     }
     $code = array_merge(Portal::ROUTES, array_values(array_filter(Portal::SESSION, fn ($r) => !in_array($r, ['POST /portal/v1/login', 'POST /portal/v1/refresh'], true))));
     sort($declared); sort($code);
