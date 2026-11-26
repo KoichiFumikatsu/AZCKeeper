@@ -7,7 +7,7 @@ final class PowerSchedules
 {
     public const MIN_AGENT = '4.0.30';
     public const OPERATIONS = ['listPowerSchedules', 'getPowerSchedule', 'createPowerSchedule', 'patchPowerSchedule', 'deletePowerSchedule', 'listPowerScheduleRuns'];
-    private const KINDS = ['tenant', 'site', 'area', 'user', 'device'];
+    private const KINDS = ['tenant', 'site', 'area', 'firm', 'user', 'device'];
     private string $tenant;
 
     public function __construct(private Database $db, private array $c, private ?AdminAccess $access, private Request $r)
@@ -83,7 +83,7 @@ final class PowerSchedules
             if (!$refs) { continue; }
             foreach ($this->db->run(sprintf($sql, implode(',', array_fill(0, count($refs), '?'))) . "($where)", [$this->tenant, ...$refs, ...$args])->fetchAll() as $r) { $ok[$kind . '|' . bin2hex($r['id'])] = true; }
         }
-        foreach (['site', 'area'] as $kind) {
+        foreach (['site', 'area', 'firm'] as $kind) {
             foreach (array_keys($byKind[$kind] ?? []) as $ref) { if ($this->access->allowsUnitTarget($kind, $ref)) { $ok[$kind . '|' . bin2hex($ref)] = true; } }
         }
         return $ok;   // 'tenant' nunca: exige alcance total, y quien lo tiene no pasa por aqui.
@@ -221,8 +221,9 @@ final class PowerSchedules
         // user_assignments vigente (o users); con asignaciones pero ninguna vigente, el equipo no recibe nada.
         $site = 'IF(ua.user_id IS NULL, eu.site_id, ua.site_id)';
         $area = 'IF(ua.user_id IS NULL, eu.area_id, ua.area_id)';
+        $firm = 'IF(ua.user_id IS NULL, eu.firm_id, ua.firm_id)';
         $match = "(t.kind='tenant' AND t.ref_id=d.tenant_id) OR (t.kind='device' AND t.ref_id=d.id) OR (t.kind='user' AND t.ref_id=eu.id)
-            OR (t.kind='site' AND t.ref_id<=>$site) OR (t.kind='area' AND t.ref_id<=>$area)";
+            OR (t.kind='site' AND t.ref_id<=>$site) OR (t.kind='area' AND t.ref_id<=>$area) OR (t.kind='firm' AND t.ref_id<=>$firm)";
         // Ultima fila por equipo (la mas reciente por occurrence_at y reported_at), solo de las personas del alcance; mas una
         // fila sintetica unsupported/agent_too_old (occurrence_at = updated_at de la programacion) por cada equipo alcanzado
         // con agente < MIN_AGENT que aun no tiene resultados: «No soportado: actualizar agente».
@@ -274,10 +275,10 @@ final class PowerSchedules
         $userId = $assignment['user_id'] ?? $d['user_id'];
         $org = $this->current('user_assignments', 'user_id', $userId, $now);
         if ($org === false) { return []; }
-        $org ??= $this->db->one('SELECT site_id, area_id FROM users WHERE tenant_id=? AND id=?', [$this->tenant, $userId]);
+        $org ??= $this->db->one('SELECT site_id, area_id, firm_id FROM users WHERE tenant_id=? AND id=?', [$this->tenant, $userId]);
         $today = (new \DateTimeImmutable('now', new \DateTimeZone($this->c['timezone'])))->format('Y-m-d');
-        $match = "(t.kind='tenant' AND t.ref_id=s.tenant_id) OR (t.kind='device' AND t.ref_id=?) OR (t.kind='user' AND t.ref_id=?) OR (t.kind='site' AND t.ref_id<=>?) OR (t.kind='area' AND t.ref_id<=>?)";
-        $args = [$device, $userId, $org['site_id'] ?? null, $org['area_id'] ?? null];
+        $match = "(t.kind='tenant' AND t.ref_id=s.tenant_id) OR (t.kind='device' AND t.ref_id=?) OR (t.kind='user' AND t.ref_id=?) OR (t.kind='site' AND t.ref_id<=>?) OR (t.kind='area' AND t.ref_id<=>?) OR (t.kind='firm' AND t.ref_id<=>?)";
+        $args = [$device, $userId, $org['site_id'] ?? null, $org['area_id'] ?? null, $org['firm_id'] ?? null];
         $rows = $this->db->run("SELECT s.* FROM power_schedules s WHERE s.tenant_id=? AND s.status='active'
             AND ((s.recurrence='once' AND s.run_on>=DATE_SUB(?, INTERVAL 1 DAY)) OR (s.recurrence='weekly' AND s.valid_from<=DATE_ADD(?, INTERVAL 7 DAY) AND (s.valid_until IS NULL OR s.valid_until>=DATE_SUB(?, INTERVAL 1 DAY))))
             AND EXISTS (SELECT 1 FROM power_schedule_targets t WHERE t.tenant_id=s.tenant_id AND t.schedule_id=s.id AND t.excluded=FALSE AND ($match))

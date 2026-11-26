@@ -81,7 +81,7 @@ final class EffectiveRules
         $scope = $a['scope'] ?? ($candidate['level'] === 'platform' ? 'global' : $candidate['level']);
         $target = $a === null ? null : $a['scope_target'];
         $name = match ($scope) {
-            'site', 'area' => $this->db->one('SELECT name FROM org_units WHERE tenant_id=? AND id=?', [$this->c['tenant_id'], $target])['name'] ?? null,
+            'site', 'area', 'firm' => $this->db->one('SELECT name FROM org_units WHERE tenant_id=? AND id=?', [$this->c['tenant_id'], $target])['name'] ?? null,
             'user' => $this->db->one('SELECT display_name FROM users WHERE tenant_id=? AND id=?', [$this->c['tenant_id'], $target])['display_name'] ?? null,
             'device' => $this->db->one('SELECT hostname FROM devices WHERE tenant_id=? AND id=?', [$this->c['tenant_id'], $target])['hostname'] ?? null,
             default => null,

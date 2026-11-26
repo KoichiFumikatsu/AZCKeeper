@@ -91,6 +91,8 @@ final class AdminAccess
     public function allowsUnitTarget(string $kind, string $id): bool
     {
         if ($this->full()) { return true; }
+        // El alcance parcial no filtra por firma (AccessScope::list no la conoce): una regla de firma es solo de alcance total.
+        if ($kind === 'firm') { return false; }
         if ($this->scope->kind !== 'filters' || !in_array($id, $this->scope->list($kind), true)) { return false; }
         foreach (['company', 'city', 'site', 'area'] as $other) { if ($other !== $kind && $this->scope->list($other)) { return false; } }
         return true;

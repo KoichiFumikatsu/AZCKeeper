@@ -624,6 +624,10 @@ Expected: `config/contract.json`, `public/assets/intake.js`, `public/assets/moto
 - Cuando el dueño las apruebe, confirmar que GRAZC_2015 y GRAZC_2061 cambiaron de persona y que su asignación anterior quedó cerrada. Cuando entren, confirmar que recuperaron el mismo `device_id` y que hay un solo activo por serie.
 - Vigilar la hora siguiente: 5xx, registro de errores y `client_unauthorized`.
 
-## Resultado
+## Resultado (26 de noviembre, publicado a las 17:04 UTC)
 
-(Se llena al terminar.)
+- Tareas 1 a 5 en `motor-1125`: `f4d315d`, `5eccb49`, `1e1f88b`, `94ed363`, `6e94949`. Cada prueba se vio fallar donde decía el plan antes del cambio. La única diferencia: el navegador sumó 4 comprobaciones, no 3.
+- Pruebas: motor 871; suite completa de la variante (`1d3f815`) 9.620; navegador 259 en Firefox y 259 en Chromium.
+- Tarea 6, solo lectura: los pares 1 (ACT-0109 / DESKTOP-9R9AC24) y 5 (GABRIELA / ACT_017, serie de 4 caracteres) trabajaron los mismos días. Son dos computadores reales con la misma serie: no tocar. Los pares 2, 3 y 4 son la misma persona con un registro viejo callado: DESKTOP-CE2AR6P, ACT_1457 y ACT-314. Se propone darlos de baja; está pendiente la frase del dueño. Ninguno de los 5 es una entrega.
+- Publicado con la frase del dueño: 8 archivos, TS 20261126-170420. Antes devkeep = `a12325f` por MD5; después = `1d3f815`. Sin errores en los primeros envíos.
+- Pendiente: que DESKTOP-MB93HE8 y DESKTOP-27PO8JD vuelvan a preguntar y queden en `serial_handed_over`. Luego la aprobación del dueño y revisar que se recuperan sin duplicarse. DESKTOP-LOHA9MK (aprobada antes a nombre de la dueña) se reasigna a Ronald cuando se conecte.
