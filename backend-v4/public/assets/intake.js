@@ -18,6 +18,7 @@ const statusNames = { pending: 'Pendiente', approved: 'Aprobada (esperando al eq
 const matchNames = { none: 'Sin coincidencia', serial: 'Serie de un equipo esperado', document: 'Cédula declarada por el equipo', manual: 'Asignada por IT' };
 const alertNames = {
   serial_already_enrolled: 'Esta serie ya pertenece a un equipo enrolado: puede ser una reinstalación o una suplantación.',
+  serial_handed_over: 'Equipo entregado: la serie es de un equipo de otra persona y la cédula declarada es de quien lo pide. Si el anterior ya no se conecta, al aprobarlo pasa a esa persona con su historial.',
   duplicate_serial: 'Otro equipo ya tomó el equipo esperado con esta serie.',
   document_not_found: 'La cédula declarada no corresponde a ninguna persona activa.',
   document_ambiguous: 'La cédula declarada corresponde a más de una persona: elige a quién asignar el equipo.',
