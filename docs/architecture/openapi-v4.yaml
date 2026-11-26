@@ -209,6 +209,36 @@ paths:
       parameters: []
       x-permission: sesion
       x-max-body-bytes: 0
+  /portal/v1/firms:
+    get:
+      tags:
+      - auth
+      operationId: listPortalFirms
+      summary: Firmas de la empresa de la llave del Portal
+      description: Solo con la llave del Portal (portalKey), sin Keeper-On-Behalf. Id de Keeper, nombre y número de la fuente dueña de las firmas (One).
+      security:
+      - portalKey: []
+      x-tenant-boundary: Tenant de la llave.
+      x-resources:
+      - PortalFirm
+      responses:
+        '200':
+          description: Firmas
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PortalFirmList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+      parameters: []
+      x-permission: sesion
+      x-max-body-bytes: 0
   /portal/v1/password:
     post:
       tags:
@@ -23142,6 +23172,34 @@ components:
           maxItems: 500
           items:
             $ref: '#/components/schemas/PortalOrigin'
+    PortalFirmList:
+      type: object
+      additionalProperties: false
+      required:
+      - data
+      properties:
+        data:
+          type: array
+          maxItems: 2000
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - id
+            - name
+            - external_id
+            properties:
+              id:
+                type: string
+                format: uuid
+              name:
+                type: string
+                maxLength: 160
+              external_id:
+                anyOf:
+                - type: string
+                  maxLength: 160
+                - type: 'null'
     Problem:
       type: object
       additionalProperties: false
@@ -29674,6 +29732,14 @@ components:
           - type: 'null'
 
   securitySchemes:
+    portalKey:
+      type: http
+      scheme: bearer
+      bearerFormat: pk1
+      description: Llave del Portal (servidor a servidor, 2026-11-26). Bearer pk1.<token> y cada pedido firmado con HMAC-SHA256
+        (Signature-Input / Signature, alg hmac-sha256) sobre @method, @target-uri, authorization, keeper-on-behalf,
+        keeper-portal-account y, con cuerpo, content-type y content-digest. Keeper-On-Behalf firm=|person=|boss=<uuid> decide
+        qué rutas y qué personas. Detalle en docs/superpowers/plans/2026-11-26-portal-llave-servidor.md.
     portalBearer:
       type: http
       scheme: bearer

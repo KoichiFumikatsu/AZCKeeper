@@ -25,7 +25,7 @@ $savedEnv['KEEPER_TEST_ACTIVITY_ONLY'] = [Environment]::GetEnvironmentVariable('
 $envNames += @('PHP_INI_SCAN_DIR','KEEPER_ESCROW_KEY_FILE')
 $savedEnv['PHP_INI_SCAN_DIR'] = [Environment]::GetEnvironmentVariable('PHP_INI_SCAN_DIR')
 $savedEnv['KEEPER_ESCROW_KEY_FILE'] = [Environment]::GetEnvironmentVariable('KEEPER_ESCROW_KEY_FILE')
-foreach ($name in @('KEEPER_ADMIN_RATE','KEEPER_ADMIN_BURST','KEEPER_ADMIN_TENANT_RATE','KEEPER_ADMIN_TENANT_BURST')) { $savedEnv[$name] = [Environment]::GetEnvironmentVariable($name); $envNames += $name }
+foreach ($name in @('KEEPER_ADMIN_RATE','KEEPER_ADMIN_BURST','KEEPER_ADMIN_TENANT_RATE','KEEPER_ADMIN_TENANT_BURST','KEEPER_PORTAL_KEY_RATE','KEEPER_PORTAL_KEY_BURST')) { $savedEnv[$name] = [Environment]::GetEnvironmentVariable($name); $envNames += $name }
 foreach ($name in @('KEEPER_EXTERNAL_RATE','KEEPER_EXTERNAL_BURST','KEEPER_EXTERNAL_TENANT_RATE','KEEPER_EXTERNAL_TENANT_BURST','KEEPER_OAUTH_RATE','KEEPER_OAUTH_BURST')) { $savedEnv[$name] = [Environment]::GetEnvironmentVariable($name); $envNames += $name }
 try {
     $null = New-Item -ItemType Directory -Path $tempRoot -Force
@@ -71,6 +71,8 @@ try {
     $env:KEEPER_ADMIN_BURST = '1000'
     $env:KEEPER_ADMIN_TENANT_RATE = '12000'
     $env:KEEPER_ADMIN_TENANT_BURST = '1000'
+    $env:KEEPER_PORTAL_KEY_RATE = '12000'
+    $env:KEEPER_PORTAL_KEY_BURST = '1000'
     $env:KEEPER_DEVICE_BURST = '1000'
     $env:KEEPER_TENANT_FLEET = '10000'
     $env:KEEPER_BOOTSTRAP_RATE = '6000'

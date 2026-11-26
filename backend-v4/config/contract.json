@@ -1,5 +1,5 @@
 {
-  "source_sha256": "6175e58bf84f7c77c73adb4295713d181f62c850a196b92285ce871fd62bff49",
+  "source_sha256": "8747682e6255ad468d8446da2e01dcd6cccc8e37698f103ca7deb48e80cd8b18",
   "paths": {
     "/me": {
       "get": {
@@ -277,6 +277,52 @@
           },
           "503": {
             "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "parameters": [],
+        "x-permission": "sesion",
+        "x-max-body-bytes": 0
+      }
+    },
+    "/portal/v1/firms": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "listPortalFirms",
+        "summary": "Firmas de la empresa de la llave del Portal",
+        "description": "Solo con la llave del Portal (portalKey), sin Keeper-On-Behalf. Id de Keeper, nombre y número de la fuente dueña de las firmas (One).",
+        "security": [
+          {
+            "portalKey": []
+          }
+        ],
+        "x-tenant-boundary": "Tenant de la llave.",
+        "x-resources": [
+          "PortalFirm"
+        ],
+        "responses": {
+          "200": {
+            "description": "Firmas",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortalFirmList"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
           }
         },
         "parameters": [],
@@ -39706,6 +39752,49 @@
       "properties": {
         "portal_login_enabled": {
           "type": "boolean"
+        }
+      }
+    },
+    "PortalFirmList": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "data"
+      ],
+      "properties": {
+        "data": {
+          "type": "array",
+          "maxItems": 2000,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "name",
+              "external_id"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 160
+              },
+              "external_id": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 160
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
         }
       }
     },

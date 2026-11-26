@@ -52,6 +52,38 @@ final class PortalKeys
         });
     }
 
+    /**
+     * Pedido firmado con una llave vigente: su fila (empresa, principal, zona). Gasta el numero de un solo uso; el que lo
+     * llama lo hace en su propia transaccion para que quede gastado aunque el pedido falle. Una vez por minuto y llave:
+     * last_used_at, numeros vencidos y registro de mas de 90 dias (decision 2026-11-26), 1.000 filas como maximo.
+     */
+    public function authenticate(Request $r): array
+    {
+        PortalSignature::$lastReason = null;
+        if (!preg_match('~^Bearer pk1\.([A-Za-z0-9_-]{43})$~D', $r->header('authorization'), $m)) { throw new ApiError(401, 'session_expired'); }
+        $p = PortalSignature::params($r);
+        $k = $this->db->one("SELECT k.tenant_id,k.id,k.secret_ciphertext,(k.last_used_at IS NULL OR k.last_used_at<UTC_TIMESTAMP(6)-INTERVAL 1 MINUTE) touch_due,i.name,p.id principal_id,t.timezone
+            FROM portal_keys k JOIN integrations i ON i.tenant_id=k.tenant_id AND i.id=k.id AND i.auth_type='portal'
+            JOIN principals p ON p.tenant_id=k.tenant_id AND p.integration_id=k.id AND p.kind='integration'
+            JOIN tenants t ON t.tenant_id=k.tenant_id
+            WHERE k.token_hash=? AND k.revoked_at IS NULL AND i.active=TRUE AND i.expires_at>UTC_TIMESTAMP(6) AND t.status='active' AND t.deleted_at IS NULL", [hash('sha256', $m[1], true)]);
+        if (!$k || !hash_equals(Util::id($k['id']), $p['keyid'])) { PortalSignature::$lastReason = 'unknown_key'; throw new ApiError(401, 'invalid_signature'); }
+        PortalSignature::verify($r, $p, self::open($k['secret_ciphertext']));
+        try {
+            $this->db->run('INSERT INTO portal_key_nonces (tenant_id,key_id,nonce_hash,expires_at) VALUES (?,?,?,UTC_TIMESTAMP(6)+INTERVAL 120 SECOND)', [$k['tenant_id'], $k['id'], hash('sha256', $p['nonce'], true)]);
+        } catch (\PDOException $e) {
+            if (($e->errorInfo[1] ?? 0) === 1062) { PortalSignature::$lastReason = 'replayed'; throw new ApiError(401, 'replayed_proof'); }
+            throw $e;
+        }
+        if ($k['touch_due']) {
+            $this->db->run('UPDATE portal_keys SET last_used_at=UTC_TIMESTAMP(6) WHERE tenant_id=? AND id=?', [$k['tenant_id'], $k['id']]);
+            $this->db->run('DELETE FROM portal_key_nonces WHERE tenant_id=? AND key_id=? AND expires_at<UTC_TIMESTAMP(6) LIMIT 1000', [$k['tenant_id'], $k['id']]);
+            $this->db->run('DELETE FROM portal_requests WHERE tenant_id=? AND at<UTC_TIMESTAMP(6)-INTERVAL 90 DAY LIMIT 1000', [$k['tenant_id']]);
+        }
+        unset($k['secret_ciphertext'], $k['touch_due']);
+        return $k;
+    }
+
     public static function seal(string $secret): string
     {
         $iv = random_bytes(12); $tag = '';
