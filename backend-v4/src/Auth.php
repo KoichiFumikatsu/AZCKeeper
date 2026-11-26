@@ -23,7 +23,7 @@ final class Auth
      *    MODE y no una lectura sin bloqueo: sin el, una suspension del cliente podia confirmar mientras un envio autenticado
      *    con la version vieja seguia escribiendo (la revocacion del cliente no toca devices ni device_sessions).
      *  - devices sigue en exclusivo: baja, reasignacion, revocacion del equipo y rotacion de claves bloquean esa fila antes
-     *    de tocar asignaciones, claves, sesiones o enrolamientos (AdminApi::row + revokeDevice, login con ticket), asi que lo
+     *    de tocar asignaciones, claves, sesiones o enrolamientos (AdminApi::row + closeDevice, login con ticket), asi que lo
      *    que se lee con el equipo bloqueado es lo confirmado y no cambia hasta el commit.
      * MariaDB no tiene FOR UPDATE OF tabla: por eso son sentencias separadas.
      *
@@ -59,7 +59,7 @@ final class Auth
         if (count($rows) !== 1) { return null; }
         [$tenant, $user, $device] = [$rows[0]['tenant_id'], $rows[0]['user_id'], $rows[0]['device_id']];
         if (!$this->lockOwner($tenant, $user)) { return null; }
-        // Equipo pre-creado (modelo B): su fila antes que la del enrolamiento, como en revokeDevice. login() valida su estado.
+        // Equipo pre-creado (modelo B): su fila antes que la del enrolamiento, como en closeDevice. login() valida su estado.
         if ($device !== null) { $this->db->one('SELECT id FROM devices WHERE tenant_id=? AND id=? FOR UPDATE', [$tenant, $device]); }
         $rows = $this->db->run('SELECT * FROM enrollments WHERE ticket_hash=? AND status=\'pending\' AND expires_at>UTC_TIMESTAMP(6) LIMIT 2 FOR UPDATE', [$hash])->fetchAll();
         if (count($rows) !== 1) { return null; }

@@ -7,54 +7,23 @@ namespace Keeper;
  * empresa se lee con su propio permiso y alcance (AdminAuth::supervisorContexts y AdminAccess). Si una no se puede leer,
  * las demas se muestran y esa se nombra en failed.
  */
-final class EngineApi
+final class EngineApi extends EngineReader
 {
-    /** Limites aprobados por el dueno el 2026-11-25: segundos por consulta y filas por pagina. */
-    public const SECONDS = 10;
-    public const PAGE = 50;
     /** Uso fuera de horario de ayer desde el que se marca a la persona (decision del dueno 2026-11-25: 1 hora). */
     public const AFTER_HOURS = 3600;
     /** Orden de la lista: primero quien no envia datos. */
     private const ORDER = ['silent' => 0, 'no_device' => 1, 'sending' => 2];
     private const UNITS = ['firm', 'company', 'site', 'area', 'position'];
 
-    public function __construct(private Database $db, private array $c, private Request $r) {}
-
     public function dispatch(string $op): array
     {
-        // devkeep es MariaDB (segundos); la base de pruebas, MySQL (milisegundos).
-        [$limit, $value] = str_contains($this->db->one('SELECT VERSION() v')['v'], 'MariaDB') ? ['max_statement_time', self::SECONDS] : ['max_execution_time', self::SECONDS * 1000];
-        $this->db->run("SET SESSION $limit=$value");
-        try {
-            return AdminApi::response(match ($op) { 'getEngineCompanies' => $this->companies(), 'getEnginePeople' => $this->people() }, 200, ['Cache-Control' => 'no-store']);
-        } finally { $this->db->run("SET SESSION $limit=DEFAULT"); }
+        return $this->limited(fn (): array => match ($op) { 'getEngineCompanies' => $this->companies(), 'getEnginePeople' => $this->people() });
     }
-
-    /** @return list<array> un contexto por empresa legible, con su acceso (access) y su nombre (tenant_name); $only la acota */
-    private function contexts(?string $only = null): array
-    {
-        $out = [];
-        foreach ((new AdminAuth($this->db, new RateLimiter()))->supervisorContexts($this->c) as $c) {
-            if ($only !== null && $c['tenant_id'] !== $only) { continue; }
-            try { $c['access'] = new AdminAccess($this->db, $c, 'usuarios.ver', 'listUsers'); }
-            catch (ApiError $e) { if ($e->status !== 403) { throw $e; } continue; }
-            $out[] = $c;
-        }
-        if ($only !== null && !$out) { throw new ApiError(404, 'resource_not_found'); }
-        return $out;
-    }
-
-    private static function today(array $c): string { return (new \DateTimeImmutable('now', new \DateTimeZone($c['timezone'])))->format('Y-m-d'); }
-
-    private static function yesterday(array $c): string { return (new \DateTimeImmutable('yesterday', new \DateTimeZone($c['timezone'])))->format('Y-m-d'); }
-
-    /** Medianoche local de hoy en UTC: «envio hoy» es haber tenido contacto desde esa hora. */
-    private static function midnight(array $c): string { return Util::sqlTime((new \DateTimeImmutable('today', new \DateTimeZone($c['timezone'])))->format('c')); }
 
     private function companies(): array
     {
         $data = []; $failed = [];
-        foreach ($this->contexts() as $c) {
+        foreach ($this->contexts('usuarios.ver', 'listUsers') as $c) {
             try {
                 [$where, $args] = $c['access']->usersSql('u');
                 $n = $this->db->one("SELECT COUNT(*) people,COALESCE(SUM(devices),0) devices,COALESCE(SUM(devices>0),0) with_device,COALESCE(SUM(seen>=?),0) sending
@@ -75,7 +44,7 @@ final class EngineApi
     {
         foreach (['firm_id', 'user_id'] as $k) { if (isset($_GET[$k]) && !isset($_GET['tenant_id'])) { throw new ApiError(422, 'validation_failed'); } }
         $rows = []; $failed = [];
-        foreach ($this->contexts(isset($_GET['tenant_id']) ? Util::bin($_GET['tenant_id']) : null) as $c) {
+        foreach ($this->contexts('usuarios.ver', 'listUsers', self::only()) as $c) {
             try { foreach ($this->roster($c) as $r) { $rows[] = $r + ['context' => $c, 'sort' => [self::ORDER[$r['state']], mb_strtolower($r['display_name'], 'UTF-8'), Util::id($r['id'])]]; } }
             catch (\PDOException $e) { $failed[] = $this->failure($c, $e); }
         }
@@ -84,7 +53,7 @@ final class EngineApi
         if (isset($_GET['state'])) { $rows = array_values(array_filter($rows, static fn (array $r): bool => $r['state'] === $_GET['state'])); }
         if (($_GET['after_hours'] ?? 'false') === 'true') { $rows = array_values(array_filter($rows, static fn (array $r): bool => $r['after'] >= self::AFTER_HOURS)); }
         usort($rows, static fn (array $a, array $b): int => $a['sort'] <=> $b['sort']);
-        [$page, $next] = $this->cut($rows);
+        [$page, $next] = $this->cut($rows, 'engine');
         return ['generated_at' => Util::now(), 'counts' => $counts, 'data' => $this->enrich($page), 'next_cursor' => $next, 'failed' => $failed];
     }
 
@@ -155,28 +124,8 @@ final class EngineApi
             'hardening' => $hard === null ? null : ['state' => $hard['state'], 'last_step' => PersonFunctions::step($hard['last_step'])]];
     }
 
-    /** Pagina y cursor: guarda el orden de la ultima persona mostrada (no su lugar), firmado con la cuenta y los filtros. */
-    private function cut(array $rows): array
-    {
-        $query = $_GET; unset($query['cursor']); ksort($query);
-        $resources = new Resources($this->db, ['cursor_context' => Util::json(['engine', bin2hex($this->c['admin_tenant_id']), bin2hex($this->c['admin_id']), $query])], new Validator());
-        if (isset($_GET['cursor'])) {
-            $after = $resources->decodeCursor($_GET['cursor'])['after'];
-            $rows = array_values(array_filter($rows, static fn (array $r): bool => ($r['sort'] <=> $after) > 0));
-        }
-        $limit = (int) ($_GET['limit'] ?? self::PAGE); $page = array_slice($rows, 0, $limit);
-        return [$page, count($rows) > $limit ? $resources->encodeCursor(['after' => end($page)['sort'], 'exp' => time() + 900]) : null];
-    }
-
     private function units(string $tenant, string $kind): array
     {
         return $this->db->run('SELECT id,name FROM org_units WHERE tenant_id=? AND kind=? AND deleted_at IS NULL AND active=TRUE AND placeholder=FALSE ORDER BY name,id', [$tenant, $kind])->fetchAll();
-    }
-
-    /** La empresa que fallo se nombra en la respuesta; el registro solo lleva la operacion y el numero del error. */
-    private function failure(array $c, \PDOException $e): array
-    {
-        error_log('keeper engine_failed operation=' . $this->r->operation['operationId'] . ' driver=' . (int) ($e->errorInfo[1] ?? 0));
-        return ['id' => Util::id($c['tenant_id']), 'name' => $c['tenant_name']];
     }
 }

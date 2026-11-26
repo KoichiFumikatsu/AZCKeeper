@@ -5,6 +5,7 @@ require __DIR__ . '/regressions.php';
 require __DIR__ . '/supervisor.php';
 require __DIR__ . '/engine.php';
 require __DIR__ . '/engine-health.php';
+require __DIR__ . '/engine-devices.php';
 require __DIR__ . '/policy-compiler.php';
 require __DIR__ . '/admin.php';
 require __DIR__ . '/k3-dashboard.php';
@@ -199,7 +200,7 @@ try {
     if (getenv('KEEPER_TEST_SUPERVISOR_ONLY')==='1') { supervisorTests($db); echo "SUPERVISOR SMOKE PASS: $checks assertions\n"; exit(0); }
     if (getenv('KEEPER_TEST_PANEL_READ_ONLY')==='1') { panelReadLockTests($db); noDataTests($db); noDataPercentTests($db); echo "PANEL READ SMOKE PASS: $checks assertions
 "; exit(0); }
-    if (getenv('KEEPER_TEST_ENGINE_ONLY')==='1') { portalExternalIdTests($db); engineHealthTests($db); engineTests($db); echo "ENGINE SMOKE PASS: $checks assertions\n"; exit(0); }
+    if (getenv('KEEPER_TEST_ENGINE_ONLY')==='1') { portalExternalIdTests($db); engineHealthTests($db); engineTests($db); engineDeviceTests($db); echo "ENGINE SMOKE PASS: $checks assertions\n"; exit(0); }
     if (getenv('KEEPER_TEST_SITES_ONLY')==='1') { pageSitesTests($db); appClassificationTests($db); appUsageTests($db); windowTitlesTests($db); retentionTests($db); productivityBatchTests($db); echo "SITES SMOKE PASS: $checks assertions\n"; exit(0); }
     if (getenv('KEEPER_TEST_LOCATION_ONLY')==='1') { locationTests($db); echo "LOCATION SMOKE PASS: $checks assertions\n"; exit(0); }
     if (getenv('KEEPER_TEST_ACTIVITY_ONLY')==='1') { activityMigrationTests($db); echo "A1 SMOKE PASS: $checks assertions\n"; exit(0); }
@@ -552,7 +553,7 @@ try {
     // Al final y con el cupo de prelogin repuesto: sus 4 logins de fixture lo agotaban para panelAccountsTests.
     windowsSecurityTests($db);
     supervisorTests($db);
-    engineTests($db);
+    engineTests($db); engineDeviceTests($db);
     engineHealthTests($db);
     powerScheduleAdminTests($db);
     powerScheduleSyncTests($db);

@@ -34,7 +34,7 @@ require_once dirname(__DIR__) . '/partials/brand.php';
 <a class="skip" href="#main">Saltar al contenido</a>
 <header>
   <img src="<?= $e($brand['logo'] ?? '/assets/brand/logo-main.png') ?>" alt="<?= $e($brand['name']) ?>">
-  <nav aria-label="Principal"><a id="nav-personas" href="#/personas">Personas</a><a id="nav-modulos" href="#/modulos">Módulos</a></nav>
+  <nav aria-label="Principal"><a id="nav-personas" href="#/personas">Personas</a><a id="nav-equipos" href="#/equipos">Equipos</a><a id="nav-modulos" href="#/modulos">Módulos</a></nav>
   <label class="empresa" id="caja-empresa" hidden>Empresa <select id="empresa"></select></label>
   <label class="empresa" id="caja-firma" hidden>Firma <select id="firma"></select></label>
   <a class="tucuenta" href="/">Panel actual</a>

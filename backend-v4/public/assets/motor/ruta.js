@@ -4,6 +4,8 @@ import { html, pintar, cargando, error } from '/assets/motor/piezas.js';
 import * as datos from '/assets/motor/datos.js';
 import * as personas from '/assets/motor/personas.js';
 import * as ficha from '/assets/motor/ficha.js';
+import * as equipos from '/assets/motor/equipos.js';
+import * as equipo from '/assets/motor/equipo.js';
 import * as modulos from '/assets/motor/modulos.js';
 import * as modulo from '/assets/motor/modulo.js';
 
@@ -18,16 +20,17 @@ export const empresaDe = id => empresas.find(e => e.id === id) || null;
 function leerRuta() {
   const [, nombre, empresa, persona] = location.hash.split('/');
   if (nombre === 'p' && isUuid(empresa) && isUuid(persona)) return { nombre, empresa, persona };
+  if (nombre === 'e' && isUuid(empresa) && isUuid(persona)) return { nombre, empresa, equipo: persona };
   if (nombre === 'm' && /^[a-z0-9]{2,32}$/.test(empresa || '')) return { nombre, codigo: empresa };
-  return { nombre: nombre === 'modulos' ? 'modulos' : 'personas' };
+  return { nombre: ['modulos', 'equipos'].includes(nombre) ? nombre : 'personas' };
 }
 function abrir() {
   const r = leerRuta();
   pantalla?.cerrar?.();
-  const enModulos = ['modulos', 'm'].includes(r.nombre), extra = { empresas, empresaDe, titulo, elegir };
-  for (const [id, aqui, sola] of [['nav-personas', !enModulos, 'personas'], ['nav-modulos', enModulos, 'modulos']]) { if (aqui) $(id).setAttribute('aria-current', r.nombre === sola ? 'page' : 'true'); else $(id).removeAttribute('aria-current'); }
+  const enModulos = ['modulos', 'm'].includes(r.nombre), enEquipos = ['equipos', 'e'].includes(r.nombre), extra = { empresas, empresaDe, titulo, elegir };
+  for (const [id, aqui, sola] of [['nav-personas', !enModulos && !enEquipos, 'personas'], ['nav-equipos', enEquipos, 'equipos'], ['nav-modulos', enModulos, 'modulos']]) { if (aqui) $(id).setAttribute('aria-current', r.nombre === sola ? 'page' : 'true'); else $(id).removeAttribute('aria-current'); }
   $('caja-empresa').hidden = false; pintarFirmas(); if (enModulos) $('caja-firma').hidden = true;
-  pantalla = r.nombre === 'p' ? ficha.abrir(main, r, extra) : r.nombre === 'm' ? modulo.abrir(main, r, filtro, extra) : r.nombre === 'modulos' ? modulos.abrir(main, filtro, extra) : personas.abrir(main, filtro, extra);
+  pantalla = r.nombre === 'p' ? ficha.abrir(main, r, extra) : r.nombre === 'm' ? modulo.abrir(main, r, filtro, extra) : r.nombre === 'modulos' ? modulos.abrir(main, filtro, extra) : r.nombre === 'equipos' ? equipos.abrir(main, filtro, extra) : r.nombre === 'e' ? equipo.abrir(main, r, extra) : personas.abrir(main, filtro, extra);
 }
 function pintarFirmas() {
   const firmas = empresaDe(filtro.tenant_id)?.firms || [];
@@ -37,11 +40,13 @@ function pintarFirmas() {
 }
 function elegir(empresa) {
   filtro.tenant_id = empresa; filtro.firm_id = ''; $('empresa').value = empresa; pintarFirmas();
-  if (leerRuta().nombre === 'p') location.hash = '#/personas'; else abrir();
+  cambiar();
 }
+/** Con otra empresa o firma, una ficha deja de tener sentido: se vuelve a su lista. */
+function cambiar() { const n = leerRuta().nombre; if (n === 'p' || n === 'e') location.hash = n === 'p' ? '#/personas' : '#/equipos'; else abrir(); }
 
 $('empresa').addEventListener('change', e => elegir(e.target.value));
-$('firma').addEventListener('change', e => { filtro.firm_id = e.target.value; if (leerRuta().nombre === 'p') location.hash = '#/personas'; else abrir(); });
+$('firma').addEventListener('change', e => { filtro.firm_id = e.target.value; cambiar(); });
 addEventListener('hashchange', () => { abrir(); scrollTo(0, 0); main.focus({ preventScroll: true }); });
 $('salir').addEventListener('click', async () => { try { await refreshCsrf(); await api('POST', '/auth/logout'); } finally { goToLogin(); } });
 

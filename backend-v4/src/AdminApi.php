@@ -213,7 +213,9 @@ final class AdminApi
             'listRoleRules','createRoleRule','patchRoleRule','getMonitoringExclusions','putMonitoringExclusions'=>(new RoleRules($this->db,$this->c,$this->access,$this->r))->dispatch($op,$id,$b),
             'getTenantProtection'=>(new ProtectionSummary($this->db,$this->c,$this->access,$this->r))->dispatch(),
             'getUserRules','getDeviceRules'=>(new EffectiveRules($this->db,$this->c,$this->access))->dispatch($op,$id),
-            'getEngineModules','getEngineModule'=>(new EngineHealth($this->db,$this->c))->dispatch($op,$this->r->resourceId),
+            'getEngineModules','getEngineModule'=>(new EngineHealth($this->db,$this->c,$this->r))->dispatch($op,$this->r->resourceId),
+            'getEngineDevices','getEngineEnrollmentRequests'=>(new EngineDevices($this->db,$this->c,$this->r))->dispatch($op),
+            'listDeviceAssignments'=>EngineDevices::assignments($this->db,$this->c,$this->access,$id),
             'getUserDiagnosis'=>EngineHealth::diagnosis($this->db,$this->c,$this->access,$id),
             'getUserDelivery'=>(new PersonDelivery($this->db,$this->c,$this->access))->dispatch($id),
             'getUserFunctions'=>(new PersonFunctions($this->db,$this->c,$this->access))->dispatch($id),
@@ -870,10 +872,15 @@ final class AdminApi
         $restart=$state!=='failed' && $this->db->one("SELECT id FROM device_command WHERE tenant_id=? AND device_id=? AND type='restart' AND sequence>? AND status IN ('pending','delivered','running') AND expires_at>UTC_TIMESTAMP(6) LIMIT 1",[$this->tenant,$d['id'],$c['sequence']])!==null;
         return ['computer_name'=>$name,'state'=>$state,'result_code'=>$code,'requested_at'=>Util::time($c['created_at']),'completed_at'=>$c['completed_at']===null?null:Util::time($c['completed_at']),'restart_pending'=>$restart];
     }
-    private function revokeDevice(string $id): void
+    /**
+     * Cierra las sesiones y las ordenes pendientes del equipo. Al reasignarlo, la llave sigue (2026-11-25): identifica al
+     * equipo, no a la persona; con ella entra solo en su proximo envio, ya a nombre de la nueva. Al revocarlo o darlo de
+     * baja tambien se anula la llave, y no vuelve sin otra inscripcion.
+     */
+    private function closeDevice(string $id,bool $keys): void
     {
         $this->db->run('UPDATE devices SET auth_version=auth_version+1 WHERE tenant_id=? AND id=?',[$this->tenant,$id]);
-        foreach (['device_sessions','device_keys'] as $table) { $this->db->run("UPDATE $table SET revoked_at=UTC_TIMESTAMP(6) WHERE tenant_id=? AND device_id=? AND revoked_at IS NULL",[$this->tenant,$id]); }
+        foreach (['device_sessions',...($keys?['device_keys']:[])] as $table) { $this->db->run("UPDATE $table SET revoked_at=UTC_TIMESTAMP(6) WHERE tenant_id=? AND device_id=? AND revoked_at IS NULL",[$this->tenant,$id]); }
         $this->db->run("UPDATE enrollments SET status='revoked' WHERE tenant_id=? AND device_id=? AND status='pending'",[$this->tenant,$id]);
         $this->db->run("UPDATE device_command SET status='cancelled' WHERE tenant_id=? AND device_id=? AND status IN ('pending','delivered')",[$this->tenant,$id]);
     }
@@ -974,7 +981,7 @@ final class AdminApi
             $at=$this->db->one('SELECT UTC_TIMESTAMP(6) at')['at'];
             $this->db->run('UPDATE device_assignments SET ends_at=? WHERE tenant_id=? AND device_id=? AND ends_at IS NULL',[$at,$this->tenant,$id]);
             $this->db->run('INSERT INTO device_assignments (tenant_id,id,device_id,user_id,starts_at,reason) VALUES (?,?,?,?,?,?)',[$this->tenant,Util::bin(Util::uuid()),$id,$u['id'],$at,$b->reason]);
-            $this->update('devices',$id,['user_id'=>$u['id']]); $this->revokeDevice($id); $this->dirty([$id]);
+            $this->update('devices',$id,['user_id'=>$u['id']]); $this->closeDevice($id,false); $this->dirty([$id]);
         } else {
             if (isset($b->status) && $b->status==='active' && $d['status']!=='active') { throw new ApiError(409,'invalid_transition'); }
             if (property_exists($b,'release_pause_reason') && !isset($b->release_ring)) { throw new ApiError(422,'validation_failed'); }
@@ -983,7 +990,7 @@ final class AdminApi
                 if ($b->release_ring==='pausado' && $reason==='') { throw new ApiError(422,'validation_failed'); }
                 $b->release_pause_reason=$b->release_ring==='pausado'?$reason:null;
             }
-            $this->update('devices',$id,get_object_vars($b)); if (isset($b->status) && $b->status!=='active') { $this->revokeDevice($id); }
+            $this->update('devices',$id,get_object_vars($b)); if (isset($b->status) && $b->status!=='active') { $this->closeDevice($id,true); }
         }
         $this->audit('device',$id,array_keys(get_object_vars($b))); return $this->result($this->deviceDto($this->row('devices',$id)));
     }

@@ -118,6 +118,35 @@ export function razon(codigo, n, modulo) {
   if (n === null || n === undefined) return texto;
   return modulo === 'llamadas' ? `${Math.round(n / 60)} min en llamada` : modulo === 'endurecimiento' ? `${texto}, paso ${n}` : `${texto}: ${n}`;
 }
+// ---- Equipos ---------------------------------------------------------------------------------------------------------------
+const ALERTA = {
+  serial_already_enrolled: s => ['Ya hay un equipo con ese número de serie', s.recovers ? 'Es el mismo equipo de la misma persona: aprobarlo lo recupera' : 'Mira de quién es el anterior antes de aprobar'],
+  duplicate_serial: () => ['Otro equipo ya tomó el puesto de ese número de serie', 'Revisar cuál es el correcto'],
+  document_not_found: () => ['La cédula que escribió no existe en la empresa', 'Corregir la cédula o crear la persona'],
+  document_ambiguous: () => ['La cédula es de más de una persona', 'Decir de quién es'],
+  person_excluded: () => ['Esa persona no se monitorea', 'Aprobarlo solo si es una excepción'],
+};
+/** Por qué está detenida una solicitud y qué hacer con ella. */
+export const alerta = s => s.alert === null ? ['Nadie lo ha reconocido', 'Decir de quién es'] : ALERTA[s.alert]?.(s) ?? [SIN, 'Decir de quién es'];
+const APROBAR = { person_not_found: 'Nadie activo tiene esa cédula o ese correo en la empresa.', person_ambiguous: 'Más de una persona tiene esa cédula o ese correo.', feature_not_in_plan: 'El plan de esa persona no incluye órdenes remotas: aprueba sin el reinicio.' };
+export const errorAprobar = (e, texto) => APROBAR[e.problem?.detail] || (e.code === 'feature_not_in_plan' ? APROBAR.feature_not_in_plan : e.code === 'agent_too_old' ? 'El agente de este equipo no muestra el aviso: aprueba sin el reinicio.' : e.status === 422 ? 'Falta la persona, o la placa no sirve como nombre de Windows.' : texto);
+/** «4.0.28» es de la 4.0.17 en adelante. */
+export function desde(version, minima) { const a = String(version).split('.').map(Number), b = minima.split('.').map(Number); for (let i = 0; i < 3; i++) if ((a[i] || 0) !== b[i]) return (a[i] || 0) > b[i]; return true; }
+// Registro del equipo: es para soporte, así que un código que no esté aquí se muestra tal cual.
+const SUCESO = {
+  capture_gap: 'Estuvo suspendido o sin medir unos segundos', session_capture_lost: 'La captura de la sesión se cayó y se reinició', restore_point_created: 'Punto de restauración creado', restore_point_failed: 'Windows no creó el punto de restauración',
+  first_login: 'Primer ingreso del día', late_login: 'Ingreso tarde', applied: 'Regla aplicada', audit: 'Aplicado en modo aviso, no bloquea', degraded: 'Algún control no funciona del todo', failed: 'No se pudo aplicar',
+  simulated_input: 'Uso sin teclado ni mouse físicos', simulated_input_end: 'Terminó el uso sin teclado ni mouse físicos', time_settings_applied: 'Hora automática activada', time_settings_restored: 'Alguien apagó la hora automática y Keeper la volvió a encender', time_settings_failed: 'No se pudo dejar la hora automática',
+  time_resynced: 'Hora corregida con el servidor de hora', time_resync_failed: 'No se pudo corregir la hora', time_set_from_server: 'Hora puesta con la del servidor de Keeper', time_set_from_server_failed: 'No se pudo poner la hora del servidor de Keeper',
+  time_change_locked: 'Cambio de hora bloqueado', time_change_unlocked: 'Cambio de hora desbloqueado', time_change_lock_failed: 'No se pudo bloquear el cambio de hora', release_rolled_back: 'La actualización se devolvió', package_verified: 'Versión nueva descargada y verificada', update_applying: 'Instalando una versión nueva',
+  update_launch_failed: 'Windows no dejó arrancar el instalador', update_apply_stalled: 'La actualización no terminó', legacy_k3_running: 'Keeper 3 está abierto', legacy_k3_autostart: 'Keeper 3 arranca al iniciar sesión', legacy_k3_gone: 'Keeper 3 ya no corre ni arranca',
+  location_restored: 'Alguien apagó la ubicación y Keeper la volvió a encender', local_unlock: 'Desbloqueado con el PIN local', relocated: 'Se mudó a este servidor', relocation_failed: 'No pudo usar el servidor nuevo', relocation_rejected: 'Ignoró una orden de mudanza que no cumple las reglas',
+};
+export const parte = id => LOG_COMPONENTS[id] || CONTROL[id] || id;
+export function suceso(codigo) {
+  const h = /^hardening_(\w+?)_step_(\d+)/.exec(codigo), paso = h && codeText(h[1]);
+  return SUCESO[codigo] || (paso ? `Endurecimiento: ${paso[0].toLowerCase()}${paso.slice(1)}, paso ${h[2]}` : codeText(codigo)) || codigo;
+}
 const HECHO = { notices: 'Avisos en 24 horas', accepted: 'Envíos aceptados en 10 minutos', points_24h: 'Puntos en 24 horas', passes_24h: 'Pasos en 24 horas', absences: 'Ausencias guardadas', runs_30d: 'Ejecuciones en 30 días', suspicious_idle: 'Avisos por inactividad', after_hours_pattern: 'Avisos por trabajo fuera de horario', foreign_app: 'Avisos por programa externo', remote_desktop: 'Avisos por escritorio remoto', succeeded: 'Órdenes hechas', failed: 'Órdenes que fallaron', expired: 'Órdenes vencidas', pending: 'Órdenes por entregar', delivered: 'Órdenes entregadas', cancelled: 'Órdenes canceladas', running: 'Órdenes en curso' };
 const CAMPO = { cpu: 'Procesador', ram: 'Memoria', disk: 'Disco', windows: 'Edición de Windows', serial: 'Número de serie', encryption: 'Cifrado de disco' };
 /** Datos sueltos del módulo para su tabla; lo que no se reconoce no se muestra. */
