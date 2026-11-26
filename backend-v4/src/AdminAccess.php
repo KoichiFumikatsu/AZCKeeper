@@ -21,6 +21,15 @@ final class AdminAccess
             $this->scope = AccessScope::all();
             return;
         }
+        // Pedido con la llave del Portal (2026-11-26): permisos fijos de su tipo y alcance = sus personas (PortalSubject).
+        if (($c['portal_subject'] ?? null) instanceof PortalSubject) {
+            $this->permissions = $c['portal_subject']->permissions();
+            if (!in_array($permission, $this->permissions, true)) { throw new ApiError(403, 'permission_denied'); }
+            $this->scope = $c['portal_subject']->scope();
+            $feature = Features::forOperation($operation ?? '', $permission);
+            if ($feature !== null && !Features::has($db, $c['tenant_id'], $feature)) { throw new ApiError(403, 'permission_denied', [], "feature_not_contracted:$feature"); }
+            return;
+        }
         $this->grant = AccessGrants::forContext($db, $c);
         $this->permissions = $this->grant === null ? [] : AccessGrants::permissions($db, $c['tenant_id'], $this->grant['role_id']);
         if (!in_array($permission, $this->permissions, true)) { throw new ApiError(403, 'permission_denied'); }
@@ -51,6 +60,7 @@ final class AdminAccess
             'all' => ['1=1', []],
             'self' => ($this->c['user_id'] ?? null) === null ? ['1=0', []] : ["$alias.$userKey=?", [$this->c['user_id']]],
             'team' => ($team = $this->team()) ? ["$alias.$userKey IN (" . implode(',', array_fill(0, count($team), '?')) . ')', $team] : ['1=0', []],
+            'people' => $this->scope->people ? ["$alias.$userKey IN (" . implode(',', array_fill(0, count($this->scope->people), '?')) . ')', $this->scope->people] : ['1=0', []],
             'filters' => $this->scope->filterSql($alias),
         };
     }
@@ -60,16 +70,21 @@ final class AdminAccess
     public function team(): array
     {
         if ($this->teamIds !== null) { return $this->teamIds; }
-        if (($this->c['user_id'] ?? null) === null) { return $this->teamIds = []; }
-        $seen = [bin2hex($this->c['user_id']) => $this->c['user_id']]; $level = [$this->c['user_id']];
+        return $this->teamIds = ($this->c['user_id'] ?? null) === null ? [] : self::teamOf($this->db, $this->c['tenant_id'], $this->c['user_id']);
+    }
+
+    /** $user y quienes le reportan, directa o indirectamente (hasta 20 niveles). */
+    public static function teamOf(Database $db, string $tenant, string $user): array
+    {
+        $seen = [bin2hex($user) => $user]; $level = [$user];
         for ($depth = 0; $level && $depth < 20; $depth++) {
             $next = [];
-            foreach ($this->db->run('SELECT id FROM users WHERE tenant_id=? AND reports_to_user_id IN (' . implode(',', array_fill(0, count($level), '?')) . ')', [$this->c['tenant_id'], ...$level])->fetchAll() as $row) {
+            foreach ($db->run('SELECT id FROM users WHERE tenant_id=? AND reports_to_user_id IN (' . implode(',', array_fill(0, count($level), '?')) . ')', [$tenant, ...$level])->fetchAll() as $row) {
                 if (!isset($seen[bin2hex($row['id'])])) { $seen[bin2hex($row['id'])] = $row['id']; $next[] = $row['id']; }
             }
             $level = $next;
         }
-        return $this->teamIds = array_values($seen);
+        return array_values($seen);
     }
 
     /** Persona dentro del alcance; fuera, 404 (no se revela que existe). */

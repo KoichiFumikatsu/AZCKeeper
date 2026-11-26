@@ -43,7 +43,7 @@ final class Integrations
 
     private function list(): array
     {
-        $rows = $this->db->run('SELECT * FROM integrations WHERE tenant_id=? ORDER BY created_at DESC,id LIMIT 200', [$this->tenant])->fetchAll();
+        $rows = $this->db->run("SELECT * FROM integrations WHERE tenant_id=? AND auth_type<>'portal' ORDER BY created_at DESC,id LIMIT 200", [$this->tenant])->fetchAll();
         return AdminApi::response(['data' => array_map(fn ($i) => $this->dto($i), $rows), 'available_scopes' => $this->available(),
             'expiry_days' => self::DAYS, 'token_url' => self::tokenUrl()]);
     }
@@ -68,7 +68,7 @@ final class Integrations
 
     private function row(string $id): array
     {
-        $i = $this->db->one('SELECT * FROM integrations WHERE tenant_id=? AND id=? FOR UPDATE', [$this->tenant, $id]);
+        $i = $this->db->one("SELECT * FROM integrations WHERE tenant_id=? AND id=? AND auth_type<>'portal' FOR UPDATE", [$this->tenant, $id]);
         if (!$i) { throw new ApiError(404, 'resource_not_found'); }
         return $i;
     }

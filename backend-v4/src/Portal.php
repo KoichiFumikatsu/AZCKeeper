@@ -63,7 +63,7 @@ final class Portal
      */
     public const PLATFORM_WRITES = ['createPersonPlan', 'patchPersonPlan', 'putTenantFeatures', 'setUserPlan'];
     /** Sesion propia del Portal: en el contrato con su ruta completa. */
-    public const SESSION = ['POST /portal/v1/login', 'POST /portal/v1/refresh', 'POST /portal/v1/logout', 'POST /portal/v1/password'];
+    public const SESSION = ['POST /portal/v1/login', 'POST /portal/v1/refresh', 'POST /portal/v1/logout', 'POST /portal/v1/password', 'GET /portal/v1/firms'];
     /** Hash de relleno: el login tarda lo mismo exista o no la cuenta. */
     private const DUMMY_HASH = '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2uheWG/igi.';
 
@@ -172,6 +172,7 @@ final class Portal
             self::PREFIX . '/refresh' => $this->refresh($r),
             self::PREFIX . '/logout' => $this->logout($r),
             self::PREFIX . '/password' => $this->password($r),
+            self::PREFIX . '/firms' => (new PortalKeyGate($this->db, $this->limiter))->firms($r),
             default => throw new ApiError(404, 'resource_not_found'),
         };
     }
