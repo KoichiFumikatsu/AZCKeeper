@@ -120,7 +120,10 @@ export function razon(codigo, n, modulo) {
 }
 // ---- Equipos ---------------------------------------------------------------------------------------------------------------
 const ALERTA = {
-  serial_already_enrolled: s => ['Ya hay un equipo con ese número de serie', s.recovers ? 'Es el mismo equipo de la misma persona: aprobarlo lo recupera' : 'Mira de quién es el anterior antes de aprobar'],
+  serial_already_enrolled: s => s.recovers ? ['Este computador ya estaba inscrito', 'Aprobarlo: vuelve el mismo equipo con su historial; no se crea otro']
+    : !s.same_device ? ['Ya hubo un equipo con ese número de serie', 'Mira de quién era antes de aprobar']
+    : s.suggested_user_id && s.same_device.user.id !== s.suggested_user_id ? ['Este computador está inscrito a nombre de otra persona', 'Confirma quién lo usa ahora antes de aprobar']
+    : ['Este computador ya está inscrito', 'Mira de quién es antes de aprobar'],
   duplicate_serial: () => ['Otro equipo ya tomó el puesto de ese número de serie', 'Revisar cuál es el correcto'],
   document_not_found: () => ['La cédula que escribió no existe en la empresa', 'Corregir la cédula o crear la persona'],
   document_ambiguous: () => ['La cédula es de más de una persona', 'Decir de quién es'],
