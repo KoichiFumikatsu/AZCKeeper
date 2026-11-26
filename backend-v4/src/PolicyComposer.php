@@ -6,7 +6,7 @@ namespace Keeper;
 final class PolicyComposer
 {
     public const VERSION = 'azckeeper-policy-2';
-    public const SCOPES = ['global' => 0, 'tenant' => 1, 'site' => 2, 'area' => 3, 'user' => 4, 'device' => 5];
+    public const SCOPES = ['global' => 0, 'tenant' => 1, 'site' => 2, 'area' => 3, 'firm' => 4, 'user' => 5, 'device' => 6];
 
     /** Un tipo de regla nucleo siempre pasa; uno vendible (web, usb, download, installation) necesita su funcion. */
     public static function ruleAllowed(string $kind, array $functions): bool
@@ -125,6 +125,9 @@ final class PolicyComposer
         $parts['platform']['management_hosts'] = $managementHosts;
         $composition = [];
         foreach (array_keys(self::SCOPES) as $scope) {
+            // Los agentes hasta 4.0.30 leen los niveles con una lista cerrada (Policy.g.cs) y rechazarian la politica entera
+            // con uno nuevo. Las reglas de la firma ya van en rules y en el hash; el nivel se nombra desde 4.0.31 (fase 7).
+            if ($scope === 'firm') { continue; }
             $level = $scope === 'global' ? 'platform' : $scope;
             if (isset($parts[$level])) {
                 $composition[] = (object) ['level' => $level, 'revision' => hash('sha256', self::canonical($parts[$level]))];
