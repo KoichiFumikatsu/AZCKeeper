@@ -16475,7 +16475,7 @@ paths:
       x-platform-only: true
       summary: 'Equipos por aprobar de todas las empresas'
       description: >-
-        Solicitudes de alta; primero la que más espera. Solo de las empresas donde la cuenta tiene equipos.enrolar con alcance total. recovers: aprobar con la persona sugerida recupera same_device en vez de crear otro equipo.
+        Solicitudes de alta; primero la que más espera. Solo de las empresas donde la cuenta tiene equipos.enrolar con alcance total. recovers: aprobar con la persona sugerida recupera same_device en vez de crear otro equipo. moves_device: aprobar con la persona sugerida pasa same_device a esa persona con su historial (equipo entregado).
       security:
       - adminSession: []
       x-permission: equipos.enrolar
@@ -18024,7 +18024,7 @@ components:
       type: object
       additionalProperties: false
       description: EnrollmentRequest con su empresa y el equipo activo que ya tiene ese número de serie.
-      required: [tenant_id, tenant_name, same_device, recovers, id, status, hostname, serial_number, agent_version, claimed_document, match_kind, alert, user_id, user_name, suggested_user_id, suggested_user_name, asset_code, restart_with_notice, device_id, created_at, last_seen_at, decided_at]
+      required: [tenant_id, tenant_name, same_device, recovers, moves_device, id, status, hostname, serial_number, agent_version, claimed_document, match_kind, alert, user_id, user_name, suggested_user_id, suggested_user_name, asset_code, restart_with_notice, device_id, created_at, last_seen_at, decided_at]
       properties:
         tenant_id: {type: string, format: uuid}
         tenant_name: {type: string, maxLength: 160}
@@ -18043,6 +18043,7 @@ components:
                 - type: 'null'
           - type: 'null'
         recovers: {type: boolean}
+        moves_device: {type: boolean}
         id: {type: string, format: uuid}
         status: {type: string, enum: [pending, approved, rejected, enrolled]}
         hostname: {type: string, maxLength: 120}

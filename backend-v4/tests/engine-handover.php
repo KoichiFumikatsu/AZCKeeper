@@ -33,3 +33,19 @@ function engineHandoverEvaluateTests(Database $db): void
     $r = $row('PC-RARA'); check($r['alert'] === 'serial_already_enrolled' && $r['suggested_user_id'] === $o['bl1']['id'], 'a document of nobody: the owner, as before');
     echo 'PASS engine handover evaluate (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
 }
+
+function engineHandoverListTests(Database $db): void
+{
+    $before = $GLOBALS['checks']; ['t' => $t, 'tid' => $tid, 'platform' => $platform, 'secret' => $secret, 'device' => $device] = handoverFixture($db);
+    $get = fn (): array => expect(adminRequest($platform, 'GET', "/engine/enrollment-requests?tenant_id=$tid"), 200, 'engine requests');
+    $db->run('UPDATE devices SET last_seen_at=UTC_TIMESTAMP(6)-INTERVAL 2 DAY WHERE tenant_id=? AND id=?', [$t, $device]);
+    expect(intakeAsk($secret, keypair(), 'SN-HO-1', 'PC-ENTREGADO', '7070707070'), 200, 'handed over');
+    $x = $get(); (new Validator())->named('EngineRequestPage', json_decode(Util::json($x))); $r = $x['data'][0];
+    check($r['alert'] === 'serial_handed_over' && $r['suggested_user_name'] === 'bl2' && $r['same_device']['user']['name'] === 'bl1' && $r['recovers'] === false && ($r['moves_device'] ?? null) === true, 'handed over: approving moves the old device ' . Util::json($r));
+    $db->run('UPDATE devices SET last_seen_at=UTC_TIMESTAMP(6) WHERE tenant_id=? AND id=?', [$t, $device]);
+    check($get()['data'][0]['moves_device'] === false, 'the old one still connects: another computer, nothing moves');
+    $db->run("UPDATE enrollment_requests SET status='rejected' WHERE tenant_id=? AND hostname='PC-ENTREGADO'", [$t]);
+    expect(intakeAsk($secret, keypair(), 'SN-HO-1', 'PC-SUYA', '6060606060'), 200, 'the owner');
+    $r = $get()['data'][0]; check($r['recovers'] === true && $r['moves_device'] === false && $r['match_kind'] === 'document', 'the owner: recovered, nothing moves');
+    echo 'PASS engine handover list (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
+}
