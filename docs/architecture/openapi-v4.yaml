@@ -19100,7 +19100,7 @@ components:
       additionalProperties: false
       required: [kind, id]
       properties:
-        kind: {type: string, enum: [tenant, site, area, user, device]}
+        kind: {type: string, enum: [tenant, site, area, firm, user, device]}
         id: {type: string, format: uuid}
     PowerScheduleInput:
       type: object

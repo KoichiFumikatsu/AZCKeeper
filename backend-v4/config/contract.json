@@ -1,5 +1,5 @@
 {
-  "source_sha256": "5afd4697358b2d58726e454dc1e0ba0dc34791d4291137b6f0bc837fcd50fac9",
+  "source_sha256": "6175e58bf84f7c77c73adb4295713d181f62c850a196b92285ce871fd62bff49",
   "paths": {
     "/me": {
       "get": {
@@ -40364,6 +40364,7 @@
             "tenant",
             "site",
             "area",
+            "firm",
             "user",
             "device"
           ]

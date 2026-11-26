@@ -6,7 +6,7 @@ use Keeper\{Database,PolicyCompiler,PolicyComposer,Util};
 
 function firmRulesTests(Database $db): void
 {
-    firmSchemaTests($db); firmComposeTests($db); firmPolicyApiTests($db);
+    firmSchemaTests($db); firmComposeTests($db); firmPolicyApiTests($db); firmScheduleTests($db);
 }
 
 function firmSchemaTests(Database $db): void
@@ -82,4 +82,25 @@ function firmPolicyApiTests(Database $db): void
     $v = (int) $db->one('SELECT version FROM org_units WHERE tenant_id=? AND id=?', [$t, $empty])['version'];
     expect(adminRequest($platform, 'DELETE', '/organization/' . Util::id($empty), null, ['if-match' => '"' . $v . '"']), 409, 'a firm with rules is not deleted');
     echo 'PASS firm policy api (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
+}
+
+function firmScheduleTests(Database $db): void
+{
+    $before = $GLOBALS['checks'];
+    accessResetPreloginQuota();
+    $a = secondTenant($db); $tenant = $a['tenant_id'];
+    $admin = adminFixture($db, adminMember($db, $a), ['equipos.ver', 'equipos.apagar', 'equipos.reiniciar']);
+    $key = keypair(); $token = enroll($db, $a, $key); policy($db, $token);
+    $db->run("UPDATE devices SET agent_version='4.0.30' WHERE tenant_id=? AND id=?", [$tenant, Util::bin($token['device_id'])]);
+    $other = Util::bin(Util::uuid()); $db->run("INSERT INTO org_units (tenant_id,id,kind,name) VALUES (?,?,'firm','Otra firma')", [$tenant, $other]);
+    $seq = 0;
+    $sync = static function () use (&$seq, $key, $token) {
+        return expect(request('POST', '/client/sync', ['protocol_version' => 1, 'sequence' => ++$seq, 'policy_version' => 1, 'release_id' => null], $key, $token['access_token'], Util::uuid()), 200, 'firm schedule sync');
+    };
+    $base = ['name' => 'Firma', 'recurrence' => 'weekly', 'days' => [1, 5], 'time_local' => '19:00', 'valid_from' => '2026-01-01'];
+    $mine = expect(adminRequest($admin, 'POST', '/admin/power-schedules', $base + ['targets' => [['kind' => 'firm', 'id' => Util::id($a['firm_id'])]]]), 201, 'a schedule for a firm');
+    $theirs = expect(adminRequest($admin, 'POST', '/admin/power-schedules', ['name' => 'Otra'] + $base + ['targets' => [['kind' => 'firm', 'id' => Util::id($other)]]]), 201, 'one for another firm');
+    $ids = array_column($sync()['power_schedules'] ?? [], 'id');
+    check(in_array($mine['id'], $ids, true) && !in_array($theirs['id'], $ids, true), 'the device gets only its firm schedule ' . json_encode($ids));
+    echo 'PASS firm schedules (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
 }
