@@ -49,3 +49,39 @@ function engineHandoverListTests(Database $db): void
     $r = $get()['data'][0]; check($r['recovers'] === true && $r['moves_device'] === false && $r['match_kind'] === 'document', 'the owner: recovered, nothing moves');
     echo 'PASS engine handover list (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
 }
+
+function engineHandoverApproveTests(Database $db): void
+{
+    $before = $GLOBALS['checks'];
+    ['o' => $o, 't' => $t, 'platform' => $platform, 'h' => $h, 'secret' => $secret, 'first' => $first, 'old' => $old, 'device' => $device] = handoverFixture($db);
+    $db->run('UPDATE devices SET last_seen_at=UTC_TIMESTAMP(6)-INTERVAL 2 DAY WHERE tenant_id=? AND id=?', [$t, $device]);
+    // Formatearon el equipo de bl1 y se lo entregaron a bl2, que escribio su cedula al instalar.
+    $pair = keypair(); $ask = expect(intakeAsk($secret, $pair, 'SN-HO-1', 'PC-ENTREGADO', '7070707070'), 200, 'handed over');
+    expect(adminRequest($platform, 'POST', "/enrollments/requests/{$ask['request_id']}/approve", ['person' => null, 'asset_code' => null], $h), 200, 'approve the suggested person');
+    check($db->one('SELECT user_id FROM devices WHERE tenant_id=? AND id=?', [$t, $device])['user_id'] === $o['bl2']['id'], 'the old device is now of bl2');
+    $hist = $db->run('SELECT user_id,ends_at IS NULL abierta,reason FROM device_assignments WHERE tenant_id=? AND device_id=? ORDER BY starts_at,ends_at IS NULL', [$t, $device])->fetchAll();
+    check(count($hist) === 2 && $hist[0]['user_id'] === $o['bl1']['id'] && !$hist[0]['abierta'] && $hist[1]['user_id'] === $o['bl2']['id'] && $hist[1]['abierta'] && $hist[1]['reason'] === 'Entregado: alta de PC-ENTREGADO', 'what came before stays with bl1');
+    check((bool) $db->one("SELECT 1 FROM audit_log WHERE tenant_id=? AND action='approveEnrollmentRequest' AND resource_type='device' AND resource_id=?", [$t, $device]), 'the move is audited');
+    $new = intakeLogin(expect(intakeAsk($secret, $pair, 'SN-HO-1', 'PC-ENTREGADO'), 200, 'approved poll')['enrollment_ticket'], $pair, 'PC-ENTREGADO');
+    $serie = fn (string $s): int => (int) $db->one("SELECT COUNT(*) n FROM devices WHERE tenant_id=? AND status='active' AND JSON_UNQUOTE(JSON_EXTRACT(specs,'$.serial_number'))=?", [$t, $s])['n'];
+    check($new['device_id'] === $old['device_id'] && $serie('SN-HO-1') === 1, 'recovered: the same device, not a second one');
+    check((int) $db->one('SELECT COUNT(*) n FROM device_keys WHERE tenant_id=? AND device_id=? AND revoked_at IS NULL', [$t, $device])['n'] === 1, 'one live key');
+    expect(request('GET', '/client/policy', null, $first, $old['access_token']), 401, 'the formatted installation is out');
+    expect(request('POST', '/client/sync', ['protocol_version' => 1, 'sequence' => 1, 'policy_version' => null, 'release_id' => null], $pair, $new['access_token'], Util::uuid()), 200, 'the new one sends data');
+    $a = expect(adminRequest($platform, 'GET', '/devices/' . $old['device_id'] . '/assignments', null, $h), 200, 'history')['data'];
+    check($a[0]['user']['name'] === 'bl2' && $a[0]['origin'] === 'handover' && $a[1]['user']['name'] === 'bl1', 'the history says it was handed over ' . Util::json($a));
+    // Sin cedula y con «Otra persona» al aprobar: tambien pasa.
+    ['o' => $o2, 't' => $t2, 'h' => $h2, 'secret' => $s2, 'device' => $d2] = handoverFixture($db);
+    $db->run('UPDATE devices SET last_seen_at=UTC_TIMESTAMP(6)-INTERVAL 2 DAY WHERE tenant_id=? AND id=?', [$t2, $d2]);
+    $ask2 = expect(intakeAsk($s2, keypair(), 'SN-HO-1', 'PC-SIN'), 200, 'no document');
+    expect(adminRequest($platform, 'POST', "/enrollments/requests/{$ask2['request_id']}/approve", ['person' => '7070707070', 'asset_code' => null], $h2), 200, 'approve another person');
+    check($db->one('SELECT user_id FROM devices WHERE tenant_id=? AND id=?', [$t2, $d2])['user_id'] === $o2['bl2']['id'], 'approved to another person: the old device moves too');
+    // El viejo sigue conectandose: es otro computador y no se toca (quedan dos, como hoy).
+    ['o' => $o3, 't' => $t3, 'h' => $h3, 'secret' => $s3, 'device' => $d3] = handoverFixture($db);
+    $pair3 = keypair(); $ask3 = expect(intakeAsk($s3, $pair3, 'SN-HO-1', 'PC-OTRO', '7070707070'), 200, 'same serial, live old');
+    $db->run('UPDATE devices SET last_seen_at=UTC_TIMESTAMP(6) WHERE tenant_id=? AND id=?', [$t3, $d3]);
+    expect(adminRequest($platform, 'POST', "/enrollments/requests/{$ask3['request_id']}/approve", ['person' => null, 'asset_code' => null], $h3), 200, 'approve with a live old one');
+    $third = intakeLogin(expect(intakeAsk($s3, $pair3, 'SN-HO-1', 'PC-OTRO'), 200, 'poll')['enrollment_ticket'], $pair3, 'PC-OTRO');
+    check($db->one('SELECT user_id FROM devices WHERE tenant_id=? AND id=?', [$t3, $d3])['user_id'] === $o3['bl1']['id'] && Util::bin($third['device_id']) !== $d3, 'a live old one is not moved: a new device');
+    echo 'PASS engine handover approve (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
+}

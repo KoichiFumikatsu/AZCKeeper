@@ -18116,7 +18116,7 @@ components:
                 - {type: string, format: date-time}
                 - type: 'null'
               reason: {type: string, maxLength: 500}
-              origin: {type: string, enum: [enrollment, panel]}
+              origin: {type: string, enum: [enrollment, panel, handover]}
     EnginePerson:
       type: object
       additionalProperties: false

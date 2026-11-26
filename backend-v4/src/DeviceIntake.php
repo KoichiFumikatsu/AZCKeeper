@@ -12,6 +12,8 @@ final class DeviceIntake
     public const NOTICE_MIN_AGENT = '4.0.17';
     public const RENAME_RESTART_NOTICE = 300;
     private const DOCUMENT_SOURCES = ['document', 'k3:cc'];
+    /** Motivo de la asignacion cuando un alta aprobada se lleva el equipo de otra persona (EngineDevices lo muestra como handover). */
+    public const HANDOVER_REASON = 'Entregado: alta de ';
 
     public function __construct(private Database $db) {}
 
@@ -159,6 +161,26 @@ final class DeviceIntake
         return self::RENAME_RESTART_NOTICE;
     }
 
+    /**
+     * Equipo entregado: si la serie es de un solo equipo activo de otra persona y ese equipo dejo de conectarse antes de que
+     * llegara la solicitud (lo formatearon), pasa a la persona aprobada. Se cierra su asignacion y se abre otra, asi lo
+     * anterior sigue siendo de quien lo tenia, y ticket() lo recupera en vez de crear otro. Si sigue conectandose es otro
+     * computador con la misma serie y no se toca. Misma regla que moves_device en EngineDevices::requests().
+     */
+    private function handOver(string $tenant, array $row, string $user): ?string
+    {
+        if ($row['serial_number'] === null) { return null; }
+        $same = $this->db->run("SELECT id,user_id,last_seen_at FROM devices WHERE tenant_id=? AND status='active' AND JSON_UNQUOTE(JSON_EXTRACT(specs,'$.serial_number'))=? LIMIT 2 FOR UPDATE", [$tenant, $row['serial_number']])->fetchAll();
+        if (count($same) !== 1 || $same[0]['user_id'] === $user || ($same[0]['last_seen_at'] !== null && $same[0]['last_seen_at'] >= $row['created_at'])) { return null; }
+        $device = $same[0]['id']; $at = $this->db->one('SELECT UTC_TIMESTAMP(6) at')['at'];
+        $this->db->run('UPDATE device_assignments SET ends_at=? WHERE tenant_id=? AND device_id=? AND ends_at IS NULL', [$at, $tenant, $device]);
+        $this->db->run('INSERT INTO device_assignments (tenant_id,id,device_id,user_id,starts_at,reason) VALUES (?,?,?,?,?,?)', [$tenant, Util::bin(Util::uuid()), $device, $user, $at, self::HANDOVER_REASON . $row['hostname']]);
+        $this->db->run('UPDATE devices SET user_id=?,auth_version=auth_version+1,version=version+1 WHERE tenant_id=? AND id=?', [$user, $tenant, $device]);
+        $this->db->run('UPDATE device_sessions SET revoked_at=UTC_TIMESTAMP(6) WHERE tenant_id=? AND device_id=? AND revoked_at IS NULL', [$tenant, $device]);
+        $this->db->run("UPDATE device_command SET status='cancelled' WHERE tenant_id=? AND device_id=? AND status IN ('pending','delivered')", [$tenant, $device]);
+        return $device;
+    }
+
     // Serie ya usada: un esperado ya consumido o un equipo activo que la reporto en su inventario.
     private function knownSerial(string $tenant, string $serial): ?array
     {
@@ -275,6 +297,7 @@ final class DeviceIntake
                 }
                 $asset = self::asset($b->asset_code ?? null) ?? ($expected !== null ? $row['asset_code'] : null);
                 $notice = $this->restartNotice($tenant, $access, $row, $user, $asset, (bool) ($b->restart_with_notice ?? false));
+                if (($moved = $this->handOver($tenant, $row, $user)) !== null) { $audit('device', $moved, ['user_id']); }
                 $this->db->run('UPDATE enrollment_requests SET status=\'approved\',user_id=?,asset_code=?,restart_notice_seconds=?,expected_device_id=?,match_kind=IF(?,\'manual\',match_kind),decided_by=?,decided_at=UTC_TIMESTAMP(6) WHERE tenant_id=? AND id=?', [$user, $asset, $notice, $expected, (int) $manual, $c['principal_id'], $tenant, $id]);
                 $audit('enrollment_request', $id, $notice === null ? ['status', 'user_id', 'asset_code'] : ['status', 'user_id', 'asset_code', 'restart_with_notice']);
                 return AdminApi::response($this->requestDto($this->request($tenant, $id)));

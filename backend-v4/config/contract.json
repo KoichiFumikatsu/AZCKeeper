@@ -1,5 +1,5 @@
 {
-  "source_sha256": "7babfcc0dcb9f14fac5266231ab6cf7b5d1ee98327687533ab1cb9dd2f4c77a2",
+  "source_sha256": "e717dccb6d652969f70ab10db85ef433458e132c032fe4e29f13978c314b474e",
   "paths": {
     "/me": {
       "get": {
@@ -30175,7 +30175,8 @@
                 "type": "string",
                 "enum": [
                   "enrollment",
-                  "panel"
+                  "panel",
+                  "handover"
                 ]
               }
             }

@@ -152,6 +152,6 @@ final class EngineDevices extends EngineReader
         $rows = $db->run("SELECT a.starts_at,a.ends_at,a.reason,u.id user_id,u.display_name FROM device_assignments a LEFT JOIN users u ON u.tenant_id=a.tenant_id AND u.id=a.user_id AND $where
             WHERE a.tenant_id=? AND a.device_id=? ORDER BY a.starts_at DESC,a.id", [...$args, $c['tenant_id'], $id])->fetchAll();
         return AdminApi::response(['device_id' => Util::id($id), 'data' => array_map(static fn (array $r): array => ['user' => $r['user_id'] === null ? null : ['id' => Util::id($r['user_id']), 'name' => $r['display_name']],
-            'starts_at' => Util::time($r['starts_at']), 'ends_at' => $r['ends_at'] === null ? null : Util::time($r['ends_at']), 'reason' => $r['reason'], 'origin' => $r['reason'] === 'enrollment' ? 'enrollment' : 'panel'], $rows)], 200, ['Cache-Control' => 'no-store']);
+            'starts_at' => Util::time($r['starts_at']), 'ends_at' => $r['ends_at'] === null ? null : Util::time($r['ends_at']), 'reason' => $r['reason'], 'origin' => $r['reason'] === 'enrollment' ? 'enrollment' : (str_starts_with($r['reason'], DeviceIntake::HANDOVER_REASON) ? 'handover' : 'panel')], $rows)], 200, ['Cache-Control' => 'no-store']);
     }
 }
