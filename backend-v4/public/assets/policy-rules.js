@@ -118,6 +118,7 @@ function who(source, subject) {
   if (source.scope === 'device') return `el equipo ${source.target_name || ''}`.trim();
   if (source.scope === 'area') return `el área ${source.target_name || ''}`.trim();
   if (source.scope === 'site') return `la sede ${source.target_name || ''}`.trim();
+  if (source.scope === 'firm') return `la firma ${source.target_name || ''}`.trim();
   if (source.scope === 'global') return 'la plataforma';
   return 'la empresa';
 }

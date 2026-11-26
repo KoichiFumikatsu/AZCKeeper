@@ -3423,7 +3423,7 @@ async function policiesPage() {
   const n = names(org); const who = new Map((users || []).map(u => [u.id, u.display_name])); const dev = new Map((devices || []).map(d => [d.id, d.hostname]));
   // + Nueva sede / + Nueva área en el destino (F11): el editor de Organización, sin cerrar la regla.
   const canUnits = !!org0 && (isSuper || !!me?.permissions?.some(p => p.code === 'organizacion.editar'));
-  const targetName = p => p.target_type === 'tenant' ? 'Toda la empresa' : p.target_type === 'user' ? `Persona: ${who.get(p.target_id) || '—'}` : p.target_type === 'device' ? `Equipo: ${dev.get(p.target_id) || '—'}` : `${SCOPE_LABEL[p.target_type]}: ${n.get(p.target_id) || '—'}`;
+  const targetName = p => p.target_type === 'tenant' ? 'Toda la empresa' : p.target_type === 'user' ? `Persona: ${who.get(p.target_id) || '—'}` : p.target_type === 'device' ? `Equipo: ${dev.get(p.target_id) || '—'}` : `${SCOPE_LABEL[p.target_type] ?? 'Firma'}: ${n.get(p.target_id) || '—'}`;
   const scheduleName = id => (schedules || []).find(s => s.id === id)?.name || 'un horario';
   const describe = r => describeRule(r, scheduleName);
   const render = () => {
@@ -3445,7 +3445,7 @@ async function policiesPage() {
     table(s, 'Reglas', [['Nombre', p => p.name], ['Aplica a', targetName], ['Qué hace', p => { const ul = el('ul'); p.rules.forEach(r => ul.append(el('li', describe(r)))); return ul; }],
       ['Estado', p => badge(p.enabled ? 'Activa' : 'Inactiva', p.enabled ? 'good' : '')],
       ['', p => { const b = el('button', 'Editar', 'link-button'); b.type = 'button'; b.addEventListener('click', () => editor(p)); return b; }]], shown,
-      { filters: [['Aplica a', p => SCOPE_LABEL[p.target_type]], ['Estado', p => p.enabled ? 'Activa' : 'Inactiva']] });
+      { filters: [['Aplica a', p => SCOPE_LABEL[p.target_type] ?? 'Firma'], ['Estado', p => p.enabled ? 'Activa' : 'Inactiva']] });
   };
   const domains = parseDomains;
   // Alcance de un destino con los datos cargados (personas y equipos que la cuenta puede ver). null: no se puede contar.

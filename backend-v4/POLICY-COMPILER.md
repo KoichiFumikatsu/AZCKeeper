@@ -4,7 +4,7 @@
 
 ## Precedencia y conflictos
 
-Orden ascendente: **global → tenant → sede → área → usuario → dispositivo**, conforme a `docs/architecture/v4-api.md`: área es más específica que sede. El scope global solo se lee del tenant plataforma reservado; todos los demás filtros incluyen el tenant del dispositivo. El esquema no ofrece un scope `firm`: empresa se representa por `tenant`; la firma del miembro se usa para los overrides de módulos.
+Orden ascendente: **global → tenant → sede → área → firma → usuario → dispositivo**, conforme a `docs/architecture/v4-api.md`: área es más específica que sede. El scope global solo se lee del tenant plataforma reservado; todos los demás filtros incluyen el tenant del dispositivo. Desde 0078 hay scope `firm`, entre el área y la persona. Solo lo usa una cuenta de alcance total. La composición que recibe el agente no nombra ese nivel hasta 4.0.31 (los agentes anteriores leen los niveles con una lista cerrada): sus reglas sí van en `rules` y en el hash. La empresa se sigue representando por `tenant`.
 
 Se usan asignaciones y documentos habilitados, y exactamente la revisión fijada por `policy_assignments.policy_version`, aunque el documento tenga versiones posteriores. Se validan las reglas contra `Rule` de OpenAPI y se exige igualdad entre `policy_versions.document.rules` y las filas `policy_rules` (ignorando orden de filas/targets y targets duplicados). Publicar ambos juntos es responsabilidad del plano administrativo; una discrepancia aborta sin reemplazar la política anterior.
 

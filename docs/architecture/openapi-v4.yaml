@@ -17584,7 +17584,7 @@ components:
                 properties:
                   plan_name: {type: string}
                   last_at: {type: string, format: date-time}
-                  rule_scope: {type: string, enum: [global, tenant, site, area, user, device]}
+                  rule_scope: {type: string, enum: [global, tenant, site, area, firm, user, device]}
                   rule_target: {type: string}
                   blocked: {type: integer, minimum: 1}
                   allowed: {type: integer, minimum: 0}
@@ -24979,6 +24979,7 @@ components:
           - tenant
           - site
           - area
+          - firm
           - user
           - device
         target_id:
@@ -25030,6 +25031,7 @@ components:
           - tenant
           - site
           - area
+          - firm
           - user
           - device
         target_id:
@@ -28670,6 +28672,7 @@ components:
           - tenant
           - site
           - area
+          - firm
           - user
           - device
         assignment_ids:
@@ -28707,6 +28710,7 @@ components:
           - tenant
           - site
           - area
+          - firm
           - user
           - device
         target_name:

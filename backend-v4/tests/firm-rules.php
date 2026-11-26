@@ -6,7 +6,7 @@ use Keeper\{Database,PolicyCompiler,PolicyComposer,Util};
 
 function firmRulesTests(Database $db): void
 {
-    firmSchemaTests($db); firmComposeTests($db);
+    firmSchemaTests($db); firmComposeTests($db); firmPolicyApiTests($db);
 }
 
 function firmSchemaTests(Database $db): void
@@ -56,4 +56,30 @@ function secondTenantMember(Database $db, array $a): array
     $u = adminMember($db, $a); $device = Util::bin(Util::uuid());
     $db->run("INSERT INTO devices (tenant_id,id,user_id,hostname,agent_version,os_edition,cpu,ram_bytes,capabilities,last_seen_at) VALUES (?,?,?,?,'4.0.30','test','test',1024,'[]',UTC_TIMESTAMP(6))", [$a['tenant_id'], $device, $u['id'], 'PC-' . substr(Util::id($device), 0, 8)]);
     return $u + ['device' => $device];
+}
+
+function firmPolicyApiTests(Database $db): void
+{
+    $before = $GLOBALS['checks'];
+    accessResetPreloginQuota();
+    $a = secondTenant($db); $t = $a['tenant_id']; $platform = sharedPlatform($db); $platform['tenant'] = $t;
+    $name = $db->one('SELECT name FROM org_units WHERE tenant_id=? AND id=?', [$t, $a['firm_id']])['name'];
+    $body = fn (string $type, string $target) => ['name' => 'USB de la firma', 'target_type' => $type, 'target_id' => Util::id($target), 'enabled' => true,
+        'rules' => [['id' => Util::uuid(), 'kind' => 'usb', 'effect' => 'deny', 'targets' => ['*'], 'schedule_id' => null, 'priority' => 0]]];
+    $p = expect(adminRequest($platform, 'POST', '/policies', $body('firm', $a['firm_id'])), 201, 'a rule for a firm');
+    check($p['target_type'] === 'firm' && $p['target_id'] === Util::id($a['firm_id']), 'it answers with its firm');
+    expect(adminRequest($platform, 'POST', '/policies', $body('firm', $a['area_id'])), 422, 'an area is not a firm');
+    $r = expect(adminRequest($platform, 'GET', '/users/' . Util::id($a['id']) . '/rules'), 200, 'person rules');
+    $usb = array_values(array_filter($r['entries'], fn ($e) => $e['kind'] === 'usb'))[0];
+    check($usb['winners'][0]['scope'] === 'firm' && $usb['winners'][0]['target_name'] === $name, 'the person file says it comes from her firm');
+    expect(adminRequest($platform, 'GET', '/users/' . Util::id($a['id']) . '/functions'), 200, 'her scope names the firm');
+    // Alcance parcial: una firma afecta a gente de varias areas, asi que no la puede tocar (403, nunca 500).
+    $scoped = adminFixture($db, adminMember($db, $a), ['reglas.ver', 'reglas.editar'], false, 'area', [$a['area_id']]);
+    expect(adminRequest($scoped, 'POST', '/policies', $body('firm', $a['firm_id'])), 403, 'a partial scope cannot target a firm');
+    // Una firma con reglas no se borra.
+    $empty = Util::bin(Util::uuid()); $db->run("INSERT INTO org_units (tenant_id,id,kind,name) VALUES (?,?,'firm','Firma sin gente')", [$t, $empty]);
+    expect(adminRequest($platform, 'POST', '/policies', ['name' => 'Regla de firma sin gente'] + $body('firm', $empty)), 201, 'rule on an empty firm');
+    $v = (int) $db->one('SELECT version FROM org_units WHERE tenant_id=? AND id=?', [$t, $empty])['version'];
+    expect(adminRequest($platform, 'DELETE', '/organization/' . Util::id($empty), null, ['if-match' => '"' . $v . '"']), 409, 'a firm with rules is not deleted');
+    echo 'PASS firm policy api (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
 }

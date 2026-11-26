@@ -1,5 +1,5 @@
 {
-  "source_sha256": "e717dccb6d652969f70ab10db85ef433458e132c032fe4e29f13978c314b474e",
+  "source_sha256": "5afd4697358b2d58726e454dc1e0ba0dc34791d4291137b6f0bc837fcd50fac9",
   "paths": {
     "/me": {
       "get": {
@@ -31325,6 +31325,7 @@
             "tenant",
             "site",
             "area",
+            "firm",
             "user",
             "device"
           ]
@@ -39079,6 +39080,7 @@
                       "tenant",
                       "site",
                       "area",
+                      "firm",
                       "user",
                       "device"
                     ]
@@ -39534,6 +39536,7 @@
             "tenant",
             "site",
             "area",
+            "firm",
             "user",
             "device"
           ]
@@ -39587,6 +39590,7 @@
             "tenant",
             "site",
             "area",
+            "firm",
             "user",
             "device"
           ]
@@ -39679,6 +39683,7 @@
             "tenant",
             "site",
             "area",
+            "firm",
             "user",
             "device"
           ]
