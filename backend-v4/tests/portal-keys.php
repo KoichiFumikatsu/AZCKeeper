@@ -8,6 +8,7 @@ function portalKeyTests(Database $db): void
     portalKeyCreateTests($db);
     portalKeySignatureTests($db);
     portalKeySubjectTests($db);
+    portalKeyFirmEntryTests($db);
 }
 
 function portalKeyCreateTests(Database $db): void
@@ -162,4 +163,49 @@ function portalKeySubjectTests(Database $db): void
     $bucket = hash('sha256', 'portal-key:' . bin2hex($t . Util::bin($key['id']) . 'person' . $o['agTorre']['id']));
     check(is_file(Config::get('RATE_DIR') . '/' . substr($bucket, 0, 2) . '/' . $bucket . '.json'), 'the limit counts per key and name');
     echo 'PASS portal key subject (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
+}
+
+/** Mueve a esas personas de accessOrg a una firma nueva desde $at (UTC): cierra su asignacion abierta y abre otra. */
+function portalKeyMoveToNewFirm(Database $db, array $o, array $keys, string $name, string $at): string
+{
+    $t = $o['tenant']; $firm = Util::bin(Util::uuid());
+    $db->run("INSERT INTO org_units (tenant_id,id,kind,name) VALUES (?,?,'firm',?)", [$t, $firm, $name]);
+    foreach ($keys as $k) {
+        $u = $o[$k]['id'];
+        $open = $db->one('SELECT * FROM user_assignments WHERE tenant_id=? AND user_id=? AND ends_at IS NULL', [$t, $u]);
+        $db->run('UPDATE user_assignments SET ends_at=? WHERE tenant_id=? AND id=?', [$at, $t, $open['id']]);
+        $db->run('INSERT INTO user_assignments (tenant_id,id,user_id,firm_id,site_id,area_id,position_id,schedule_id,company_id,starts_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+            [$t, Util::bin(Util::uuid()), $u, $firm, $open['site_id'], $open['area_id'], $open['position_id'], $open['schedule_id'], $open['company_id'], $at]);
+        $db->run('UPDATE users SET firm_id=? WHERE tenant_id=? AND id=?', [$firm, $t, $u]);
+    }
+    return $firm;
+}
+
+function portalKeyFirmEntryTests(Database $db): void
+{
+    $before = $GLOBALS['checks'];
+    $o = accessOrg($db); $t = $o['tenant']; $key = (new PortalKeys($db))->create($t, 'Entrada');
+    // juan pasa de la firma A a la B el 2026-09-10 a mediodia UTC (ese dia en cualquier zona de America).
+    $firmB = portalKeyMoveToNewFirm($db, $o, ['juan'], 'Firma B', '2026-09-10 12:00:00');
+    $a = 'firm=' . Util::id($o['base']['firm_id']); $b = 'firm=' . Util::id($firmB); $juan = Util::id($o['juan']['id']);
+    $get = fn (string $subject, string $path): array => portalKeyRequest($key, 'GET', $path, null, $subject);
+    $r = $get($b, "/users/$juan/day-summary?day=2026-09-09");
+    check($r[0] === 403 && $r[1]['detail'] === 'before_firm_entry', 'firm B does not see the day before juan joined');
+    check($get($b, "/users/$juan/day-summary?day=2026-09-10")[0] === 200, 'firm B sees the day juan joined');
+    $r = $get($a, "/users/$juan/day-summary?day=2026-09-09");
+    check($r[0] === 403 && $r[1]['detail'] === 'subject_scope', 'firm A no longer sees juan, not even his days there');
+    $before10 = $get($b, '/reports/people?from=2026-09-09&to=2026-09-12'); $from10 = $get($b, '/reports/people?from=2026-09-10&to=2026-09-12');
+    check($before10[0] === 200 && !str_contains($before10[3], $juan) && $from10[0] === 200 && str_contains($from10[3], $juan), 'a report that starts before he joined leaves him out');
+    $r = $get($b, '/absences');
+    check($r[0] === 403 && $r[1]['detail'] === 'date_required', 'firm absences need a start date');
+    check($get($b, '/absences?from=2026-09-10')[0] === 200, 'with a start date they are fine');
+    // Vuelve a A el 2026-09-12: A lo ve desde su regreso, no desde su primer tramo.
+    $o['juan'] = $db->one('SELECT * FROM users WHERE tenant_id=? AND id=?', [$t, $o['juan']['id']]);
+    $db->run('UPDATE user_assignments SET ends_at=? WHERE tenant_id=? AND user_id=? AND ends_at IS NULL', ['2026-09-12 12:00:00', $t, $o['juan']['id']]);
+    $open = $db->one('SELECT * FROM user_assignments WHERE tenant_id=? AND user_id=? ORDER BY starts_at DESC LIMIT 1', [$t, $o['juan']['id']]);
+    $db->run('INSERT INTO user_assignments (tenant_id,id,user_id,firm_id,site_id,area_id,position_id,schedule_id,company_id,starts_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+        [$t, Util::bin(Util::uuid()), $o['juan']['id'], $o['base']['firm_id'], $open['site_id'], $open['area_id'], $open['position_id'], $open['schedule_id'], $open['company_id'], '2026-09-12 12:00:00']);
+    $db->run('UPDATE users SET firm_id=? WHERE tenant_id=? AND id=?', [$o['base']['firm_id'], $t, $o['juan']['id']]);
+    check($get($a, "/users/$juan/day-summary?day=2026-09-09")[1]['detail'] === 'before_firm_entry' && $get($a, "/users/$juan/day-summary?day=2026-09-12")[0] === 200, 'back in A, A sees him only from his return');
+    echo 'PASS portal key firm entry (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
 }
