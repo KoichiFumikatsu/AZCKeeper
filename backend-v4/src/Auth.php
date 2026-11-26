@@ -127,7 +127,8 @@ final class Auth
             // Si el agente cambio de version, su politica puede cambiar (p. ej. la captura de 4.0.15): se recompila tras el commit.
             $previous = $this->db->one('SELECT agent_version FROM devices WHERE tenant_id=? AND id=?', [$tenant, $device])['agent_version'] ?? null;
             $this->db->run('UPDATE devices SET hostname=?,agent_version=?,last_seen_at=UTC_TIMESTAMP(6) WHERE tenant_id=? AND id=?', [$r->body->hostname, $r->body->agent_version, $tenant, $device]);
-            if ($previous !== null && $previous !== $r->body->agent_version) { $changed = [$tenant, $device]; }
+            // Un equipo recuperado puede haber cambiado de persona (entregado, DeviceIntake::handOver): su politica se recompila.
+            if (($previous !== null && $previous !== $r->body->agent_version) || ($ticket && $i['device_id'] !== null)) { $changed = [$tenant, $device]; }
             $c = $this->deviceContext($tenant, $i['user_id'], $device, $keyId);
             $token = $this->issue($c);
             $action = $ticket ? ($i['device_id'] === null ? 'device.enrolled' : 'device.key_recovered') : 'device.login';

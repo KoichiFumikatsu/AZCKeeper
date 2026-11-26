@@ -1,5 +1,5 @@
 {
-  "source_sha256": "6416651585481facd9d68050df39b07914a484d3fbe2b013f26f8cfb337e5b83",
+  "source_sha256": "e717dccb6d652969f70ab10db85ef433458e132c032fe4e29f13978c314b474e",
   "paths": {
     "/me": {
       "get": {
@@ -25282,7 +25282,7 @@
         "x-multi-tenant": true,
         "x-platform-only": true,
         "summary": "Equipos por aprobar de todas las empresas",
-        "description": "Solicitudes de alta; primero la que más espera. Solo de las empresas donde la cuenta tiene equipos.enrolar con alcance total. recovers: aprobar con la persona sugerida recupera same_device en vez de crear otro equipo.",
+        "description": "Solicitudes de alta; primero la que más espera. Solo de las empresas donde la cuenta tiene equipos.enrolar con alcance total. recovers: aprobar con la persona sugerida recupera same_device en vez de crear otro equipo. moves_device: aprobar con la persona sugerida pasa same_device a esa persona con su historial (equipo entregado).",
         "security": [
           {
             "adminSession": []
@@ -30175,7 +30175,8 @@
                 "type": "string",
                 "enum": [
                   "enrollment",
-                  "panel"
+                  "panel",
+                  "handover"
                 ]
               }
             }
@@ -32886,6 +32887,7 @@
         "tenant_name",
         "same_device",
         "recovers",
+        "moves_device",
         "id",
         "status",
         "hostname",
@@ -32973,6 +32975,9 @@
         "recovers": {
           "type": "boolean"
         },
+        "moves_device": {
+          "type": "boolean"
+        },
         "id": {
           "type": "string",
           "format": "uuid"
@@ -33032,6 +33037,7 @@
               "type": "string",
               "enum": [
                 "serial_already_enrolled",
+                "serial_handed_over",
                 "duplicate_serial",
                 "document_not_found",
                 "document_ambiguous",
@@ -33482,6 +33488,7 @@
             {
               "enum": [
                 "serial_already_enrolled",
+                "serial_handed_over",
                 "duplicate_serial",
                 "document_not_found",
                 "document_ambiguous",

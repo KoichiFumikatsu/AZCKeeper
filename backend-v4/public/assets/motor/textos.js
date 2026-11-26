@@ -120,10 +120,15 @@ export function razon(codigo, n, modulo) {
 }
 // ---- Equipos ---------------------------------------------------------------------------------------------------------------
 const ALERTA = {
-  serial_already_enrolled: s => s.recovers ? ['Este computador ya estaba inscrito', 'Aprobarlo: vuelve el mismo equipo con su historial; no se crea otro']
+  serial_already_enrolled: s => s.recovers
+    ? (s.match_kind === 'document' ? ['Es su mismo computador', 'Aprobarlo: vuelve el mismo equipo con su historial; no se crea otro']
+      : ['Este computador ya estaba inscrito', 'No escribieron cédula. Si sigue siendo suyo, apruébalo; si se lo entregaron a otra persona, escribe su cédula en «Otra persona»'])
     : !s.same_device ? ['Ya hubo un equipo con ese número de serie', 'Mira de quién era antes de aprobar']
     : s.suggested_user_id && s.same_device.user.id !== s.suggested_user_id ? ['Este computador está inscrito a nombre de otra persona', 'Confirma quién lo usa ahora antes de aprobar']
     : ['Este computador ya está inscrito', 'Mira de quién es antes de aprobar'],
+  serial_handed_over: s => [`Este computador era de ${s.same_device?.user.name ?? 'otra persona'} y ahora lo pide ${s.suggested_user_name}`,
+    s.moves_device ? `Aprobarlo: pasa a ${s.suggested_user_name} con su historial; lo anterior sigue siendo de ${s.same_device.user.name}`
+      : 'El anterior sigue conectándose: puede ser otro computador con la misma serie. Revisar antes de aprobar'],
   duplicate_serial: () => ['Otro equipo ya tomó el puesto de ese número de serie', 'Revisar cuál es el correcto'],
   document_not_found: () => ['La cédula que escribió no existe en la empresa', 'Corregir la cédula o crear la persona'],
   document_ambiguous: () => ['La cédula es de más de una persona', 'Decir de quién es'],
