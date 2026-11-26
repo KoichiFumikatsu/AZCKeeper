@@ -15,7 +15,7 @@ Este documento trae la parte A con sus tareas paso a paso, y el diseño de B y C
 
 **Especificación:** `docs/superpowers/specs/2026-11-25-keeper-motor-design.md`, secciones 4 («Controles») y 6 (fase 4). **Referencia visual:** `C:\Users\FumiWork\Documents\keeper-motor-prototipo\src\controles.js` (`controlesGlobal`, `controlesPersona`, `bloqueosPersona`, `ordenes`) y `src\plataforma.js` (`equipoUno`). Es igual a la copia aprobada `aprobado-2026-11-25.html`: la línea N de `controles.js` está en la N+974 del HTML.
 
-## Decisiones para aprobar
+## Decisiones (aprobadas por el dueño el 26 de noviembre: «apruebo las 8 decisiones»; la 5 confirmada aparte: «sí, pídela también para endurecer»)
 
 | # | Decisión | Por qué | Qué cambia respecto a la especificación o al prototipo |
 |---|---|---|---|
