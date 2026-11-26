@@ -116,8 +116,14 @@ final class DeviceIntake
                 $set += ['status' => 'approved', 'user_id' => $expected['user_id']];
             }
         } elseif ($row['serial_number'] !== null && ($known = $this->knownSerial($tenant, $row['serial_number']))) {
-            // Misma serie que un equipo ya enrolado: reinstalacion o suplantacion. Nunca se aprueba solo.
+            // Misma serie que un equipo ya enrolado. Nunca se aprueba solo. En AZC el equipo viejo se formatea y se entrega
+            // a otra persona: si la cedula escrita es de una sola persona activa que no es la duena, se lo entregaron a ella.
             $set = ['match_kind' => 'none', 'alert' => 'serial_already_enrolled', 'suggested_user_id' => $known['user_id'], 'expected_device_id' => null, 'asset_code' => null];
+            $users = $row['claimed_document'] === null ? [] : $this->documentUsers($tenant, $row['claimed_document']);
+            if (count($users) === 1) {
+                $set = $users[0] === $known['user_id'] ? ['match_kind' => 'document'] + $set
+                    : ['match_kind' => 'document', 'alert' => 'serial_handed_over', 'suggested_user_id' => $users[0]] + $set;
+            }
         } elseif ($row['claimed_document'] !== null) {
             // Cedula declarada: la escribio la persona (self_identify) o la mando el instalador (migracion desde K3,
             // installation.json). Se cruza aunque self_identify este apagado: ese ajuste solo decide si se PREGUNTA.

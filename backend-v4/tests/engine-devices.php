@@ -149,4 +149,5 @@ function engineAssignmentHistoryTests(Database $db): void
 function engineDeviceTests(Database $db): void
 {
     engineReassignTests($db); engineDeviceListTests($db); engineRequestTests($db); engineAssignmentHistoryTests($db);
+    engineHandoverEvaluateTests($db);
 }

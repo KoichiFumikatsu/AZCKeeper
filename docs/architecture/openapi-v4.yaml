@@ -18058,7 +18058,7 @@ components:
         match_kind: {type: string, enum: [none, serial, document, manual]}
         alert:
           anyOf:
-          - {type: string, enum: [serial_already_enrolled, duplicate_serial, document_not_found, document_ambiguous, person_excluded]}
+          - {type: string, enum: [serial_already_enrolled, serial_handed_over, duplicate_serial, document_not_found, document_ambiguous, person_excluded]}
           - type: 'null'
         user_id:
           anyOf:
@@ -21814,6 +21814,7 @@ components:
           anyOf:
           - enum:
             - serial_already_enrolled
+            - serial_handed_over
             - duplicate_serial
             - document_not_found
             - document_ambiguous

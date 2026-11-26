@@ -6,6 +6,7 @@ require __DIR__ . '/supervisor.php';
 require __DIR__ . '/engine.php';
 require __DIR__ . '/engine-health.php';
 require __DIR__ . '/engine-devices.php';
+require __DIR__ . '/engine-handover.php';
 require __DIR__ . '/policy-compiler.php';
 require __DIR__ . '/admin.php';
 require __DIR__ . '/k3-dashboard.php';

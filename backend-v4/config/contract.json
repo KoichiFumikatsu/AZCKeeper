@@ -1,5 +1,5 @@
 {
-  "source_sha256": "6416651585481facd9d68050df39b07914a484d3fbe2b013f26f8cfb337e5b83",
+  "source_sha256": "0ea2280ec27d16050aa54e5eb9ec11ed671f1e1a1560fa64a4a708bba98e0ae1",
   "paths": {
     "/me": {
       "get": {
@@ -33032,6 +33032,7 @@
               "type": "string",
               "enum": [
                 "serial_already_enrolled",
+                "serial_handed_over",
                 "duplicate_serial",
                 "document_not_found",
                 "document_ambiguous",
@@ -33482,6 +33483,7 @@
             {
               "enum": [
                 "serial_already_enrolled",
+                "serial_handed_over",
                 "duplicate_serial",
                 "document_not_found",
                 "document_ambiguous",
