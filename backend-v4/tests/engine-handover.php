@@ -85,3 +85,18 @@ function engineHandoverApproveTests(Database $db): void
     check($db->one('SELECT user_id FROM devices WHERE tenant_id=? AND id=?', [$t3, $d3])['user_id'] === $o3['bl1']['id'] && Util::bin($third['device_id']) !== $d3, 'a live old one is not moved: a new device');
     echo 'PASS engine handover approve (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
 }
+
+function engineHandoverPolicyTests(Database $db): void
+{
+    $before = $GLOBALS['checks']; ['t' => $t, 'platform' => $platform, 'h' => $h, 'secret' => $secret, 'device' => $device] = handoverFixture($db);
+    $db->run('UPDATE devices SET last_seen_at=UTC_TIMESTAMP(6)-INTERVAL 2 DAY WHERE tenant_id=? AND id=?', [$t, $device]);
+    $pair = keypair(); $ask = expect(intakeAsk($secret, $pair, 'SN-HO-1', 'PC-ENTREGADO', '7070707070'), 200, 'handed over');
+    expect(adminRequest($platform, 'POST', "/enrollments/requests/{$ask['request_id']}/approve", ['person' => null, 'asset_code' => null], $h), 200, 'approve');
+    $db->run('DELETE FROM admin_policy_recompiles WHERE tenant_id=?', [$t]);
+    intakeLogin(expect(intakeAsk($secret, $pair, 'SN-HO-1', 'PC-ENTREGADO'), 200, 'poll')['enrollment_ticket'], $pair, 'PC-ENTREGADO');
+    // policy() de la prueba deja una politica falsa ('smoke'): una compilada de verdad, o el pendiente si fallo, prueban que se recompilo.
+    $compiled = (bool) $db->one("SELECT 1 FROM effective_policies WHERE tenant_id=? AND device_id=? AND compiler_version<>'smoke'", [$t, $device]);
+    $pending = (bool) $db->one('SELECT 1 FROM admin_policy_recompiles WHERE tenant_id=?', [$t]);
+    check($compiled || $pending, 'a recovered device gets the policy of its new person at login ' . json_encode([$compiled, $pending]));
+    echo 'PASS engine handover policy (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
+}
