@@ -98,7 +98,9 @@ function enginePeopleTests(Database $db): void
     $x = $list(); $ah = array_map(fn ($p) => [$p['after_hours']['seconds'], $p['after_hours']['marked']], array_column($x['data'], null, 'display_name'));
     check($ah['bl2'] === [3600, true] && $ah['zafra'] === [3599, false] && $ah['juan'] === [null, false] && $ah['bl1'] === [null, false] && $ah['coord2'] === [3900, true] && $x['data'][0]['after_hours']['day'] === $y, 'after hours of yesterday, marked from one hour ' . json_encode($ah));
     foreach (['bl2', 'zafra', 'juan', 'coord2'] as $k) { check(expect(adminRequest($admin, 'GET', '/users/' . Util::id($o[$k]['id']) . "/activity?from=$y&to=$today"), 200, 'activity of yesterday')['totals']['after_hours_active_seconds'] === $ah[$k][0], "same after hours as the person page: $k"); }
-    $f = $list('&after_hours=true'); check($x['counts']['after_hours'] === 2 && array_column($f['data'], 'display_name') === ['bl2', 'coord2'] && $f['counts'] === $x['counts'] && $list('&after_hours=false')['data'] === $x['data'], 'filter after hours keeps the counts');
+    // El uso de hoy se mide hasta este segundo (ActivityCalendar corta lo esperado en la hora actual), asi que cambia entre dos lecturas: aqui no se compara.
+    $sinHoy = fn (array $d): array => array_map(fn (array $p): array => array_diff_key($p, ['today' => 1]), $d);
+    $f = $list('&after_hours=true'); check($x['counts']['after_hours'] === 2 && array_column($f['data'], 'display_name') === ['bl2', 'coord2'] && $f['counts'] === $x['counts'] && $sinHoy($list('&after_hours=false')['data']) === $sinHoy($x['data']), 'filter after hours keeps the counts');
     // Busqueda por persona y por equipo, con comodines literales.
     check(array_column($list('&q=PC-bl1')['data'], 'display_name') === ['bl1'] && array_column($list('&q=BL2')['data'], 'display_name') === ['bl2'], 'search by device and by name');
     check($list('&q=' . rawurlencode('%'))['data'] === [] && $list('&q=' . rawurlencode('_'))['data'] === [] && $list('&q=' . rawurlencode('='))['data'] === [], 'wildcards are literal');
