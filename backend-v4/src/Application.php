@@ -187,6 +187,7 @@ final class Application
                 Ingest::unique($b->entries);
                 return $this->ok(['acks' => array_map(fn ($e) => $i->partial($e, fn () => $i->log($e)), $b->entries), 'received_at' => Util::now()]);
             case '/client/security/report': return $this->ok($i->security($b));
+            case '/client/screenshots': return (new Screenshots($db))->upload($c, $r);
             case '/client/commands/{id}/result': return $this->ok($i->command($r->resourceId, $b));
             case '/client/check-ins': return $this->ok($i->checkIn($b), 201);
             case '/client/sync':

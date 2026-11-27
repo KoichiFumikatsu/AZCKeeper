@@ -2105,6 +2105,117 @@ paths:
             schema:
               $ref: '#/components/schemas/SecurityReport'
       x-max-body-bytes: 32768
+  /client/screenshots:
+    post:
+      tags:
+      - client
+      operationId: uploadScreenshot
+      summary: Subir un pantallazo comprimido
+      description: Un monitor de una captura, JPEG ya reducido por el agente (modo enviar de la regla de pantallazos, 2026-11-27). Los datos van en la consulta, que la firma cubre (@target-uri). La misma captura y monitor con la misma imagen es una repetición (200); con otra imagen, 409. Solo de personas con la función pantallazos.
+      security:
+      - deviceBearer: []
+        deviceSignature: []
+      x-tenant-boundary: Token+clave; dispositivo exacto y membresía activa.
+      x-resources:
+      - Screenshot
+      responses:
+        '201':
+          description: Pantallazo guardado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScreenshotReceipt'
+        '200':
+          description: Repetición de un pantallazo ya guardado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScreenshotReceipt'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      parameters:
+      - $ref: '#/components/parameters/SignatureInput'
+      - $ref: '#/components/parameters/ContentDigest'
+      - $ref: '#/components/parameters/Idempotency'
+      - name: event_id
+        in: query
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: taken_at
+        in: query
+        required: true
+        schema:
+          type: string
+          format: date-time
+      - name: monitor
+        in: query
+        required: true
+        schema:
+          type: integer
+          minimum: 0
+          maximum: 15
+      - name: width
+        in: query
+        required: true
+        schema:
+          type: integer
+          minimum: 640
+          maximum: 1920
+      - name: height
+        in: query
+        required: true
+        schema:
+          type: integer
+          minimum: 120
+          maximum: 4096
+      - name: quality
+        in: query
+        required: true
+        schema:
+          type: integer
+          minimum: 30
+          maximum: 90
+      - name: grayscale
+        in: query
+        required: true
+        schema:
+          type: boolean
+      - name: interval
+        in: query
+        required: true
+        schema:
+          type: integer
+          enum: [10, 15, 30]
+      requestBody:
+        required: true
+        content:
+          image/jpeg:
+            schema:
+              type: string
+              format: binary
+      x-max-body-bytes: 614400
   /client/logs:
     post:
       tags:
@@ -25018,6 +25129,24 @@ components:
           maximum: 10000
       description: 'Targets tipados según kind: dominios, extensiones o identificadores de aplicación/control; nunca
         shell. La semántica de targets se valida por kind. Hosts de gestión no bloqueables; no secretos.'
+    ScreenshotReceipt:
+      type: object
+      additionalProperties: false
+      required: [id, event_id, monitor, expires_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        event_id:
+          type: string
+          format: uuid
+        monitor:
+          type: integer
+          minimum: 0
+          maximum: 15
+        expires_at:
+          type: string
+          format: date-time
     ScreenshotSettings:
       type: object
       additionalProperties: false

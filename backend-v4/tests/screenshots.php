@@ -1,12 +1,13 @@
 <?php
 declare(strict_types=1);
-use Keeper\{Config,Database,Features,PolicyCompiler,Util,Validator};
+use Keeper\{Config,Database,Features,PolicyCompiler,ScreenshotStore,Util,Validator};
 
 // Pantallazos (decisiones de Koichi 2026-11-27). Plan: docs/superpowers/plans/2026-11-27-pantallazos.md
 function screenshotTests(Database $db): void
 {
     screenshotSchemaTests($db);
     screenshotPolicyTests($db);
+    screenshotUploadTests($db);
 }
 
 /** Fila minima de screenshots para probar el esquema. */
@@ -86,4 +87,81 @@ function screenshotPolicyTests(Database $db): void
     check($r[0] === 403 && ($r[1]['detail'] ?? '') === 'feature_not_contracted:pantallazos', 'without the function contracted the rule is refused');
     check(adminRequest($admin, 'POST', '/policies', $body('firm', $a['firm_id'], screenshotSettings(['mode' => 'off'])))[0] === 201, 'turning it off never needs the function');
     echo 'PASS screenshot policy (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
+}
+
+/** JPEG de prueba del tamano pedido (GD). */
+function screenshotJpeg(int $w, int $h, int $quality = 60, int $seed = 1): string
+{
+    $img = imagecreatetruecolor($w, $h);
+    imagefill($img, 0, 0, imagecolorallocate($img, 250, 250, 250));
+    for ($i = 0; $i < 40; $i++) { imagestring($img, 5, 10 + ($i * 37 + $seed * 13) % max(1, $w - 200), 10 + $i * 16 % max(1, $h - 20), 'Linea de prueba ' . $i . ' / ' . $seed, imagecolorallocate($img, 20, 20, 20)); }
+    ob_start(); imagejpeg($img, null, $quality); imagedestroy($img);
+    return (string) ob_get_clean();
+}
+
+/** POST firmado de un equipo con cuerpo crudo (no JSON). Firma como requestHandle: metodo, URL con consulta, tipo, hash, Bearer e idempotencia. */
+function requestBinary(string $path, string $raw, array $identity, string $token, string $type = 'image/jpeg', ?string $idem = null): array
+{
+    $uri = Config::get('ORIGIN') . '/v1' . $path;
+    $headers = ['content-type' => $type, 'content-digest' => 'sha-256=:' . base64_encode(hash('sha256', $raw, true)) . ':', 'authorization' => 'Bearer ' . $token, 'idempotency-key' => $idem ?? Util::uuid()];
+    $fields = ['@method' => 'POST', '@target-uri' => $uri] + $headers;
+    $now = time();
+    $input = '(' . implode(' ', array_map(fn ($v) => '"' . $v . '"', array_keys($fields))) . ');created=' . $now . ';expires=' . ($now + 60) . ';nonce="' . Util::b64(random_bytes(24)) . '";keyid="' . Util::b64(thumb($identity[1])) . '";alg="ecdsa-p256-sha256"';
+    $lines = [];
+    foreach ($fields as $k => $v) { $lines[] = '"' . $k . '": ' . $v; }
+    $lines[] = '"@signature-params": ' . $input;
+    openssl_sign(implode("\n", $lines), $der, $identity[0], OPENSSL_ALGO_SHA256);
+    $headers['signature-input'] = 'sig1=' . $input;
+    $headers['signature'] = 'sig1=:' . base64_encode(rawSignature($der)) . ':';
+    $received = new ArrayObject();
+    $curl = curl_init($uri);
+    curl_setopt_array($curl, [CURLOPT_CUSTOMREQUEST => 'POST', CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 20, CURLOPT_POSTFIELDS => $raw,
+        CURLOPT_HTTPHEADER => array_map(fn ($k, $v) => $k . ': ' . $v, array_keys($headers), $headers),
+        CURLOPT_HEADERFUNCTION => static function ($c, $line) use ($received): int { if (str_contains($line, ':')) { [$k, $v] = explode(':', $line, 2); $received[strtolower(trim($k))] = trim($v); } return strlen($line); }]);
+    return requestResult($curl, $received, curl_exec($curl));
+}
+
+/** Equipo 4.0.31 enrolado de una persona con pantallazos en su plan: [tenant, key, token, device, user]. */
+function screenshotDevice(Database $db): array
+{
+    $a = secondTenant($db); $t = $a['tenant_id'];
+    $key = keypair(); $token = enroll($db, $a, $key); policy($db, $token);
+    $device = Util::bin($token['device_id']);
+    $db->run("UPDATE devices SET agent_version='4.0.31' WHERE tenant_id=? AND id=?", [$t, $device]);
+    $user = $db->one('SELECT user_id FROM devices WHERE tenant_id=? AND id=?', [$t, $device])['user_id'];
+    $db->run('UPDATE users SET plan_tenant_id=?,plan_id=? WHERE tenant_id=? AND id=?', [Util::bin('00000000-0000-4000-8000-000000000001'), screenshotPlan($db), $t, $user]);
+    return [$t, $key, $token, $device, $user, $a];
+}
+
+function screenshotUploadTests(Database $db): void
+{
+    $before = $GLOBALS['checks'];
+    [$t, $key, $token, $device, $user] = screenshotDevice($db);
+    $query = fn (array $o = []) => '?' . http_build_query($o + ['event_id' => Util::uuid(), 'taken_at' => gmdate('Y-m-d\TH:i:s\Z', time() - 60), 'monitor' => 0, 'width' => 1280, 'height' => 720,
+        'quality' => 60, 'grayscale' => 'false', 'interval' => 10]);
+    $up = fn (string $q, string $raw, string $type = 'image/jpeg') => requestBinary('/client/screenshots' . $q, $raw, $key, $token['access_token'], $type);
+    $jpeg = screenshotJpeg(1280, 720); $q = $query();
+    [$s, $j] = $up($q, $jpeg);
+    check($s === 201 && isset($j['id'], $j['expires_at']), 'a screenshot is received ' . $s);
+    $row = $db->one('SELECT * FROM screenshots WHERE tenant_id=? AND id=?', [$t, Util::bin($j['id'])]);
+    check($row['user_id'] === $user && $row['sha256'] === hash('sha256', $jpeg, true) && (int) $row['bytes'] === strlen($jpeg) && (int) $row['interval_minutes'] === 10, 'its row has the person, the size and the interval');
+    check(abs(strtotime($row['expires_at'] . ' UTC') - strtotime($row['taken_at'] . ' UTC') - 10 * 86400) < 2, 'it is kept as many days as the interval has minutes');
+    $file = (new ScreenshotStore())->file($t, Util::bin($j['id']));
+    check(is_file($file) && !str_starts_with((string) file_get_contents($file), "\xFF\xD8"), 'the file on disk is encrypted, not a JPEG');
+    check((new ScreenshotStore())->get($t, Util::bin($j['id'])) === $jpeg, 'and decrypts to the same image');
+    [$s, $j2] = $up($q, $jpeg);
+    check($s === 200 && $j2['id'] === $j['id'], 'the same capture again is a repetition, not a new row');
+    [$s, $j3] = $up($q, screenshotJpeg(1280, 720, 60, 2));
+    check($s === 409, 'the same capture with another image is a conflict ' . $s);
+    $png = (function () { $i = imagecreatetruecolor(1280, 720); ob_start(); imagepng($i); return (string) ob_get_clean(); })();
+    check($up($query(), $png, 'image/png')[0] === 415, 'only JPEG');
+    check($up($query(['width' => 1600]), $jpeg)[0] === 422, 'the declared size must match the image');
+    check($up($query(['interval' => 20]), $jpeg)[0] === 422, 'only 10, 15 or 30 minutes');
+    check($up($query(['taken_at' => gmdate('Y-m-d\TH:i:s\Z', time() + 3600)]), $jpeg)[0] === 422, 'not from the future');
+    check($up($query(), str_repeat('x', 614401))[0] === 413, 'at most 600 KB');
+    $db->run('UPDATE users SET plan_tenant_id=NULL,plan_id=NULL WHERE tenant_id=? AND id=?', [$t, $user]);
+    $db->run('UPDATE tenants SET default_plan_tenant_id=NULL,default_plan_id=NULL WHERE tenant_id=?', [$t]);
+    $r = $up($query(), $jpeg);
+    check($r[0] === 403 && ($r[1]['detail'] ?? '') === 'feature_not_contracted:pantallazos', 'a person without the function cannot send screenshots ' . $r[0]);
+    echo 'PASS screenshot upload (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
 }
