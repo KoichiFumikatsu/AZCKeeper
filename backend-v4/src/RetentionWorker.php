@@ -88,6 +88,29 @@ final class RetentionWorker
         return $total;
     }
 
+    /**
+     * Pantallazos vencidos (decision de Koichi 2026-11-27: se guardan tantos dias como minutos tiene el intervalo) y
+     * mediciones de mas de 30 dias. Siempre, tambien con la retencion apagada, como la ubicacion. Primero el archivo, despues
+     * la fila: una fila sin archivo responde 404, un archivo sin fila no lo borraria nadie.
+     */
+    private function purgeScreenshots(string $tenant, int $batch, float $deadline): int
+    {
+        $store = new ScreenshotStore(); $size = min($batch, 1000); $total = 0;
+        while (microtime(true) < $deadline) {
+            $ids = array_column($this->db->run("SELECT id FROM screenshots WHERE tenant_id=? AND expires_at<UTC_TIMESTAMP(6) ORDER BY expires_at LIMIT $size", [$tenant])->fetchAll(), 'id');
+            if (!$ids) { break; }
+            foreach ($ids as $id) { $store->delete($tenant, $id); }
+            $total += $this->db->run('DELETE FROM screenshots WHERE tenant_id=? AND id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')', [$tenant, ...$ids])->rowCount();
+            if (count($ids) < $size) { break; }
+        }
+        while (microtime(true) < $deadline) {
+            $n = $this->db->run("DELETE FROM screenshot_measures WHERE tenant_id=? AND taken_at<UTC_TIMESTAMP(6)-INTERVAL 30 DAY LIMIT $batch", [$tenant])->rowCount();
+            $total += $n;
+            if ($n < $batch) { break; }
+        }
+        return $total;
+    }
+
     private function tenant(string $tenant, int $batch, float $deadline): array
     {
         $started = microtime(true);
@@ -126,6 +149,7 @@ final class RetentionWorker
             }
             $rows['device_locations'] = (new DeviceLocations($this->db))->purge($tenant,$batch,$deadline);
             $rows['page_usage_daily'] = $this->purgePages($tenant, $raw, $batch, $deadline);
+            $rows['screenshots'] = $this->purgeScreenshots($tenant, $batch, $deadline);
         } catch (\Throwable $e) {
             $complete = false;
             $error = mb_substr(get_class($e) . ($e instanceof \PDOException ? ' ' . ($e->errorInfo[0] ?? $e->getCode()) . '/' . ($e->errorInfo[1] ?? '') : '') . ': ' . CronRun::clean($e->getMessage()), 0, 200);

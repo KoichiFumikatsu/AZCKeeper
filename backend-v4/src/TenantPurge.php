@@ -54,6 +54,8 @@ final class TenantPurge
             $pending = $next;
         }
         if ($pending) { throw new ApiError(409, 'invalid_transition', [], 'purge_blocked:' . implode(',', array_slice($pending, 0, 5))); }
+        // Los archivos de los pantallazos no estan en la base: se borran con la empresa (2026-11-27).
+        (new ScreenshotStore())->deleteTenant($tenant);
         return $rows;
     }
 }

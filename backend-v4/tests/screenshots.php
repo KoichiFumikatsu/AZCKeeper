@@ -1,6 +1,6 @@
 <?php
 declare(strict_types=1);
-use Keeper\{Config,Database,Features,PolicyCompiler,ScreenshotStore,Util,Validator};
+use Keeper\{Config,Database,Features,PolicyCompiler,ScreenshotStore,TenantPurge,Util,Validator};
 
 // Pantallazos (decisiones de Koichi 2026-11-27). Plan: docs/superpowers/plans/2026-11-27-pantallazos.md
 function screenshotTests(Database $db): void
@@ -9,6 +9,7 @@ function screenshotTests(Database $db): void
     screenshotPolicyTests($db);
     screenshotUploadTests($db);
     screenshotMeasureTests($db);
+    screenshotRetentionTests($db);
 }
 
 /** Fila minima de screenshots para probar el esquema. */
@@ -192,4 +193,34 @@ function screenshotMeasureTests(Database $db): void
     $r = expect($sync([$m()]), 200, 'a measure of a person without the function');
     check(array_column($r['screenshot_measure_acks'], 'status') === ['accepted'] && $count() === 4, 'it is acknowledged and dropped (the agent stops resending it)');
     echo 'PASS screenshot measures (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
+}
+
+/** Sube un pantallazo de 1280x720 del equipo y devuelve su id binario. */
+function screenshotUpload(array $key, array $token, int $seed = 1, int $interval = 10): string
+{
+    $q = '?' . http_build_query(['event_id' => Util::uuid(), 'taken_at' => gmdate('Y-m-d\TH:i:s\Z', time() - 60), 'monitor' => 0, 'width' => 1280, 'height' => 720, 'quality' => 60, 'grayscale' => 'false', 'interval' => $interval]);
+    [$s, $j] = requestBinary('/client/screenshots' . $q, screenshotJpeg(1280, 720, 60, $seed), $key, $token['access_token']);
+    check($s === 201, 'screenshot uploaded for the test ' . $s);
+    return Util::bin($j['id']);
+}
+
+function screenshotRetentionTests(Database $db): void
+{
+    $before = $GLOBALS['checks'];
+    [$t, $key, $token, $device, $user] = screenshotDevice($db);
+    $store = new ScreenshotStore();
+    $old = screenshotUpload($key, $token, 1); $new = screenshotUpload($key, $token, 2);
+    $db->run('UPDATE screenshots SET expires_at=UTC_TIMESTAMP(6)-INTERVAL 1 MINUTE WHERE tenant_id=? AND id=?', [$t, $old]);
+    $db->run('INSERT INTO screenshot_measures (tenant_id,id,device_id,user_id,event_id,taken_at,monitor,source_width,source_height,width,quality,grayscale,bytes,encode_ms) VALUES (?,?,?,?,?,UTC_TIMESTAMP(6)-INTERVAL 31 DAY,0,1920,1080,1280,60,0,1000,10),(?,?,?,?,?,UTC_TIMESTAMP(6)-INTERVAL 2 DAY,0,1920,1080,1280,60,0,1000,10)',
+        [$t, Util::bin(Util::uuid()), $device, $user, Util::bin(Util::uuid()), $t, Util::bin(Util::uuid()), $device, $user, Util::bin(Util::uuid())]);
+    [$code, , $err] = retentionCli(['--tenant=' . Util::id($t)]);
+    check($code === 0, 'the nightly cleanup runs ' . $err);
+    check(!is_file($store->file($t, $old)) && !$db->one('SELECT id FROM screenshots WHERE tenant_id=? AND id=?', [$t, $old]), 'an expired screenshot loses its file and its row');
+    check(is_file($store->file($t, $new)) && (bool) $db->one('SELECT id FROM screenshots WHERE tenant_id=? AND id=?', [$t, $new]), 'a valid one stays');
+    check((int) $db->one('SELECT COUNT(*) n FROM screenshot_measures WHERE tenant_id=? AND device_id=?', [$t, $device])['n'] === 1, 'measures older than 30 days are deleted');
+    // Borrar la empresa borra su carpeta de pantallazos.
+    $db->run('UPDATE tenants SET archived_at=UTC_TIMESTAMP(6) WHERE tenant_id=?', [$t]);
+    $db->transaction(fn () => (new TenantPurge($db))->purge($t));
+    check(!is_dir(dirname($store->file($t, $new), 2)), 'deleting the company deletes its screenshot folder');
+    echo 'PASS screenshot retention (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
 }
