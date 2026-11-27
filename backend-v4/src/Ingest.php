@@ -25,13 +25,13 @@ final class Ingest
     {
         $tenant = $this->c['tenant_id']; $device = $this->c['device_id']; $id = Util::bin($m->event_id);
         if ($this->db->one('SELECT id FROM screenshot_measures WHERE tenant_id=? AND device_id=? AND event_id=? LIMIT 1', [$tenant, $device, $id])) { return self::ack($m->event_id, 'duplicate'); }
-        if ($m->width < 640 || $m->width > 1920 || $m->quality < 30 || $m->quality > 90 || $m->monitor > 15) { throw new ApiError(422, 'validation_failed'); }
+        if ($m->width < 640 || $m->width > 1920 || $m->quality < 30 || $m->quality > 90 || $m->monitor > 15 || !in_array($m->interval_minutes, [10, 15, 30], true)) { throw new ApiError(422, 'validation_failed'); }
         $at = strtotime($m->taken_at);
         if ($at === false || $at > time() + 300 || $at < time() - Screenshots::MAX_AGE_DAYS * 86400) { throw new ApiError(422, 'invalid_range'); }
         $user = $this->db->one('SELECT user_id FROM devices WHERE tenant_id=? AND id=?', [$tenant, $device])['user_id'] ?? null;
         if ($user === null || !in_array('pantallazos', PersonPlans::functions($this->db, $tenant, $user), true)) { return self::ack($m->event_id); }
-        $this->db->run('INSERT INTO screenshot_measures (tenant_id,id,device_id,user_id,event_id,taken_at,monitor,source_width,source_height,width,quality,grayscale,bytes,encode_ms) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-            [$tenant, Util::bin(Util::uuid()), $device, $user, $id, Util::sqlTime($m->taken_at), $m->monitor, $m->source_width, $m->source_height, $m->width, $m->quality, (int) $m->grayscale, $m->bytes, $m->encode_ms]);
+        $this->db->run('INSERT INTO screenshot_measures (tenant_id,id,device_id,user_id,event_id,taken_at,monitor,source_width,source_height,width,quality,grayscale,bytes,encode_ms,interval_minutes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+            [$tenant, Util::bin(Util::uuid()), $device, $user, $id, Util::sqlTime($m->taken_at), $m->monitor, $m->source_width, $m->source_height, $m->width, $m->quality, (int) $m->grayscale, $m->bytes, $m->encode_ms, $m->interval_minutes]);
         return self::ack($m->event_id);
     }
     public function partial(object $e, callable $fn, string $field = 'event_id'): array

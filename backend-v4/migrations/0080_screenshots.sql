@@ -44,10 +44,12 @@ CREATE TABLE IF NOT EXISTS screenshot_measures (
   grayscale BOOLEAN NOT NULL,
   bytes INT UNSIGNED NOT NULL,
   encode_ms SMALLINT UNSIGNED NOT NULL,
+  interval_minutes TINYINT UNSIGNED NOT NULL,
   PRIMARY KEY (tenant_id, id),
   UNIQUE KEY screenshot_measures_event (tenant_id, device_id, event_id, monitor, width, quality, grayscale),
   KEY screenshot_measures_taken (tenant_id, taken_at),
   CONSTRAINT screenshot_measures_device_fk FOREIGN KEY (tenant_id, device_id) REFERENCES devices (tenant_id, id),
+  CONSTRAINT screenshot_measures_interval CHECK (interval_minutes IN (10, 15, 30)),
   FOREIGN KEY (tenant_id) REFERENCES tenants (tenant_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 

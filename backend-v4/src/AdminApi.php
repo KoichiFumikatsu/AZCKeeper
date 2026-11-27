@@ -183,6 +183,7 @@ final class AdminApi
             'getDashboardProblems','getUserWindows','getUserTimeline'=>(new PanelActivity($this->db,$this->c,$this->access))->dispatch($op,$id),
             'getUserDaySummary'=>(new DaySummary($this->db,$this->c,$this->access))->read($id),
             'listUserScreenshots','getScreenshot'=>(new Screenshots($this->db))->read($op,$id,$this->c,$this->access,$this->r),
+            'getScreenshotMeasures'=>(new Screenshots($this->db))->measures($this->c),
             'getTenantUnlockPin','setTenantUnlockPin','revealTenantUnlockPin'=>(new UnlockPin($this->db,$this->c,$this->r))->admin($this->access),
             'getTenantWindowsSecurity','setTenantWindowsSecurity'=>(new WindowsSecurity($this->db,$this->c,$this->r))->admin($this->access),
             'listPowerSchedules','getPowerSchedule','createPowerSchedule','patchPowerSchedule','deletePowerSchedule','listPowerScheduleRuns'=>(new PowerSchedules($this->db,$this->c,$this->access,$this->r))->dispatch($op,$id,$b),

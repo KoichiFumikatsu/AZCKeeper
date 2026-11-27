@@ -1,5 +1,5 @@
 {
-  "source_sha256": "7b6b48115702fc6ca106d7df1506dee5663b6cfbb0c731a41da124735425a734",
+  "source_sha256": "6102236b50914819afe961bff425ddafa9c17f5e2e5a548a22b7291ceb74c5a9",
   "paths": {
     "/me": {
       "get": {
@@ -1189,6 +1189,83 @@
           },
           {
             "name": "day",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "x-permission": "pantallazos.ver"
+      }
+    },
+    "/engine/screenshot-measures": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "getScreenshotMeasures",
+        "summary": "Resumen de las mediciones de pantallazos",
+        "description": "Modo medir (2026-11-27), por variante (ancho, calidad, gris, intervalo) en [from, to) de la zona de la empresa, hasta 31 días. stored_per_person_bytes = promedio x imágenes por persona y día x intervalo (se guardan tantos días como minutos tiene el intervalo), igual para 10, 15 o 30 minutos.",
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "x-tenant-boundary": "Plataforma; empresa por X-Tenant-ID.",
+        "x-platform-only": true,
+        "x-resources": [
+          "ScreenshotMeasureSummary"
+        ],
+        "responses": {
+          "200": {
+            "description": "Resumen",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreenshotMeasureSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Tenant"
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
             "in": "query",
             "required": true,
             "schema": {
@@ -43090,7 +43167,8 @@
         "quality",
         "grayscale",
         "bytes",
-        "encode_ms"
+        "encode_ms",
+        "interval_minutes"
       ],
       "properties": {
         "event_id": {
@@ -43138,6 +43216,94 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 65535
+        },
+        "interval_minutes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        }
+      }
+    },
+    "ScreenshotMeasureSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "to",
+        "variants"
+      ],
+      "properties": {
+        "from": {
+          "type": "string",
+          "format": "date"
+        },
+        "to": {
+          "type": "string",
+          "format": "date"
+        },
+        "variants": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "width",
+              "quality",
+              "grayscale",
+              "interval_minutes",
+              "measures",
+              "people",
+              "person_days",
+              "avg_bytes",
+              "p95_bytes",
+              "max_bytes",
+              "avg_encode_ms",
+              "images_per_person_day",
+              "stored_per_person_bytes"
+            ],
+            "properties": {
+              "width": {
+                "type": "integer"
+              },
+              "quality": {
+                "type": "integer"
+              },
+              "grayscale": {
+                "type": "boolean"
+              },
+              "interval_minutes": {
+                "type": "integer"
+              },
+              "measures": {
+                "type": "integer"
+              },
+              "people": {
+                "type": "integer"
+              },
+              "person_days": {
+                "type": "integer"
+              },
+              "avg_bytes": {
+                "type": "integer"
+              },
+              "p95_bytes": {
+                "type": "integer"
+              },
+              "max_bytes": {
+                "type": "integer"
+              },
+              "avg_encode_ms": {
+                "type": "integer"
+              },
+              "images_per_person_day": {
+                "type": "number"
+              },
+              "stored_per_person_bytes": {
+                "type": "integer"
+              }
+            }
+          }
         }
       }
     },

@@ -60,6 +60,29 @@ final class Screenshots
         return ['status' => 200, 'json' => $jpeg, 'headers' => ['Content-Type' => 'image/jpeg', 'Cache-Control' => 'private, max-age=300']];
     }
 
+    /** GET /engine/screenshot-measures: tamanos medidos por variante y espacio guardado por persona (dias = minutos). */
+    public function measures(array $c): array
+    {
+        $tenant = $c['tenant_id']; $from = (string) $_GET['from']; $to = (string) $_GET['to'];
+        $days = (strtotime($to) - strtotime($from)) / 86400;
+        if ($days < 1 || $days > 31) { throw new ApiError(422, 'invalid_range'); }
+        $zone = new \DateTimeZone($this->db->one('SELECT timezone FROM tenants WHERE tenant_id=?', [$tenant])['timezone']);
+        $a = Util::sqlTime((new \DateTimeImmutable($from, $zone))->format('c')); $b = Util::sqlTime((new \DateTimeImmutable($to, $zone))->format('c'));
+        $rows = $this->db->run('SELECT width,quality,grayscale,interval_minutes,COUNT(*) n,COUNT(DISTINCT user_id) people,COUNT(DISTINCT user_id,DATE(taken_at)) person_days,AVG(bytes) avg_bytes,MAX(bytes) max_bytes,AVG(encode_ms) ms
+            FROM screenshot_measures WHERE tenant_id=? AND taken_at>=? AND taken_at<? GROUP BY width,quality,grayscale,interval_minutes ORDER BY width,quality,grayscale,interval_minutes', [$tenant, $a, $b])->fetchAll();
+        $out = [];
+        foreach ($rows as $v) {
+            $n = (int) $v['n'];
+            $p95 = (int) $this->db->one('SELECT bytes FROM screenshot_measures WHERE tenant_id=? AND taken_at>=? AND taken_at<? AND width=? AND quality=? AND grayscale=? AND interval_minutes=? ORDER BY bytes LIMIT 1 OFFSET ' . (int) floor(0.95 * ($n - 1)),
+                [$tenant, $a, $b, $v['width'], $v['quality'], $v['grayscale'], $v['interval_minutes']])['bytes'];
+            $perDay = round($n / max(1, (int) $v['person_days']), 2); $avg = (int) round((float) $v['avg_bytes']);
+            $out[] = ['width' => (int) $v['width'], 'quality' => (int) $v['quality'], 'grayscale' => (bool) $v['grayscale'], 'interval_minutes' => (int) $v['interval_minutes'], 'measures' => $n,
+                'people' => (int) $v['people'], 'person_days' => (int) $v['person_days'], 'avg_bytes' => $avg, 'p95_bytes' => $p95, 'max_bytes' => (int) $v['max_bytes'], 'avg_encode_ms' => (int) round((float) $v['ms']),
+                'images_per_person_day' => $perDay, 'stored_per_person_bytes' => (int) round($avg * $perDay * (int) $v['interval_minutes'])];
+        }
+        return AdminApi::response(['from' => $from, 'to' => $to, 'variants' => $out], 200, ['Cache-Control' => 'no-store']);
+    }
+
     private function receipt(string $id, string $event, int $monitor, string $expires, int $status): array
     {
         return AdminApi::response(['id' => Util::id($id), 'event_id' => Util::id($event), 'monitor' => $monitor, 'expires_at' => Util::time($expires)], $status, ['Cache-Control' => 'no-store']);
