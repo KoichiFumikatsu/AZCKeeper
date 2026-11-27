@@ -1,6 +1,6 @@
 <?php
 declare(strict_types=1);
-use Keeper\{Config,Database,Features,PolicyCompiler,ScreenshotStore,TenantPurge,Util,Validator};
+use Keeper\{AccessScope,Config,Database,Features,PolicyCompiler,PortalKeys,ScreenshotStore,TenantPurge,Util,Validator};
 
 // Pantallazos (decisiones de Koichi 2026-11-27). Plan: docs/superpowers/plans/2026-11-27-pantallazos.md
 function screenshotTests(Database $db): void
@@ -10,6 +10,7 @@ function screenshotTests(Database $db): void
     screenshotUploadTests($db);
     screenshotMeasureTests($db);
     screenshotRetentionTests($db);
+    screenshotReadTests($db);
 }
 
 /** Fila minima de screenshots para probar el esquema. */
@@ -223,4 +224,51 @@ function screenshotRetentionTests(Database $db): void
     $db->transaction(fn () => (new TenantPurge($db))->purge($t));
     check(!is_dir(dirname($store->file($t, $new), 2)), 'deleting the company deletes its screenshot folder');
     echo 'PASS screenshot retention (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
+}
+
+function screenshotReadTests(Database $db): void
+{
+    $before = $GLOBALS['checks'];
+    $o = accessOrg($db); $t = $o['tenant']; $store = new ScreenshotStore();
+    // Pantallazo guardado directo (las personas de accessOrg no tienen equipo enrolado): fila + archivo cifrado.
+    $shot = function (string $k, string $day, string $taken) use ($db, $o, $t, $store): string {
+        $device = $db->one('SELECT id FROM devices WHERE tenant_id=? AND user_id=?', [$t, $o[$k]['id']])['id'];
+        $jpeg = screenshotJpeg(1280, 720, 60, crc32($k . $day));
+        $row = screenshotRow($db, $t, $device, ['user_id' => $o[$k]['id'], 'day' => $day, 'taken_at' => $taken, 'bytes' => strlen($jpeg), 'sha256' => hash('sha256', $jpeg, true), 'expires_at' => '2099-01-01 00:00:00']);
+        $store->put($t, $row['id'], $jpeg);
+        return $row['id'];
+    };
+    $juan = $shot('juan', '2026-09-10', '2026-09-10 15:00:00'); $early = $shot('juan', '2026-08-30', '2026-08-30 15:00:00');
+    $ag = $shot('ag808', '2026-09-10', '2026-09-10 15:10:00'); $zafra = $shot('zafra', '2026-09-10', '2026-09-10 15:05:00');
+    portalKeyMoveToNewFirm($db, $o, ['zafra'], 'Firma B', '2026-09-02 12:00:00');
+    $id = fn (string $k): string => Util::id($o[$k]['id']);
+    // Motor (plataforma)
+    $platform = adminFixture($db, [], [], true); $platform['tenant'] = $t;
+    $list = expect(adminRequest($platform, 'GET', '/users/' . $id('juan') . '/screenshots?day=2026-09-10'), 200, 'platform list');
+    check(count($list['data']) === 1 && $list['data'][0]['id'] === Util::id($juan) && $list['data'][0]['width'] === 1280, 'the day list has the screenshot');
+    [$s, , $h, $raw] = adminRequest($platform, 'GET', '/screenshots/' . Util::id($juan) . '?day=2026-09-10');
+    check($s === 200 && ($h['content-type'] ?? '') === 'image/jpeg' && $raw === $store->get($t, $juan), 'the image comes back decrypted ' . $s);
+    check((bool) $db->one("SELECT id FROM audit_log WHERE tenant_id=? AND action='screenshot.viewed' AND resource_id=?", [$t, $juan]), 'opening it leaves an audit row');
+    check(adminRequest($platform, 'GET', '/screenshots/' . Util::id($juan) . '?day=2026-09-11')[0] === 404, 'with another day it is not found');
+    $db->run('UPDATE screenshots SET expires_at=UTC_TIMESTAMP(6)-INTERVAL 1 MINUTE WHERE tenant_id=? AND id=?', [$t, $early]);
+    check(adminRequest($platform, 'GET', '/screenshots/' . Util::id($early) . '?day=2026-08-30')[0] === 404, 'an expired screenshot is not served even before the cleanup');
+    $db->run("UPDATE screenshots SET expires_at='2099-01-01 00:00:00' WHERE tenant_id=? AND id=?", [$t, $early]);
+    accessResetPreloginQuota();
+    $plain = accessAccount($db, $o, 'coord2', ['usuarios.ver'], AccessScope::all());
+    check(adminRequest($plain, 'GET', '/users/' . $id('juan') . '/screenshots?day=2026-09-10')[0] === 403, 'without the permission there is no list');
+    // Llave del Portal
+    $key = (new PortalKeys($db))->create($t, 'Pantallazos');
+    $firmA = 'firm=' . Util::id($o['base']['firm_id']);
+    $get = fn (string $path, string $subject): array => portalKeyRequest($key, 'GET', $path, null, $subject);
+    check($get('/users/' . $id('juan') . '/screenshots?day=2026-09-10', $firmA)[0] === 200, 'the firm lists its person');
+    [$s, , $h] = $get('/screenshots/' . Util::id($juan) . '?day=2026-09-10', $firmA);
+    check($s === 200 && ($h['content-type'] ?? '') === 'image/jpeg', 'the firm opens its person screenshot');
+    check(($get('/screenshots/' . Util::id($zafra) . '?day=2026-09-10', $firmA)[1]['detail'] ?? null) === 'subject_scope', 'not the screenshot of someone of another firm');
+    check(($get('/screenshots/' . Util::id($early) . '?day=2026-08-30', $firmA)[1]['detail'] ?? null) === 'before_firm_entry', 'not from before the person joined the firm');
+    $boss = 'boss=' . $id('coord2');
+    check($get('/screenshots/' . Util::id($ag) . '?day=2026-09-10', $boss)[0] === 200 && ($get('/screenshots/' . Util::id($juan) . '?day=2026-09-10', $boss)[1]['detail'] ?? null) === 'subject_scope', 'the boss sees his team, not others');
+    check(($get('/users/' . $id('juan') . '/screenshots?day=2026-09-10', 'person=' . $id('juan'))[1]['detail'] ?? null) === 'subject_route', 'a person never gets her screenshots');
+    $logged = $db->one("SELECT subject_kind FROM portal_requests WHERE tenant_id=? AND key_id=? AND operation='getScreenshot' AND outcome='delivered' AND target_user_id=? LIMIT 1", [$t, Util::bin($key['id']), $o['juan']['id']]);
+    check(($logged['subject_kind'] ?? null) === 'firm', 'the Portal request log names the person of the screenshot');
+    echo 'PASS screenshot reads (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
 }

@@ -42,6 +42,24 @@ final class Screenshots
         return $this->receipt($id, $event, $monitor, $expires, 201);
     }
 
+    /** GET /users/{id}/screenshots y GET /screenshots/{id}: con el permiso, la funcion y el alcance del que pide. */
+    public function read(string $op, ?string $id, array $c, AdminAccess $access, Request $r): array
+    {
+        $tenant = $c['tenant_id']; $day = (string) $_GET['day'];
+        if ($op === 'listUserScreenshots') {
+            $u = $access->user($id);
+            $rows = $this->db->run('SELECT id,taken_at,monitor,width,height,bytes FROM screenshots WHERE tenant_id=? AND user_id=? AND day=? AND expires_at>UTC_TIMESTAMP(6) ORDER BY taken_at,monitor LIMIT 500', [$tenant, $u['id'], $day])->fetchAll();
+            return AdminApi::response(['user_id' => Util::id($u['id']), 'day' => $day, 'data' => array_map(static fn (array $s): array => ['id' => Util::id($s['id']), 'taken_at' => Util::time($s['taken_at']),
+                'monitor' => (int) $s['monitor'], 'width' => (int) $s['width'], 'height' => (int) $s['height'], 'bytes' => (int) $s['bytes']], $rows)], 200, ['Cache-Control' => 'no-store']);
+        }
+        $s = $this->db->one('SELECT id,user_id,day FROM screenshots WHERE tenant_id=? AND id=? AND expires_at>UTC_TIMESTAMP(6)', [$tenant, $id]);
+        if (!$s || $s['user_id'] === null || $s['day'] !== $day) { throw new ApiError(404, 'resource_not_found'); }
+        $access->user($s['user_id']);
+        $jpeg = (new ScreenshotStore())->get($tenant, $s['id']);
+        (new Audit($this->db))->record($c, $r, 'screenshot.viewed', 'screenshot', $s['id'], ['user_id', 'day']);
+        return ['status' => 200, 'json' => $jpeg, 'headers' => ['Content-Type' => 'image/jpeg', 'Cache-Control' => 'private, max-age=300']];
+    }
+
     private function receipt(string $id, string $event, int $monitor, string $expires, int $status): array
     {
         return AdminApi::response(['id' => Util::id($id), 'event_id' => Util::id($event), 'monitor' => $monitor, 'expires_at' => Util::time($expires)], $status, ['Cache-Control' => 'no-store']);

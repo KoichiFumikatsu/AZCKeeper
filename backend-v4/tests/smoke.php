@@ -139,7 +139,7 @@ function requestResult(\CurlHandle $curl, ArrayObject $received, string|false|nu
     if ($response === false || $response === null) { throw new RuntimeException('HTTP connection failed'); }
     $received = $received->getArrayCopy();
     $status = curl_getinfo($curl, CURLINFO_RESPONSE_CODE); curl_close($curl);
-    $json = $response === '' || ($received['content-type'] ?? '') === 'application/zip' ? null : json_decode($response, true, 64, JSON_THROW_ON_ERROR);
+    $json = $response === '' || in_array($received['content-type'] ?? '', ['application/zip', 'image/jpeg'], true) ? null : json_decode($response, true, 64, JSON_THROW_ON_ERROR);
     if ($status >= 400) { (new Validator())->named('Problem', json_decode($response)); }
     return [$status, $json, $received, $response];
 }

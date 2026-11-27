@@ -18,7 +18,7 @@ final class PortalSubject
     private const SHARED = ['getAdminDashboard', 'getDashboardProblems', 'listUsers', 'getUser', 'getUserActivity', 'getUserWindows', 'getUserTimeline', 'getUserDaySummary',
         'getUserEffectivePlan', 'listUserEffectivePlans', 'getPeopleReport', 'getPresenceReport', 'getProductivity', 'getAppsReport',
         'listHolidayCalendars', 'listAbsences', 'listTenantDevices', 'getDevice', 'getTenantProtection', 'listSchedules',
-        'getDoorDaily', 'listDoorPasses', 'listInstallCoverage', 'getDeviceSecurity'];
+        'getDoorDaily', 'listDoorPasses', 'listInstallCoverage', 'getDeviceSecurity', 'listUserScreenshots', 'getScreenshot'];
     public const OPERATIONS = [
         'firm' => self::SHARED,
         'boss' => self::SHARED,
@@ -29,8 +29,8 @@ final class PortalSubject
     ];
     /** x-permission de esas operaciones (la prueba lo compara con el contrato) + titulos de ventanas para firma y jefe (confirmado 2026-11-26). */
     public const PERMISSIONS = [
-        'firm' => ['reportes.ver', 'usuarios.ver', 'festivos.ver', 'presencia.ver', 'equipos.ver', 'horarios.ver', 'organizacion.ver', 'cobertura.ver', 'actividad.titulos_ver'],
-        'boss' => ['reportes.ver', 'usuarios.ver', 'festivos.ver', 'presencia.ver', 'equipos.ver', 'horarios.ver', 'organizacion.ver', 'cobertura.ver', 'actividad.titulos_ver'],
+        'firm' => ['reportes.ver', 'usuarios.ver', 'festivos.ver', 'presencia.ver', 'equipos.ver', 'horarios.ver', 'organizacion.ver', 'cobertura.ver', 'pantallazos.ver', 'actividad.titulos_ver'],
+        'boss' => ['reportes.ver', 'usuarios.ver', 'festivos.ver', 'presencia.ver', 'equipos.ver', 'horarios.ver', 'organizacion.ver', 'cobertura.ver', 'pantallazos.ver', 'actividad.titulos_ver'],
         'person' => ['usuarios.ver', 'reportes.ver', 'festivos.ver', 'presencia.ver', 'usuarios.editar', 'equipos.ver', 'horarios.ver', 'organizacion.ver'],
     ];
     /** Sin from devolverian toda la historia, tambien la de antes de entrar a la firma. */
@@ -84,6 +84,7 @@ final class PortalSubject
     public static function target(Database $db, string $tenant, Request $r): ?string
     {
         if ($r->resourceId !== null && str_starts_with($r->route, '/users/{id}')) { return Util::bin($r->resourceId); }
+        if ($r->resourceId !== null && str_starts_with($r->route, '/screenshots/{id}')) { return $db->one('SELECT user_id FROM screenshots WHERE tenant_id=? AND id=?', [$tenant, Util::bin($r->resourceId)])['user_id'] ?? null; }
         if ($r->resourceId !== null && str_starts_with($r->route, '/devices/{id}')) { return $db->one('SELECT user_id FROM devices WHERE tenant_id=? AND id=?', [$tenant, Util::bin($r->resourceId)])['user_id'] ?? null; }
         if (is_object($r->body) && isset($r->body->user_id) && is_string($r->body->user_id)) { return Util::bin($r->body->user_id); }
         return isset($_GET['user_id']) && is_string($_GET['user_id']) ? Util::bin($_GET['user_id']) : null;
@@ -96,7 +97,7 @@ final class PortalSubject
         if (!in_array($op, self::OPERATIONS[$this->kind], true)) { throw new ApiError(403, 'permission_denied', [], 'subject_route'); }
         if ($this->kind === 'firm' && in_array($op, self::FIRM_NEEDS_DATE, true) && !isset($_GET['from'])) { throw new ApiError(403, 'permission_denied', [], 'date_required'); }
         if ($op === 'createAbsence' && $target !== $this->id) { throw new ApiError(403, 'permission_denied', [], 'portal_self_only'); }
-        $single = $r->resourceId !== null && (str_starts_with($r->route, '/users/{id}') || str_starts_with($r->route, '/devices/{id}'));
+        $single = $r->resourceId !== null && (str_starts_with($r->route, '/users/{id}') || str_starts_with($r->route, '/devices/{id}') || str_starts_with($r->route, '/screenshots/{id}'));
         if (($single || $target !== null) && !in_array($target, $this->people, true)) {
             $inFirm = $this->kind === 'firm' && $target !== null && $db->one('SELECT id FROM users WHERE tenant_id=? AND id=? AND firm_id=?', [$this->tenant, $target, $this->id]);
             throw new ApiError(403, 'permission_denied', [], $inFirm ? 'before_firm_entry' : 'subject_scope');

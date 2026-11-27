@@ -1,5 +1,5 @@
 {
-  "source_sha256": "c9542abf2d8cc4acd3811f0ffa9ce1af833962bec13c673c5641451fd5b7d0fc",
+  "source_sha256": "7b6b48115702fc6ca106d7df1506dee5663b6cfbb0c731a41da124735425a734",
   "paths": {
     "/me": {
       "get": {
@@ -1045,6 +1045,159 @@
           }
         ],
         "x-permission": "reportes.ver"
+      }
+    },
+    "/users/{id}/screenshots": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "listUserScreenshots",
+        "summary": "Pantallazos de una persona en un día",
+        "description": "Pantallazos vigentes de la persona en ese día local (2026-11-27). Función pantallazos, permiso pantallazos.ver y el alcance de siempre. Por la llave del Portal, solo firma y jefe; la firma solo desde que la persona entró a ella.",
+        "security": [
+          {
+            "portalBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ],
+        "x-tenant-boundary": "Tenant validado contra sesión y alcance de rol.",
+        "x-resources": [
+          "ScreenshotDay"
+        ],
+        "responses": {
+          "200": {
+            "description": "Pantallazos del día",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreenshotDay"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Tenant"
+          },
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "name": "day",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "x-permission": "pantallazos.ver"
+      }
+    },
+    "/screenshots/{id}": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "getScreenshot",
+        "summary": "Un pantallazo",
+        "description": "La imagen descifrada (image/jpeg). day es obligatorio y debe ser el del pantallazo (así aplica el corte de la firma). Cada apertura queda en la auditoría (screenshot.viewed). Vencido = 404 aunque la limpieza no haya pasado.",
+        "security": [
+          {
+            "portalBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ],
+        "x-tenant-boundary": "Tenant validado contra sesión y alcance de rol.",
+        "x-resources": [
+          "Screenshot"
+        ],
+        "responses": {
+          "200": {
+            "description": "Imagen",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Tenant"
+          },
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "name": "day",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "x-permission": "pantallazos.ver"
       }
     },
     "/users/{id}/day-summary": {
@@ -42856,6 +43009,70 @@
               "type": "null"
             }
           ]
+        }
+      }
+    },
+    "ScreenshotDay": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "user_id",
+        "day",
+        "data"
+      ],
+      "properties": {
+        "user_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "day": {
+          "type": "string",
+          "format": "date"
+        },
+        "data": {
+          "type": "array",
+          "maxItems": 500,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "taken_at",
+              "monitor",
+              "width",
+              "height",
+              "bytes"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "taken_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "monitor": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 15
+              },
+              "width": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4096
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4096
+              },
+              "bytes": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
         }
       }
     },
