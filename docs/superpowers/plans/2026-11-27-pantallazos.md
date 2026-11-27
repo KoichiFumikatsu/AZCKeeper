@@ -283,8 +283,9 @@ Comportamiento en `TickAsync` (la sesión hace un tick por pedido del servicio):
   - `tests/export-contract.py`: `screenshots` agregado a las rutas que se exportan (sin eso `/screenshots/{id}` no llegaba al contrato).
   - YAML: `off` va entre comillas; sin ellas el lector lo convierte en «falso».
   - La pantalla del motor de la Task 7 queda para antes de prender la medición: la ruta `GET /engine/screenshot-measures` ya existe y está probada; sin agente 4.0.31 no hay datos que mostrar.
-  - La función `pantallazos` no está en el plan «Completo» ni encendida para ningún cliente: la enciende Koichi.
-
+  - La función `pantallazos` está en el plan «Completo» (una prueba exige que tenga todas las funciones de persona, `tests/plans.php:16`), pero no está encendida para ningún cliente: sin `tenant_features` nadie se captura. La enciende Koichi.
+  - Catálogo: grupo «Monitoreo y productividad», después de «Clasificación»; 24 funciones. Auditoría del panel (`k3.js`): «El equipo subió un pantallazo» y «Abrió un pantallazo».
+  - Suite completa: 9.726 → 9.862 comprobaciones, en verde (commits hasta `f9a3094`).
 ## Self-review
 
 - Decisiones 2026-11-27: comprimir (Tasks 9, Parte 0), frecuencia 10/15/30 (Task 2), días = minutos (Tasks 3 y 5), sin cambio de pestaña (Task 9 solo por intervalo), sin IA (no aparece), leer la pantalla (Parte 0 decide ancho; límites hasta 1920), tres modos (Tasks 2, 9, 11), ancho/calidad/formato en la regla (Task 2; formato solo JPEG, explicado arriba).
