@@ -6,6 +6,11 @@ using IScreenSource = session::Keeper.Session.Modules.Screenshots.IScreenSource;
 using ScreenFrame = session::Keeper.Session.Modules.Screenshots.ScreenFrame;
 using SessionBuffer = session::Keeper.Session.Ipc.SessionBuffer;
 using Keeper.Agent.Modules.Security;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Keeper.Agent.Storage;
+using Keeper.Agent.Transport;
 using Keeper.Shared.Contracts;
 using Keeper.Shared.Protocol;
 using Keeper.Agent.Hosting;
@@ -260,5 +265,103 @@ public sealed class ScreenshotTests
         Assert.Equal([measure.EventId], ((MemoryEvents)context.Outbox).ScreenshotMeasures.Select(m => m.EventId));
         Assert.Contains(shot.ShotId, platform.Connection.Requests[^1].Acknowledged);
         Assert.Contains(measure.EventId, platform.Connection.Requests[^1].Acknowledged);
+    }
+
+    [Fact]
+    public async Task TheSpoolKeepsImagesEncryptedOldestFirstAndWithinItsQuota()
+    {
+        using var directory = new TestDirectory();
+        var logs = new List<string>();
+        static byte[] Protect(byte[] plain) => ProtectedData.Protect(plain, null, DataProtectionScope.CurrentUser);
+        static byte[] Unprotect(byte[] data) => ProtectedData.Unprotect(data, null, DataProtectionScope.CurrentUser);
+        // Cada imagen de 100 KB ocupa ~134 KB en disco (base64 + cifrado): caben dos en 350 KB, no tres.
+        using var spool = new ScreenshotSpool(directory.File("shots"), maxBytes: 350_000, protect: Protect, unprotect: Unprotect, log: logs.Add);
+        var first = Shot(100_000) with { TakenAt = DateTimeOffset.Parse("2026-11-27T15:00:00Z") };
+        var second = Shot(100_000) with { TakenAt = DateTimeOffset.Parse("2026-11-27T15:10:00Z") };
+        await spool.AddAsync(second, default); await spool.AddAsync(first, default);
+        Assert.Equal(first.ShotId, (await spool.PeekAsync(default))!.ShotId);
+        Assert.Equal(first.Jpeg, (await spool.PeekAsync(default))!.Jpeg);
+        foreach (var file in Directory.GetFiles(directory.File("shots")))
+        {
+            var bytes = await File.ReadAllBytesAsync(file);
+            Assert.False(bytes.AsSpan().IndexOf(first.Jpeg.AsSpan(0, 64)) >= 0 || bytes.AsSpan().IndexOf(second.Jpeg.AsSpan(0, 64)) >= 0);
+        }
+        var third = Shot(100_000) with { TakenAt = DateTimeOffset.Parse("2026-11-27T15:20:00Z") };
+        await spool.AddAsync(third, default);
+        Assert.Equal(2, spool.Count);
+        Assert.Contains("screenshot_dropped_quota", logs);
+        Assert.Equal(second.ShotId, (await spool.PeekAsync(default))!.ShotId);
+        await spool.RemoveAsync(second.ShotId, default);
+        Assert.Equal(third.ShotId, (await spool.PeekAsync(default))!.ShotId);
+    }
+
+    [Fact]
+    public async Task TheOutboxSendsMeasuresInTheSyncUntilAcknowledged()
+    {
+        using var directory = new TestDirectory();
+        using var outbox = new DurableOutbox(directory.File("outbox.json"));
+        var measure = Measure();
+        await outbox.EnqueueAsync(measure, default);
+        var batch = await outbox.PrepareAsync(1, default);
+        var sent = JsonSerializer.Deserialize<SyncRequest>(batch.Body, ProtocolJson.Options)!;
+        Assert.Equal([measure.EventId], sent.ScreenshotMeasures!.Select(m => m.EventId));
+        await outbox.CompleteAsync([new Ack { EventId = measure.EventId, Status = AckStatus.Accepted, Retryable = false }], default);
+        var next = JsonSerializer.Deserialize<SyncRequest>((await outbox.PrepareAsync(1, default)).Body, ProtocolJson.Options)!;
+        Assert.Null(next.ScreenshotMeasures);
+    }
+
+    private sealed class StubHandler(Func<HttpRequestMessage, Task<HttpResponseMessage>> respond) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => respond(request);
+    }
+    private static HttpResponseMessage Json<T>(T value, HttpStatusCode status = HttpStatusCode.OK) => new(status)
+    {
+        Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(value, ProtocolJson.Options))
+    };
+
+    [Theory]
+    [InlineData(HttpStatusCode.Created, 0, "")]
+    [InlineData(HttpStatusCode.UnprocessableEntity, 0, "screenshot_rejected")]
+    [InlineData(HttpStatusCode.ServiceUnavailable, 1, "screenshot_upload_deferred")]
+    public async Task OneImageIsUploadedAfterEachSync(HttpStatusCode status, int left, string logged)
+    {
+        using var directory = new TestDirectory();
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var outbox = new DurableOutbox(directory.File("outbox.json"));
+        var clock = new TestClock();
+        await using var host = new ModuleHost([], Samples.Context(clock));
+        var policy = new PolicyCoordinator(new MemoryPolicyStore(), host, Samples.Device);
+        using var spool = new ScreenshotSpool(directory.File("shots"), protect: b => b.ToArray(), unprotect: b => b.ToArray());
+        var shot = Shot(); await spool.AddAsync(shot, default); await spool.AddAsync(Shot() with { TakenAt = shot.TakenAt.AddMinutes(10) }, default);
+        HttpRequestMessage? upload = null; byte[]? uploaded = null;
+        using var handler = new StubHandler(async request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path.EndsWith("challenges", StringComparison.Ordinal)) return Json(new Challenge { Nonce = "server-challenge", ExpiresAt = clock.GetUtcNow().AddMinutes(1) });
+            if (path.EndsWith("login", StringComparison.Ordinal))
+                return Json(new DeviceToken { DeviceId = Samples.Device, TenantId = Samples.Tenant, AccessToken = "test-token", TokenType = "Bearer", ExpiresIn = 3600 });
+            if (path.EndsWith("client/sync", StringComparison.Ordinal))
+                return Json(new SyncResponse { ProtocolVersion = 1, ServerTime = clock.GetUtcNow(), NextSyncAfterSeconds = 120, PolicyVersion = 1, Policy = Samples.Policy(),
+                    Release = null, Commands = [], EpisodeAcks = [], LogAcks = [], CommandAcks = [], SecurityAck = null, ActivityAck = null });
+            Assert.EndsWith("client/screenshots", path);
+            upload = request; uploaded = await request.Content!.ReadAsByteArrayAsync();
+            if (status == HttpStatusCode.Created)
+                return new HttpResponseMessage(status) { Content = new StringContent($$"""{"id":"{{Guid.NewGuid()}}","event_id":"{{shot.EventId}}","monitor":0,"expires_at":"2026-12-07T15:10:00Z"}""") };
+            return new HttpResponseMessage(status) { Content = new StringContent("""{"type":"about:blank","title":"x","status":422,"code":"validation_failed","request_id":"00000000-0000-4000-8000-000000000000"}""") };
+        });
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("https://keeper.test/v1/") };
+        using var signer = new HttpMessageSigner(key);
+        var logs = new List<string>();
+        var client = new SyncClient(http, signer, Samples.Device, outbox, policy, clock) { Screenshots = spool, Log = logs.Add };
+        Assert.Equal(120, await client.ExecuteAsync(default));
+        Assert.NotNull(upload);
+        Assert.Equal("image/jpeg", upload!.Content!.Headers.ContentType!.MediaType);
+        Assert.Equal(shot.Jpeg, uploaded);
+        Assert.Contains($"event_id={shot.EventId}", upload.RequestUri!.Query);
+        Assert.Contains("interval=10", upload.RequestUri.Query);
+        Assert.Equal(shot.ShotId.ToString(), upload.Headers.GetValues("Idempotency-Key").Single());
+        Assert.True(upload.Headers.Contains("Signature"));
+        Assert.Equal(1 + left, spool.Count);
+        if (logged != "") Assert.Contains(logs, l => l.StartsWith(logged, StringComparison.Ordinal));
     }
 }

@@ -77,6 +77,8 @@ public sealed class SyncClient(HttpClient http, HttpMessageSigner signer, Guid d
     public Func<SyncResponse, Guid, CancellationToken, Task>? OnResponse { get; init; }
     public Action<string>? Log { get; init; }
     public HardeningPasswordModule? HardeningPassword { get; init; }
+    /// <summary>Pantallazos del modo enviar (2026-11-27): una imagen por sincronizacion, despues de la sync.</summary>
+    public ScreenshotSpool? Screenshots { get; init; }
     // La clave de azcadmin cambia rara vez: se pide en el primer sync del proceso y luego cada 6 h (una rotacion
     // llega en ese plazo o al reiniciar el servicio). Sin clave cargada (409) se reintenta cada 15 min para que
     // IT pueda cargarla y correr --harden sin esperar. Un error reintenta en el siguiente sync.
@@ -134,7 +136,7 @@ public sealed class SyncClient(HttpClient http, HttpMessageSigner signer, Guid d
             throw new InvalidDataException("invalid_sync_response");
         // server_time llega en un 2xx a una peticion firmada: confirma el desfase de las firmas.
         signer.Clock?.Observe(response.ServerTime, confirmed: true);
-        await outbox.CompleteAsync(response.EpisodeAcks.Concat(response.LogAcks).Concat(response.CommandAcks).Concat(response.LocationAcks ?? [])
+        await outbox.CompleteAsync(response.EpisodeAcks.Concat(response.LogAcks).Concat(response.CommandAcks).Concat(response.LocationAcks ?? []).Concat(response.ScreenshotMeasureAcks ?? [])
             // El servidor confirma los resultados del apagado programado solo con el event_id (tambien los de una programacion borrada).
             .Concat((response.PowerScheduleAcks ?? []).Select(id => new Ack { EventId = id, Status = AckStatus.Accepted, Retryable = false }))
             .Concat(response.SecurityAck is null ? [] : new[] { response.SecurityAck })
@@ -154,6 +156,7 @@ public sealed class SyncClient(HttpClient http, HttpMessageSigner signer, Guid d
             throw new InvalidDataException("policy_device_mismatch");
         await policy.ApplyAsync(response.PolicyVersion, effective, ct, allowTenantChange: tenantChanged);
         if (OnResponse is not null) await OnResponse(response, _token!.Token.TenantId, ct);
+        if (Screenshots is not null) await UploadScreenshotAsync(ct);
         if (HardeningPassword is not null && (_nextHardeningAt is null || clock.GetUtcNow() >= _nextHardeningAt))
         {
             var configured = await GetHardeningAsync(ct);
@@ -218,6 +221,47 @@ public sealed class SyncClient(HttpClient http, HttpMessageSigner signer, Guid d
         if (idempotencyKey is not null) request.Headers.Add("Idempotency-Key", idempotencyKey.Value.ToString());
         if (authenticated || nonce is not null) signer.Sign(request, body, clock.GetUtcNow(), nonce ?? HttpMessageSigner.CreateNonce());
         return await SendAsync<T>(request, 256 * 1024, ct) ?? throw new InvalidDataException("empty_response");
+    }
+
+    // Respuesta de POST /client/screenshots (ScreenshotReceipt del contrato).
+    private sealed record ScreenshotReceipt(
+        [property: System.Text.Json.Serialization.JsonPropertyName("id")] Guid Id,
+        [property: System.Text.Json.Serialization.JsonPropertyName("event_id")] Guid EventId,
+        [property: System.Text.Json.Serialization.JsonPropertyName("monitor")] long Monitor,
+        [property: System.Text.Json.Serialization.JsonPropertyName("expires_at")] DateTimeOffset ExpiresAt);
+
+    /// <summary>
+    /// Un pantallazo de la cola por sincronizacion: el limite del equipo es 2 pedidos por minuto, rafaga 5, para todas sus
+    /// rutas. Los datos van en la consulta (la firma cubre @target-uri). Confirmado (200/201) o rechazado para siempre
+    /// (403, 409, 413, 415, 422): se borra. Cualquier otro error deja la imagen para la siguiente vuelta sin tumbar la sync.
+    /// </summary>
+    private async Task UploadScreenshotAsync(CancellationToken ct)
+    {
+        if (await Screenshots!.PeekAsync(ct) is not { } shot) return;
+        var at = shot.TakenAt.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture);
+        var query = $"client/screenshots?event_id={shot.EventId}&taken_at={Uri.EscapeDataString(at)}&monitor={shot.Monitor}&width={shot.Width}&height={shot.Height}" +
+            $"&quality={shot.Quality}&grayscale={(shot.Grayscale ? "true" : "false")}&interval={shot.IntervalMinutes}";
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(http.BaseAddress!, query));
+        request.Content = new ByteArrayContent(shot.Jpeg);
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue("image/jpeg");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _token!.Token.AccessToken);
+        request.Headers.Add("Idempotency-Key", shot.ShotId.ToString());
+        signer.Sign(request, shot.Jpeg, clock.GetUtcNow(), HttpMessageSigner.CreateNonce());
+        try
+        {
+            await SendAsync<ScreenshotReceipt>(request, 4096, ct);
+            await Screenshots.RemoveAsync(shot.ShotId, ct);
+        }
+        catch (TransportException ex) when (ex.Status is HttpStatusCode.Forbidden or HttpStatusCode.Conflict or HttpStatusCode.RequestEntityTooLarge
+            or HttpStatusCode.UnsupportedMediaType or HttpStatusCode.UnprocessableEntity)
+        {
+            await Screenshots.RemoveAsync(shot.ShotId, ct);
+            Log?.Invoke($"screenshot_rejected: {(int)ex.Status} {ex.Problem?.Code}");
+        }
+        catch (Exception ex) when (ex is TransportException or HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
+        {
+            Log?.Invoke($"screenshot_upload_deferred: {ex.GetType().Name}");
+        }
     }
 
     private async Task<EffectivePolicy?> GetPolicyAsync(CancellationToken ct)

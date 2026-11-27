@@ -7,7 +7,7 @@ namespace Keeper.Agent.Storage;
 public sealed record OutboxEvent(Guid Id, Episode? Episode = null, LogEntry? Log = null,
     SyncRequestCommandResultsItem? Command = null, SecurityReport? Security = null,
     ActivitySnapshot? Activity = null, DeviceInventory? Inventory = null, LocationPoint? Location = null,
-    PowerScheduleRunReport? PowerRun = null);
+    PowerScheduleRunReport? PowerRun = null, ScreenshotMeasure? ScreenshotMeasure = null);
 public sealed record PendingBatch(Guid IdempotencyKey, byte[] Body, IReadOnlyList<Guid> EventIds);
 public sealed record OutboxState(long Sequence, List<OutboxEvent> Events, List<OutboxEvent> Quarantine,
     PendingBatch? Pending);
@@ -53,6 +53,8 @@ public sealed partial class DurableOutbox(string path, int maxBytes = 16 * 1024 
         Path.Combine(Path.GetDirectoryName(path) ?? "", $"{Path.GetFileNameWithoutExtension(path)}.{name}.json");
 
     public Task EnqueueAsync(LocationPoint point, CancellationToken ct) { SessionProtocol.Validate(point); return EnqueueAsync(new OutboxEvent(point.EventId, Location: point), ct); }
+    /// Pantallazos, modo medir (2026-11-27): solo tamanos; viajan en la sync como screenshot_measures (hasta 50).
+    public Task EnqueueAsync(ScreenshotMeasure measure, CancellationToken ct) => EnqueueAsync(new OutboxEvent(measure.EventId, ScreenshotMeasure: measure), ct);
     public Task EnqueueAsync(PowerScheduleRunReport run, CancellationToken ct) => EnqueueAsync(new OutboxEvent(run.EventId, PowerRun: run), ct);
     public Task EnqueueAsync(Episode episode, CancellationToken ct) =>
         EnqueueAsync(new OutboxEvent(episode.EventId, Episode: episode), ct);
@@ -102,6 +104,7 @@ public sealed partial class DurableOutbox(string path, int maxBytes = 16 * 1024 
     {
         if (shift == TimeSpan.Zero) return item;
         if (item.Location is { } location) item = item with { Location = location with { At = location.At + shift } };
+        if (item.ScreenshotMeasure is { } measure) item = item with { ScreenshotMeasure = measure with { TakenAt = measure.TakenAt + shift } };
         if (item.Episode is { } e) item = item with { Episode = e with { StartedAt = e.StartedAt + shift, EndedAt = e.EndedAt + shift } };
         if (item.Log is { } l) item = item with { Log = l with { At = l.At + shift } };
         if (item.Command is { } c) item = item with { Command = c with { Result = c.Result with { At = c.Result.At + shift } } };
@@ -169,6 +172,7 @@ public sealed partial class DurableOutbox(string path, int maxBytes = 16 * 1024 
             var selected = new List<OutboxEvent>();
             var episodes = new List<Episode>();
             var locations = new List<LocationPoint>();
+            var measures = new List<ScreenshotMeasure>();
             var runs = new List<PowerScheduleRunReport>();
             var logs = new List<LogEntry>();
             var commands = new List<SyncRequestCommandResultsItem>();
@@ -180,7 +184,7 @@ public sealed partial class DurableOutbox(string path, int maxBytes = 16 * 1024 
                 ProtocolVersion = 1, Sequence = checked(state.Sequence + 1), PolicyVersion = policyVersion,
                 ReleaseId = null, Episodes = episodes, Logs = logs, CommandResults = commands, Security = security,
                 Activity = activity, Inventory = inventory, Locations = locations.Count == 0 ? null : locations,
-                PowerScheduleRuns = runs.Count == 0 ? null : runs
+                PowerScheduleRuns = runs.Count == 0 ? null : runs, ScreenshotMeasures = measures.Count == 0 ? null : measures
             }, ProtocolJson.Options);
             var body = Serialize();
             // El contrato lleva UN snapshot por sincronizacion, asi que si hay varios dias
@@ -193,11 +197,13 @@ public sealed partial class DurableOutbox(string path, int maxBytes = 16 * 1024 
                 if (selected.Count == 200) break;
                 if (item.Location is not null && locations.Count == 100) continue;
                 if (item.PowerRun is not null && runs.Count == 100) continue;
+                if (item.ScreenshotMeasure is not null && measures.Count == 50) continue;
                 if (item.Episode is not null && episodes.Count == 200 || item.Log is not null && logs.Count == 50 ||
                     item.Command is not null && commands.Count == 20 || item.Security is not null && security is not null
                     || item.Activity is not null && !ReferenceEquals(item, oldestActivity) || item.Inventory is not null && inventory is not null) continue;
                 if (item.Location is not null) locations.Add(item.Location);
                 if (item.PowerRun is not null) runs.Add(item.PowerRun);
+                if (item.ScreenshotMeasure is not null) measures.Add(item.ScreenshotMeasure);
                 if (item.Episode is not null) episodes.Add(item.Episode);
                 if (item.Log is not null) logs.Add(item.Log);
                 if (item.Command is not null) commands.Add(item.Command);
@@ -372,6 +378,7 @@ public sealed partial class DurableOutbox(string path, int maxBytes = 16 * 1024 
             "episodes" when request.Episodes is { } list && Index(parts, list.Count) is { } i => list[i].EventId,
             "locations" when request.Locations is { } points && Index(parts, points.Count) is { } n => points[n].EventId,
             "power_schedule_runs" when request.PowerScheduleRuns is { } runs && Index(parts, runs.Count) is { } r => runs[r].EventId,
+            "screenshot_measures" when request.ScreenshotMeasures is { } shots && Index(parts, shots.Count) is { } m => shots[m].EventId,
             "logs" when request.Logs is { } list && Index(parts, list.Count) is { } i => list[i].EventId,
             "command_results" when request.CommandResults is { } list && Index(parts, list.Count) is { } i => list[i].Result.EventId,
             "security" => request.Security?.EventId,
@@ -388,7 +395,7 @@ public sealed partial class DurableOutbox(string path, int maxBytes = 16 * 1024 
     private static string Detail(string? pointer, string? rule, OutboxEvent item)
     {
         var kind = item.Episode is not null ? "episodes" : item.Log is not null ? "logs" : item.Command is not null ? "command_results"
-            : item.Location is not null ? "locations" : item.PowerRun is not null ? "power_schedule_runs" : item.Security is not null ? "security" : item.Activity is not null ? "activity" : "inventory";
+            : item.Location is not null ? "locations" : item.ScreenshotMeasure is not null ? "screenshot_measures" : item.PowerRun is not null ? "power_schedule_runs" : item.Security is not null ? "security" : item.Activity is not null ? "activity" : "inventory";
         var where = pointer is null ? kind : pointer.Trim('/').Replace('/', '.');
         var text = new string($"{where}:{rule ?? "isolated"}".Select(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '.' or ':' or '-' ? c : '_').ToArray());
         if (text.Length > 80) text = text[..80];
@@ -465,7 +472,7 @@ public sealed partial class DurableOutbox(string path, int maxBytes = 16 * 1024 
                 .Select(g => g.MaxBy(e => e.Activity!.Sequence)!.Id).ToHashSet();
             var droppable = state.Events.Where(e => !pending.Contains(e.Id) && e.Id != keep
                 && e.Log is not { Component: "DeviceLock", Code: "local_unlock" }).Select((e, i) => (Event: e, Index: i,
-                Rank: e.Log is not null ? 0 : e.Activity is not null && !latestDay.Contains(e.Id) ? 1 : e.Episode is not null || e.Location is not null ? 2 : -1))
+                Rank: e.Log is not null || e.ScreenshotMeasure is not null ? 0 : e.Activity is not null && !latestDay.Contains(e.Id) ? 1 : e.Episode is not null || e.Location is not null ? 2 : -1))
                 .Where(x => x.Rank >= 0).OrderBy(x => x.Rank).ThenBy(x => x.Index).Select(x => x.Event).ToList();
             state.Quarantine.Clear();
             var removed = 0;

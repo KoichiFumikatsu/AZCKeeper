@@ -146,9 +146,13 @@ internal sealed class AgentWorker(ILogger<AgentWorker> logger) : BackgroundServi
                 { ServerOffset = () => serverClock.Confirmed };
             moduleList.Add(locationModule);
         }
+        // Pantallazos (2026-11-27): cola cifrada, carpeta solo para SYSTEM y administradores (igual que la de endurecimiento).
+        using var screenshotSpool = OperatingSystem.IsWindows()
+            ? new ScreenshotSpool(Path.Combine(dataDirectory, "screenshots"), prepareDirectory: d => new WindowsHardeningPasswordFileSystem().PrepareDirectory(d), log: Log)
+            : null;
         if (OperatingSystem.IsWindows()) moduleList.Add(sessions = new SessionSupervisor(new WindowsSessionLauncher(trust.BinaryHashes),
             Path.Combine(AppContext.BaseDirectory, "Keeper.Session.exe"), deviceLock, () => policy, () => PowerScheduler.SelectNotice(commands.PendingNotice, powerScheduler.PendingNotice))
-            { Location = locationModule, OnPowerChoice = powerScheduler.Choose });
+            { Location = locationModule, OnPowerChoice = powerScheduler.Choose, Screenshots = screenshotSpool is null ? null : screenshotSpool.AddAsync });
         await using var modules = new ModuleHost(moduleList, context);
         hostReference = modules;
         await modules.InitAsync();
@@ -178,6 +182,7 @@ internal sealed class AgentWorker(ILogger<AgentWorker> logger) : BackgroundServi
                     api == root ? ticket : null, new DeviceTokenStore(tokenPath, api.AbsoluteUri + signer.KeyId))
                 {
                     HardeningPassword = hardeningPassword,
+                    Screenshots = screenshotSpool,
                     Log = Log,
                     OnResponse = async (response, tenant, ct) =>
                     {

@@ -52,7 +52,9 @@ internal static class Program
             Func<bool> isLocked = () => sessionLock.IsLocked || screen.LockRequested;
             var activity = new ActivityTracker(idleSource, () => calls.IsInCall, statePath: activityState, physical: physical, locked: isLocked);
             var presenceFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AZCKeeper", "v4", "presence-day.txt");
-            await using var modules = new ModuleHost([calls, activity, new WindowTracker(foreground, activity), new PresenceTracker(presenceFile), screen],
+            // Pantallazos (2026-11-27): solo con la seccion screenshots de la regla; sin ella no captura nada.
+            var screenshots = new Keeper.Session.Modules.Screenshots.ScreenshotTracker(new Keeper.Session.Modules.Screenshots.WindowsScreenSource(), idleSource, isLocked);
+            await using var modules = new ModuleHost([calls, activity, new WindowTracker(foreground, activity), new PresenceTracker(presenceFile), screen, screenshots],
                 new ModuleContext(sink, TimeProvider.System, _ => { }, stopping.Token));
             await modules.InitAsync();
             try { await new SessionClient(args[0], agentPid, modules, sink, screen, idleSource,
