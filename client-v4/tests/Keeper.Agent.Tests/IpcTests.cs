@@ -69,7 +69,7 @@ public sealed class IpcTests
     [Theory]
     [InlineData(-1)]
     [InlineData(0)]
-    [InlineData(131073)]
+    [InlineData(1048577)]
     public async Task RejectsUnboundedFramesBeforeAllocating(int size)
     {
         var prefix = new byte[4]; BinaryPrimitives.WriteInt32LittleEndian(prefix, size);

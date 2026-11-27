@@ -9,6 +9,22 @@ public sealed class SessionBuffer : IEventSink
     private readonly List<LogEntry> _logs = [];
     private readonly Dictionary<DateOnly, ActivitySnapshot> _activity = [];
     private readonly List<LocationPoint> _locations = [];
+    // Pantallazos (2026-11-27): como mucho 3 imagenes esperando (si llega una cuarta se descarta la mas vieja y se avisa) y 200 mediciones.
+    private readonly List<ScreenshotShot> _shots = [];
+    private readonly List<ScreenshotMeasure> _measures = [];
+    private bool _shotDropped;
+    public Task EnqueueAsync(ScreenshotShot shot, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested(); SessionProtocol.Validate(shot);
+        if (_shots.Count >= 3) { _shots.RemoveAt(0); _shotDropped = true; }
+        _shots.Add(shot); return Task.CompletedTask;
+    }
+    public Task EnqueueAsync(ScreenshotMeasure measure, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (_measures.Count >= 200) { LostEvents++; return Task.CompletedTask; }
+        _measures.Add(measure); return Task.CompletedTask;
+    }
     public Task EnqueueAsync(LocationPoint point, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested(); SessionProtocol.Validate(point);
@@ -48,6 +64,7 @@ public sealed class SessionBuffer : IEventSink
     public void Acknowledge(IReadOnlyList<Guid> ids)
     {
         _locations.RemoveAll(p => ids.Contains(p.EventId));
+        _shots.RemoveAll(s => ids.Contains(s.ShotId)); _measures.RemoveAll(m => ids.Contains(m.EventId));
         _episodes.RemoveAll(e => ids.Contains(e.EventId)); _logs.RemoveAll(e => ids.Contains(e.EventId));
         foreach (var day in _activity.Where(p => ids.Contains(p.Value.SnapshotId)).Select(p => p.Key).ToArray()) _activity.Remove(day);
     }
@@ -60,8 +77,13 @@ public sealed class SessionBuffer : IEventSink
                 Component = "SessionBuffer", Code = "buffer_full" });
             LostEvents = 0;
         }
+        if (_shotDropped && _logs.Count < 100)
+        {
+            _logs.Add(new LogEntry { EventId = Guid.NewGuid(), At = DateTimeOffset.UtcNow, Level = LogEntryLevel.Warn, Component = "SessionBuffer", Code = "screenshot_dropped" });
+            _shotDropped = false;
+        }
         return new(1, correlation, _episodes.Take(20).ToArray(), _logs.Take(20).ToArray(), pin,
             _activity.OrderBy(p => p.Key).Select(p => p.Value).Take(7).ToArray(), _locations.Count == 0 ? null : _locations.ToArray(), locationNetworkId,
-            idleSeconds, powerChoice);
+            idleSeconds, powerChoice, _shots.FirstOrDefault(), _measures.Count == 0 ? null : _measures.Take(20).ToArray());
     }
 }

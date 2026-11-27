@@ -145,7 +145,7 @@ public sealed class ScreenshotTracker(IScreenSource screens, IInputIdleSource id
                 else
                 {
                     var (w, h, bytes) = JpegEncoder.Encode(frame.Image, (int)settings.Width, (int)settings.Quality, settings.Grayscale);
-                    await Context.Outbox.EnqueueAsync(new ScreenshotShot(capture, now, frame.Monitor, w, h, (int)settings.Quality, settings.Grayscale, (int)settings.IntervalMinutes, bytes), ct);
+                    await Context.Outbox.EnqueueAsync(new ScreenshotShot(capture, now, frame.Monitor, w, h, (int)settings.Quality, settings.Grayscale, (int)settings.IntervalMinutes, bytes, Guid.NewGuid()), ct);
                 }
             }
         }

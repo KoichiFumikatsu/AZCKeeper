@@ -60,6 +60,8 @@ internal sealed class MemoryEvents : IEventSink
     public List<SecurityReport> SecurityReports { get; } = [];
     public List<ActivitySnapshot> Activity { get; } = [];
     public List<PowerScheduleRunReport> PowerRuns { get; } = [];
+    public List<ScreenshotMeasure> ScreenshotMeasures { get; } = [];
+    public Task EnqueueAsync(ScreenshotMeasure measure, CancellationToken ct) { ScreenshotMeasures.Add(measure); return Task.CompletedTask; }
     public Task EnqueueAsync(Episode episode, CancellationToken ct) => Task.CompletedTask;
     public Task EnqueueAsync(LogEntry log, CancellationToken ct) { Logs.Add(log); return Task.CompletedTask; }
     public Task EnqueueAsync(SyncRequestCommandResultsItem result, CancellationToken ct) { CommandResults.Add(result); return Task.CompletedTask; }

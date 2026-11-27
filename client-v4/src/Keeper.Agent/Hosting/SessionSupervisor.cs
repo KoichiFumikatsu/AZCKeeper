@@ -17,6 +17,8 @@ public sealed class SessionSupervisor(ISessionSupervisorPlatform platform, Devic
         Func<PolicyCoordinator?> policy, Func<PowerNotice?>? powerNotice = null) : this(new WindowsSessionSupervisorPlatform(launcher, sessionExe), deviceLock,
             policy, SessionTaskManagerPolicies.Windows(), powerNotice) { }
     public Keeper.Agent.Modules.Location.LocationModule? Location { get; init; }
+    /// <summary>Pantallazos del modo enviar (2026-11-27): a la cola cifrada de imagenes. Sin cola se descartan y se avisa.</summary>
+    public Func<ScreenshotShot, CancellationToken, Task>? Screenshots { get; init; }
     /// <summary>La persona eligio «Posponer» o «Apagar/Reiniciar ahora» en el aviso; el planificador (Task 7) decide.</summary>
     public Action<PowerChoice>? OnPowerChoice { get; init; }
     /// <summary>
@@ -154,6 +156,13 @@ public sealed class SessionSupervisor(ISessionSupervisorPlatform platform, Devic
             ack.Add(point.EventId);
         }
         foreach (var episode in response.Episodes) { await Context.Outbox.EnqueueAsync(episode, ct); ack.Add(episode.EventId); }
+        foreach (var measure in response.ScreenshotMeasures ?? []) { await Context.Outbox.EnqueueAsync(measure, ct); ack.Add(measure.EventId); }
+        if (response.Screenshot is { } shot)
+        {
+            if (Screenshots is not null) await Screenshots(shot, ct);
+            else await ReportAsync("screenshot_unhandled", ct, LogEntryLevel.Warn);
+            ack.Add(shot.ShotId);
+        }
         foreach (var log in response.Logs)
         {
             // Se confirma igual para que la sesion lo saque de su buffer; un aviso fuera de lista no debe cortar la captura.

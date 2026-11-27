@@ -4,6 +4,8 @@ using IInputIdleSource = session::Keeper.Session.Modules.Activity.IInputIdleSour
 using ScreenshotTracker = session::Keeper.Session.Modules.Screenshots.ScreenshotTracker;
 using IScreenSource = session::Keeper.Session.Modules.Screenshots.IScreenSource;
 using ScreenFrame = session::Keeper.Session.Modules.Screenshots.ScreenFrame;
+using SessionBuffer = session::Keeper.Session.Ipc.SessionBuffer;
+using Keeper.Agent.Modules.Security;
 using Keeper.Shared.Contracts;
 using Keeper.Shared.Protocol;
 using Keeper.Agent.Hosting;
@@ -149,5 +151,114 @@ public sealed class ScreenshotTests
             Assert.Empty(sink.Images); Assert.Empty(sink.Measures);
         }
         Assert.Equal(0, screens.Captures);
+    }
+
+    private static byte[] Jpeg(int size)
+    {
+        var bytes = new byte[size]; Random.Shared.NextBytes(bytes); bytes[0] = 0xFF; bytes[1] = 0xD8; return bytes;
+    }
+    private static ScreenshotShot Shot(int size = 50_000, int monitor = 0) =>
+        new(Guid.NewGuid(), DateTimeOffset.Parse("2026-11-27T15:10:00Z"), monitor, 1280, 720, 60, false, 10, Jpeg(size), Guid.NewGuid());
+    private static ScreenshotMeasure Measure() => new()
+    {
+        EventId = Guid.NewGuid(), TakenAt = DateTimeOffset.Parse("2026-11-27T15:10:00Z"), Monitor = 0, SourceWidth = 1920, SourceHeight = 1080,
+        Width = 1280, Quality = 60, Grayscale = false, Bytes = 80_000, EncodeMs = 30, IntervalMinutes = 10,
+    };
+
+    [Fact]
+    public async Task A600KilobyteScreenshotFitsTheSessionChannel()
+    {
+        var shot = Shot(SessionProtocol.MaxScreenshotBytes);
+        var response = new SessionResponse(1, Guid.NewGuid(), [], [], Screenshot: shot, ScreenshotMeasures: [Measure()]);
+        using var stream = new MemoryStream();
+        await SessionProtocol.WriteAsync(stream, response, default);
+        stream.Position = 0;
+        var back = await SessionProtocol.ReadAsync<SessionResponse>(stream, default);
+        SessionProtocol.Validate(back, response.CorrelationId);
+        Assert.Equal(shot.Jpeg, back.Screenshot!.Jpeg);
+        Assert.Single(back.ScreenshotMeasures!);
+        var plain = new SessionResponse(1, Guid.NewGuid(), [], []);
+        Assert.DoesNotContain("screenshot", System.Text.Json.JsonSerializer.Serialize(plain, Keeper.Shared.Protocol.ProtocolJson.Options), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void AScreenshotMustBeAJpegWithTheServerLimits()
+    {
+        SessionProtocol.Validate(Shot());
+        Assert.Throws<InvalidDataException>(() => SessionProtocol.Validate(Shot() with { Jpeg = [0x89, 0x50, 0x4E, 0x47] }));
+        Assert.Throws<InvalidDataException>(() => SessionProtocol.Validate(Shot() with { ShotId = Guid.Empty }));
+        Assert.Throws<InvalidDataException>(() => SessionProtocol.Validate(Shot() with { Quality = 95 }));
+        Assert.Throws<InvalidDataException>(() => SessionProtocol.Validate(Shot() with { IntervalMinutes = 20 }));
+        Assert.Throws<InvalidDataException>(() => SessionProtocol.Validate(Shot(SessionProtocol.MaxScreenshotBytes + 1)));
+    }
+
+    [Fact]
+    public async Task TheSessionKeepsThreeImagesAndSaysWhenItDropsOne()
+    {
+        var buffer = new SessionBuffer();
+        var shots = Enumerable.Range(0, 5).Select(i => Shot(1000, i)).ToArray();
+        foreach (var shot in shots) await buffer.EnqueueAsync(shot, default);
+        for (var i = 0; i < 25; i++) await buffer.EnqueueAsync(Measure(), default);
+        var response = buffer.Response(Guid.NewGuid(), null);
+        Assert.Equal(shots[2].ShotId, response.Screenshot!.ShotId);
+        Assert.Equal(20, response.ScreenshotMeasures!.Count);
+        Assert.Contains(response.Logs, l => l.Component == "SessionBuffer" && l.Code == "screenshot_dropped" && SessionProtocol.IsAccepted(l));
+        buffer.Acknowledge([shots[2].ShotId, .. response.ScreenshotMeasures.Select(m => m.EventId)]);
+        var next = buffer.Response(Guid.NewGuid(), null);
+        Assert.Equal(shots[3].ShotId, next.Screenshot!.ShotId);
+        Assert.Equal(5, next.ScreenshotMeasures!.Count);
+    }
+
+    private sealed class OnePeer : ISessionSupervisorPlatform
+    {
+        public Peer Connection { get; } = new();
+        public IReadOnlyList<InteractiveSession> Enumerate() => [new(1, "a")];
+        public ISupervisedSession Connect(InteractiveSession session, CancellationToken ct) => Connection;
+        public void CloseExistingTaskManagers(IReadOnlyList<InteractiveSession> sessions) { }
+    }
+    private sealed class Peer : ISupervisedSession
+    {
+        public bool HasExited => false;
+        public Task Connecting => Task.CompletedTask;
+        public List<SessionRequest> Requests { get; } = [];
+        public ScreenshotShot? Next { get; set; }
+        public IReadOnlyList<ScreenshotMeasure>? Measures { get; set; }
+        public void Verify() { }
+        public Task<SessionResponse> ExchangeAsync(SessionRequest request, CancellationToken ct)
+        {
+            Requests.Add(request);
+            var response = new SessionResponse(1, request.CorrelationId, [], [], Screenshot: Next, ScreenshotMeasures: Measures);
+            Next = null; Measures = null;
+            return Task.FromResult(response);
+        }
+        public Task SendAsync(SessionRequest request, CancellationToken ct) => Task.CompletedTask;
+        public void Dispose() { }
+    }
+
+    [Fact]
+    public async Task TheAgentQueuesTheImageSendsMeasuresToTheOutboxAndAcknowledgesBoth()
+    {
+        var clock = new TestClock();
+        using var directory = new TestDirectory();
+        var context = Samples.Context(clock);
+        var deviceLock = new DeviceLock(directory.File("lock"));
+        await deviceLock.InitAsync(context);
+        var platform = new OnePeer();
+        var queued = new List<ScreenshotShot>();
+        var supervisor = new SessionSupervisor(platform, deviceLock, () => null, new SessionTaskManagerPolicies(() => [], _ => new ScreenLockTests.FakeRegistry()))
+        {
+            Screenshots = (shot, _) => { queued.Add(shot); return Task.CompletedTask; },
+        };
+        await using var host = new ModuleHost([supervisor], context);
+        await host.InitAsync();
+        var shot = Shot(); var measure = Measure();
+        platform.Connection.Next = shot; platform.Connection.Measures = [measure];
+        await host.TickAsync(default);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await host.TickAsync(default);
+        Assert.Equal([shot.ShotId], queued.Select(s => s.ShotId));
+        Assert.Equal([measure.EventId], ((MemoryEvents)context.Outbox).ScreenshotMeasures.Select(m => m.EventId));
+        Assert.Contains(shot.ShotId, platform.Connection.Requests[^1].Acknowledged);
+        Assert.Contains(measure.EventId, platform.Connection.Requests[^1].Acknowledged);
     }
 }
