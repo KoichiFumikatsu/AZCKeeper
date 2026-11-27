@@ -22,7 +22,8 @@ function type(s, hint) {
   return 'string';
 }
 const policyNames = new Set(['EffectivePolicy','Rule','Schedule','EffectivePolicyCompositionItem']);
-const isPolicy = n => policyNames.has(n) || /^(Rule|EffectivePolicy|Schedule)/.test(n);
+// ScreenshotSettings (2026-11-27) la usa EffectivePolicy.screenshots: va con la politica.
+const isPolicy = n => policyNames.has(n) || /^(Rule|EffectivePolicy|Schedule|ScreenshotSettings)/.test(n);
 function add(name, schema) {
   if (names.has(name)) return;
   names.set(name, '');

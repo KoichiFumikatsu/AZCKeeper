@@ -49,6 +49,11 @@ public sealed class PolicyCoordinator(IPolicyStore store, ModuleHost host, Guid 
                 rule.Targets.Any(t => string.IsNullOrWhiteSpace(t) || t.Length > 255) ||
                 rule.ScheduleId is not null && !policy.Schedules.Any(s => s.Id == rule.ScheduleId))
                 throw new InvalidDataException("invalid_rule");
+        // Pantallazos (2026-11-27): los limites del contrato; fuera de ellos no se aplica ninguna parte de la politica.
+        if (policy.Screenshots is { } shots && (!Enum.IsDefined(shots.Mode) || shots.IntervalMinutes is not (10 or 15 or 30) ||
+            shots.Width is < 640 or > 1920 || shots.Quality is < 30 or > 90 || shots.Variants is null || shots.Variants.Count > 3 ||
+            shots.Variants.Any(v => v.Width is < 640 or > 1920 || v.Quality is < 30 or > 90)))
+            throw new InvalidDataException("invalid_screenshots");
         foreach (var hostname in policy.ManagementHosts)
             if (string.IsNullOrWhiteSpace(hostname) || hostname.Length > 255 || Uri.CheckHostName(hostname) == UriHostNameType.Unknown)
                 throw new InvalidDataException("invalid_management_host");
