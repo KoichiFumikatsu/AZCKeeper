@@ -18,20 +18,20 @@ final class PortalSubject
     private const SHARED = ['getAdminDashboard', 'getDashboardProblems', 'listUsers', 'getUser', 'getUserActivity', 'getUserWindows', 'getUserTimeline', 'getUserDaySummary',
         'getUserEffectivePlan', 'listUserEffectivePlans', 'getPeopleReport', 'getPresenceReport', 'getProductivity', 'getAppsReport',
         'listHolidayCalendars', 'listAbsences', 'listTenantDevices', 'getDevice', 'getTenantProtection', 'listSchedules',
-        'getDoorDaily', 'listDoorPasses', 'listInstallCoverage', 'getDeviceSecurity', 'listUserScreenshots', 'getScreenshot'];
+        'getDoorDaily', 'listDoorPasses', 'listInstallCoverage', 'getDeviceSecurity', 'listUserScreenshots', 'getScreenshot', 'getMe', 'listOrganization'];
     public const OPERATIONS = [
         'firm' => self::SHARED,
         'boss' => self::SHARED,
         // Persona: lo suyo, nunca su actividad (entrega 4 del Portal). Sus pasos por puerta si: dependen de su plan (funcion
         // 'puertas', por persona), que el Portal lee en effective-plan (decision de Koichi 2026-11-26).
         'person' => ['getUser', 'getUserEffectivePlan', 'listUserEffectivePlans', 'listHolidayCalendars', 'listAbsences', 'createAbsence',
-            'listTenantDevices', 'getDevice', 'getDeviceSecurity', 'listSchedules', 'getDoorDaily', 'listDoorPasses'],
+            'listTenantDevices', 'getDevice', 'getDeviceSecurity', 'listSchedules', 'getDoorDaily', 'listDoorPasses', 'getMe', 'listOrganization'],
     ];
     /** x-permission de esas operaciones (la prueba lo compara con el contrato) + titulos de ventanas para firma y jefe (confirmado 2026-11-26). */
     public const PERMISSIONS = [
-        'firm' => ['reportes.ver', 'usuarios.ver', 'festivos.ver', 'presencia.ver', 'equipos.ver', 'horarios.ver', 'organizacion.ver', 'cobertura.ver', 'pantallazos.ver', 'actividad.titulos_ver'],
-        'boss' => ['reportes.ver', 'usuarios.ver', 'festivos.ver', 'presencia.ver', 'equipos.ver', 'horarios.ver', 'organizacion.ver', 'cobertura.ver', 'pantallazos.ver', 'actividad.titulos_ver'],
-        'person' => ['usuarios.ver', 'reportes.ver', 'festivos.ver', 'presencia.ver', 'usuarios.editar', 'equipos.ver', 'horarios.ver', 'organizacion.ver'],
+        'firm' => ['reportes.ver', 'usuarios.ver', 'festivos.ver', 'presencia.ver', 'equipos.ver', 'horarios.ver', 'organizacion.ver', 'cobertura.ver', 'pantallazos.ver', 'sesion', 'actividad.titulos_ver'],
+        'boss' => ['reportes.ver', 'usuarios.ver', 'festivos.ver', 'presencia.ver', 'equipos.ver', 'horarios.ver', 'organizacion.ver', 'cobertura.ver', 'pantallazos.ver', 'sesion', 'actividad.titulos_ver'],
+        'person' => ['usuarios.ver', 'reportes.ver', 'festivos.ver', 'presencia.ver', 'usuarios.editar', 'equipos.ver', 'horarios.ver', 'organizacion.ver', 'sesion'],
     ];
     /** Sin from devolverian toda la historia, tambien la de antes de entrar a la firma. */
     public const FIRM_NEEDS_DATE = ['listAbsences', 'getAdminDashboard'];
@@ -105,6 +105,23 @@ final class PortalSubject
     }
 
     public function scope(): AccessScope { return new AccessScope('people', [], [], [], [], $this->people); }
+
+    /**
+     * Unidades que este nombre ve en /organization (pedido del Portal 2026-11-27): la firma que pide, y la firma, la sede
+     * y el area de sus personas (las de la firma desde que entraron, el equipo del jefe o la persona). Nada mas.
+     * @return list<string> ids binarios
+     */
+    public function units(Database $db): array
+    {
+        $ids = $this->kind === 'firm' ? [bin2hex($this->id) => $this->id] : [];
+        if ($this->people) {
+            $marks = implode(',', array_fill(0, count($this->people), '?'));
+            foreach ($db->run("SELECT DISTINCT firm_id,site_id,area_id FROM users WHERE tenant_id=? AND id IN ($marks)", [$this->tenant, ...$this->people])->fetchAll() as $row) {
+                foreach (['firm_id', 'site_id', 'area_id'] as $column) { if ($row[$column] !== null) { $ids[bin2hex($row[$column])] = $row[$column]; } }
+            }
+        }
+        return array_values($ids);
+    }
 
     public function permissions(): array { return self::PERMISSIONS[$this->kind]; }
 }

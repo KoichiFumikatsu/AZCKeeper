@@ -1,5 +1,5 @@
 {
-  "source_sha256": "6102236b50914819afe961bff425ddafa9c17f5e2e5a548a22b7291ceb74c5a9",
+  "source_sha256": "21d29ee47630862f0aa1b1e1ca96f539ef94acf34074389f2219d33920ffb378",
   "paths": {
     "/me": {
       "get": {
@@ -27,7 +27,14 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Me"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Me"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PortalKeyMe"
+                    }
+                  ]
                 }
               }
             }
@@ -40209,6 +40216,39 @@
                   }
                 ]
               }
+            }
+          }
+        }
+      }
+    },
+    "PortalKeyMe": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "GET /portal/v1/me con la llave del Portal (2026-11-27). Solo el cliente; sin usuario, cuenta ni permisos.",
+      "required": [
+        "tenant"
+      ],
+      "properties": {
+        "tenant": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "name",
+            "timezone"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "name": {
+              "type": "string",
+              "maxLength": 160
+            },
+            "timezone": {
+              "type": "string",
+              "maxLength": 64
             }
           }
         }
