@@ -113,7 +113,7 @@ function featureAdminTests(Database $db): void
     $u = secondTenant($db); $tid = Util::id($u['tenant_id']);
     $platform = sharedPlatform($db); $platform['tenant'] = $u['tenant_id'];
     $catalog = expect(adminRequest($platform, 'GET', '/features'), 200, 'catalog')['data'];
-    check(count($catalog) === 23 && $catalog[0]['code'] === 'productividad', 'catalog listed in order');
+    check(count($catalog) === 24 && $catalog[0]['code'] === 'productividad', 'catalog listed in order');
     check($catalog[0]['description'] === Features::CATALOG['productividad']['description'], 'catalog lists each function description');
     $basic = expect(adminRequest($platform, 'POST', '/feature-packages', ['name' => 'Básico ' . substr(Util::uuid(), 0, 6), 'features' => ['productividad', 'presencia']]), 201, 'create package');
     check($basic['features'] === ['presencia', 'productividad'] && $basic['tenants'] === 0, 'package stored');
