@@ -10,6 +10,7 @@ function portalKeyTests(Database $db): void
     portalKeySubjectTests($db);
     portalKeyFirmEntryTests($db);
     portalKeyLeakTests($db);
+    portalKeyMeOrgTests($db);
 }
 
 function portalKeyCreateTests(Database $db): void
@@ -131,7 +132,6 @@ function portalKeySubjectTests(Database $db): void
     check($get('/users/' . $id('agTorre'), $me)[0] === 200, 'a person reads her own record');
     check($detail($get('/users/' . $id('juan'), $me)) === 'subject_scope', 'a person does not read someone else');
     check($detail($get('/users/' . $id('agTorre') . '/activity?from=2026-09-10&to=2026-09-11', $me)) === 'subject_route', 'a person never gets her activity');
-    check($detail($get('/me', $me)) === 'subject_route', 'there is no "me" with the key');
     $absence = ['kind' => 'vacaciones', 'starts_at' => '2026-10-05T05:00:00Z', 'ends_at' => '2026-10-06T05:00:00Z', 'all_day' => true];
     check(portalKeyRequest($key, 'POST', '/absences', ['user_id' => $id('agTorre')] + $absence, $me)[0] === 201, 'a person registers her own absence');
     check($detail(portalKeyRequest($key, 'POST', '/absences', ['user_id' => $id('juan')] + $absence, $me)) === 'portal_self_only', 'and nobody else\'s');
@@ -286,4 +286,36 @@ function portalKeyLeakTests(Database $db): void
     }
     check($fails === [], 'every route keeps to its people ' . json_encode($fails));
     echo 'PASS portal key leaks (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
+}
+
+/** /me y /organization con la llave (pedido del Portal 2026-11-27): solo el cliente, y solo las unidades de quien pide. */
+function portalKeyMeOrgTests(Database $db): void
+{
+    $before = $GLOBALS['checks'];
+    $o = accessOrg($db); $t = $o['tenant']; $key = (new PortalKeys($db))->create($t, 'Me y organizacion');
+    // Torre Bogota queda solo con gente de la firma B: la firma A no debe verla.
+    $firmB = portalKeyMoveToNewFirm($db, $o, ['zafra', 'bl2', 'agTorre'], 'Firma B', '2026-09-02 12:00:00');
+    $id = fn (string $k): string => Util::id($o[$k]['id']);
+    $firmA = 'firm=' . Util::id($o['base']['firm_id']);
+    $me = expect(portalKeyRequest($key, 'GET', '/me', null, $firmA), 200, 'me with the key');
+    $tenant = $db->one('SELECT name,timezone FROM tenants WHERE tenant_id=?', [$t]);
+    check(array_keys($me) === ['tenant'] && $me['tenant'] === ['id' => Util::id($t), 'name' => $tenant['name'], 'timezone' => $tenant['timezone']], 'me with the key is only the client: id, name and time zone ' . json_encode($me));
+    check(array_keys(expect(portalKeyRequest($key, 'GET', '/me', null, 'person=' . $id('juan')), 200, 'me as a person')) === ['tenant'], 'the same for a person, without her user or permissions');
+    $units = fn (string $subject): array => array_column(expect(portalKeyRequest($key, 'GET', '/organization?limit=100', null, $subject), 200, "organization $subject")['data'], 'id');
+    $u = fn (string $k): string => Util::id($o[$k]);
+    $a = $units($firmA);
+    check(in_array(Util::id($o['base']['firm_id']), $a, true) && in_array($u('teq'), $a, true) && in_array($u('med'), $a, true) && in_array($u('agentes'), $a, true) && in_array($u('juridica'), $a, true),
+        'the firm sees itself and the sites and areas where it has people');
+    check(!in_array(Util::id($firmB), $a, true) && !in_array($u('torre'), $a, true) && !in_array($u('azc'), $a, true) && !in_array($u('bl'), $a, true), 'and nothing of another firm or where it has nobody ' . json_encode($a));
+    $b = $units('firm=' . Util::id($firmB));
+    check(in_array(Util::id($firmB), $b, true) && in_array($u('torre'), $b, true) && !in_array(Util::id($o['base']['firm_id']), $b, true), 'firm B sees itself and its site, not firm A');
+    $boss = $units('boss=' . $id('coord2'));
+    sort($boss); $want = [Util::id($o['base']['firm_id']), $u('med'), $u('agentes'), $u('juridica')]; sort($want);
+    check($boss === $want, 'a boss sees the units of his team ' . json_encode($boss));
+    $person = $units('person=' . $id('agTorre'));
+    sort($person); $want = [Util::id($firmB), $u('torre'), $u('agentes')]; sort($want);
+    check($person === $want, 'a person sees her own units ' . json_encode($person));
+    $rows = $db->run("SELECT operation,subject_kind,outcome,target_user_id FROM portal_requests WHERE tenant_id=? AND key_id=? AND operation IN ('getMe','listOrganization') ORDER BY at", [$t, Util::bin($key['id'])])->fetchAll();
+    check(count($rows) === 6 && !array_filter($rows, fn ($r) => $r['outcome'] !== 'delivered' || $r['target_user_id'] !== null), 'each one is logged as delivered, with who asked and no person ' . json_encode(array_column($rows, 'operation')));
+    echo 'PASS portal key me and organization (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
 }

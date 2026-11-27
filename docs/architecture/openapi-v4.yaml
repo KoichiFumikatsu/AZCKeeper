@@ -43,7 +43,9 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Me'
+                anyOf:
+                - $ref: '#/components/schemas/Me'
+                - $ref: '#/components/schemas/PortalKeyMe'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -22988,6 +22990,26 @@ components:
           - type: integer
             minimum: 0
           - type: 'null'
+    PortalKeyMe:
+      type: object
+      additionalProperties: false
+      description: GET /portal/v1/me con la llave del Portal (2026-11-27). Solo el cliente; sin usuario, cuenta ni permisos.
+      required: [tenant]
+      properties:
+        tenant:
+          type: object
+          additionalProperties: false
+          required: [id, name, timezone]
+          properties:
+            id:
+              type: string
+              format: uuid
+            name:
+              type: string
+              maxLength: 160
+            timezone:
+              type: string
+              maxLength: 64
     Me:
       type: object
       additionalProperties: false

@@ -423,6 +423,11 @@ final class AdminApi
     {
         // Leer la estructura (empresas, sedes, areas, cargos) no es dato de personas: quien delega la necesita para elegir el alcance.
         if (!in_array($op,['listOrganization','getOrgUnit'],true)) { $this->access->requireFull(); }
+        // Llave del Portal (2026-11-27): solo las unidades de quien pide (PortalSubject::units); nada de otras firmas.
+        if ($op==='listOrganization' && ($s=$this->c['portal_subject']??null) instanceof PortalSubject) {
+            $units=$s->units($this->db);
+            return $this->page('SELECT * FROM org_units WHERE tenant_id=? AND deleted_at IS NULL AND '.($units?'id IN ('.implode(',',array_fill(0,count($units),'?')).')':'1=0'),[$this->tenant,...$units],fn($x)=>$this->orgDto($x));
+        }
         if ($op==='listOrganization') { return $this->page('SELECT * FROM org_units WHERE tenant_id=? AND deleted_at IS NULL',[$this->tenant],fn($x)=>$this->orgDto($x)); }
         if ($id) { $old=$this->row('org_units',$id); if ($old['deleted_at']!==null) { throw new ApiError(404,'resource_not_found'); } if ($op==='deleteOrgUnit') { return $this->deleteOrgUnit($old); } if ($op==='getOrgUnit') { return $this->result($this->orgDto($old)); } $this->match($old); if ($old['kind']!==$b->kind) { throw new ApiError(409,'invalid_transition'); } }
         $parent=$b->parent_id===null?null:Util::bin($b->parent_id);
@@ -730,6 +735,11 @@ final class AdminApi
     /** Quien soy (panel y Portal): persona, rol, alcance, funciones de la empresa, permisos efectivos y empresa con su marca. */
     private function me(): array
     {
+        // Llave del Portal (2026-11-27): solo el cliente (id, nombre, zona horaria); no hay cuenta, usuario ni permisos detras.
+        if (isset($this->c['portal_subject'])) {
+            $t=$this->db->one('SELECT tenant_id,name,timezone FROM tenants WHERE tenant_id=?',[$this->tenant]);
+            return self::response(['tenant'=>['id'=>Util::id($t['tenant_id']),'name'=>$t['name'],'timezone'=>$t['timezone']]]);
+        }
         $a=$this->db->one('SELECT email FROM admin_accounts WHERE tenant_id=? AND id=?',[$this->c['admin_tenant_id'],$this->c['admin_id']]);
         $user=($this->c['user_id']??null)===null?null:$this->db->one('SELECT display_name FROM users WHERE tenant_id=? AND id=?',[$this->tenant,$this->c['user_id']]);
         $access=json_decode($this->myAccess()['json'],true);
