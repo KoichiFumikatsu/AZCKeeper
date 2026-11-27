@@ -1034,7 +1034,8 @@ final class AdminApi
         if (!$a || !$v || $a['scope']==='global') { throw new ApiError(404,'resource_not_found'); }
         return ['id'=>Util::id($r['id']),'tenant_id'=>Util::id($r['tenant_id']),'name'=>$r['name'],'target_type'=>$a['scope'],'target_id'=>Util::id($a['scope_target']),'enabled'=>(bool)$r['enabled'],'rules'=>json_decode($v['document'])->rules,'version'=>(int)$r['version']]
             +(isset(($doc=json_decode($v['document']))->time_change_lock) ? ['time_change_lock'=>(bool)$doc->time_change_lock] : [])
-            +(isset($doc->location_tracking) ? ['location_tracking'=>(bool)$doc->location_tracking] : []);
+            +(isset($doc->location_tracking) ? ['location_tracking'=>(bool)$doc->location_tracking] : [])
+            +(isset($doc->screenshots) ? ['screenshots'=>json_decode(Util::json($doc->screenshots),true)] : []);
     }
     private function policyTarget(string $kind,string $target): void
     {
@@ -1077,6 +1078,9 @@ final class AdminApi
         // empresa lo cambia. Sin el campo al editar se conserva el valor anterior (el panel aun no lo muestra ni lo envia).
         if (property_exists($b,'location_tracking') && $b->location_tracking && !Features::has($this->db,$this->tenant,'ubicacion')) { throw new ApiError(403,'permission_denied',[],'feature_not_contracted:ubicacion'); }
         if (!property_exists($b,'location_tracking') && isset($dto['location_tracking'])) { $b->location_tracking=$dto['location_tracking']; }
+        // Pantallazos (2026-11-27): encenderlos exige la funcion contratada; apagarlos nunca. Sin el campo se conserva el anterior.
+        if (property_exists($b,'screenshots') && $b->screenshots->mode!=='off' && !Features::has($this->db,$this->tenant,'pantallazos')) { throw new ApiError(403,'permission_denied',[],'feature_not_contracted:pantallazos'); }
+        if (!property_exists($b,'screenshots') && isset($dto['screenshots'])) { $b->screenshots=(object) $dto['screenshots']; }
         if (property_exists($b,'time_change_lock')) { $this->access->requireFull(); }
         elseif (isset($dto['time_change_lock'])) { $b->time_change_lock=$dto['time_change_lock']; }
         if ($id) { $this->update('policy_documents',$id,['name'=>$b->name,'enabled'=>(int)$b->enabled]); }

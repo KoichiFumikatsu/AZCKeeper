@@ -1,5 +1,5 @@
 {
-  "source_sha256": "8747682e6255ad468d8446da2e01dcd6cccc8e37698f103ca7deb48e80cd8b18",
+  "source_sha256": "2379acc23c4b552f8ee09b854e59db22e07ac652a9bbe95cfc9beb1d1adfbdbd",
   "paths": {
     "/me": {
       "get": {
@@ -31324,6 +31324,9 @@
         "location_tracking": {
           "type": "boolean",
           "description": "Ubicación desde agente 4.0.29. Ausente o false desactiva. Requiere función contratada."
+        },
+        "screenshots": {
+          "$ref": "#/components/schemas/ScreenshotSettings"
         }
       },
       "description": "Sin PIN, secretos ni webhooks. Versión de toda la composición y compilador."
@@ -39612,6 +39615,9 @@
         "location_tracking": {
           "type": "boolean",
           "description": "Ubicación desde agente 4.0.29. Ausente o false desactiva. Requiere función contratada."
+        },
+        "screenshots": {
+          "$ref": "#/components/schemas/ScreenshotSettings"
         }
       }
     },
@@ -39662,6 +39668,9 @@
         "location_tracking": {
           "type": "boolean",
           "description": "Ubicación desde agente 4.0.29. Ausente o false desactiva. Requiere función contratada."
+        },
+        "screenshots": {
+          "$ref": "#/components/schemas/ScreenshotSettings"
         }
       }
     },
@@ -42670,6 +42679,82 @@
               "type": "null"
             }
           ]
+        }
+      }
+    },
+    "ScreenshotSettings": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Pantallazos (2026-11-27). Solo a agentes 4.0.31+ y a personas con la función pantallazos. mode off = sin captura (en la política efectiva no se envía). Se guardan tantos días como minutos tiene el intervalo.",
+      "required": [
+        "mode",
+        "interval_minutes",
+        "width",
+        "quality",
+        "grayscale",
+        "skip_idle",
+        "variants"
+      ],
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "off",
+            "measure",
+            "send"
+          ]
+        },
+        "interval_minutes": {
+          "type": "integer",
+          "enum": [
+            10,
+            15,
+            30
+          ]
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 640,
+          "maximum": 1920
+        },
+        "quality": {
+          "type": "integer",
+          "minimum": 30,
+          "maximum": 90
+        },
+        "grayscale": {
+          "type": "boolean"
+        },
+        "skip_idle": {
+          "type": "boolean"
+        },
+        "variants": {
+          "type": "array",
+          "maxItems": 3,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "width",
+              "quality",
+              "grayscale"
+            ],
+            "properties": {
+              "width": {
+                "type": "integer",
+                "minimum": 640,
+                "maximum": 1920
+              },
+              "quality": {
+                "type": "integer",
+                "minimum": 30,
+                "maximum": 90
+              },
+              "grayscale": {
+                "type": "boolean"
+              }
+            }
+          }
         }
       }
     },

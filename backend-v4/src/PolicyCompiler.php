@@ -9,6 +9,8 @@ final class PolicyCompiler
     public const TIME_CHANGE_LOCK_MIN_AGENT = '4.0.28';
     /** 4.0.30: el agente solo toma ubicación dentro de las ventanas del sync (decisión 2026-10-29); 4.0.29 nunca se publicó. */
     public const LOCATION_MIN_AGENT = '4.0.30';
+    /** Pantallazos (2026-11-27): la version del agente que trae el modulo. Si 4.0.31 sale sin el, subirla. */
+    public const SCREENSHOTS_MIN_AGENT = '4.0.31';
     private Validator $validator;
     public function __construct(private Database $db) { $this->validator = new Validator(); }
 
@@ -178,6 +180,8 @@ final class PolicyCompiler
             $hosts = $document->management_hosts ?? [];
             $location = $document->location_tracking ?? null;
             if ($location !== null && !is_bool($location)) { throw new \RuntimeException('Published policy location_tracking must be boolean'); }
+            $shots = $document->screenshots ?? null;
+            if ($shots !== null) { $this->validator->named('ScreenshotSettings', $shots); }
             $lock = $document->time_change_lock ?? null;
             if ($lock !== null && !is_bool($lock)) { throw new \RuntimeException('Published policy time_change_lock must be boolean'); }
             $this->validator->check(['type' => 'array', 'maxItems' => 30, 'items' => ['type' => 'string', 'maxLength' => 255]], $hosts);
@@ -187,9 +191,9 @@ final class PolicyCompiler
                     $ruleSchedules[$key] = $this->schedule($row['tenant_id'], Util::bin($rule->schedule_id), $dayHours);
                 }
             }
-            $assignments[] = ['id' => Util::id($row['id']), 'scope' => $row['scope'], 'priority' => (int) $row['priority'], 'rules' => $rules, 'management_hosts' => $hosts, 'time_change_lock' => $lock, 'location_tracking' => $location];
+            $assignments[] = ['id' => Util::id($row['id']), 'scope' => $row['scope'], 'priority' => (int) $row['priority'], 'rules' => $rules, 'management_hosts' => $hosts, 'time_change_lock' => $lock, 'location_tracking' => $location, 'screenshots' => $shots];
         }
-        return ['tenant_id' => Util::id($tenant), 'device_id' => Util::id($device??$userId), 'reported_version' => (int) $d['policy_version'], 'functions' => $functions, 'capture' => $capture, 'location_supported' => $device === null || version_compare((string)($d['agent_version'] ?? '0'), self::LOCATION_MIN_AGENT, '>='), 'time_change_lock_supported' => $timeLock, 'assignments' => $assignments, 'work_schedule' => $this->schedule($tenant, $org['schedule_id'], $dayHours), 'rule_schedules' => $ruleSchedules];
+        return ['tenant_id' => Util::id($tenant), 'device_id' => Util::id($device??$userId), 'reported_version' => (int) $d['policy_version'], 'functions' => $functions, 'capture' => $capture, 'location_supported' => $device === null || version_compare((string)($d['agent_version'] ?? '0'), self::LOCATION_MIN_AGENT, '>='), 'time_change_lock_supported' => $timeLock, 'screenshots_supported' => $device === null || version_compare((string) ($d['agent_version'] ?? '0'), self::SCREENSHOTS_MIN_AGENT, '>='), 'assignments' => $assignments, 'work_schedule' => $this->schedule($tenant, $org['schedule_id'], $dayHours), 'rule_schedules' => $ruleSchedules];
     }
 
     private function current(string $table, string $owner, string $tenant, string $id, string $at): ?array

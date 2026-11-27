@@ -25,7 +25,7 @@ final class PolicyComposer
         $explain = ['candidates' => [], 'entries' => [], 'excluded' => []];
         $validator = new Validator();
         $assignments = $input['assignments'];
-        $winners = []; $candidates = []; $hosts = []; $parts = []; $timeLock = null; $location = null;
+        $winners = []; $candidates = []; $hosts = []; $parts = []; $timeLock = null; $location = null; $shots = null;
         foreach ($assignments as $assignment) {
             $level = $assignment['scope'] === 'global' ? 'platform' : $assignment['scope'];
             foreach ($assignment['management_hosts'] as $host) { $hosts[$host] = true; }
@@ -37,6 +37,11 @@ final class PolicyComposer
             if (($assignment['location_tracking'] ?? null) !== null) {
                 $candidate = [self::SCOPES[$assignment['scope']], (int)$assignment['priority'], (bool)$assignment['location_tracking'], $level, $assignment['id']];
                 if ($location === null || array_slice($candidate,0,3) > array_slice($location,0,3)) { $location = $candidate; }
+            }
+            // Pantallazos: gana el alcance mas cercano y, en el mismo, la mayor prioridad (empate: el texto canonico, para ser estable).
+            if (($assignment['screenshots'] ?? null) !== null) {
+                $candidate = [self::SCOPES[$assignment['scope']], (int) $assignment['priority'], self::canonical($assignment['screenshots']), $level, $assignment['id'], $assignment['screenshots']];
+                if ($shots === null || array_slice($candidate, 0, 3) > array_slice($shots, 0, 3)) { $shots = $candidate; }
             }
             foreach ($assignment['rules'] as $rule) {
                 $validator->named('Rule', $rule);
@@ -119,6 +124,10 @@ final class PolicyComposer
         // Solo con true y solo a agentes que lo entienden (el compilador decide): ausente = desbloqueado. Entra al hash.
         $lockOn = ($input['time_change_lock_supported'] ?? false) && $timeLock !== null && $timeLock[2];
         if ($lockOn) { $parts[$timeLock[3]]['time_change_lock'] = true; }
+        // Solo a agentes que lo entienden, a personas con la funcion y si no esta apagado: ausente = sin captura. Entra al hash.
+        $explain['screenshots'] = $shots === null ? null : ['value' => $shots[5], 'level' => $shots[3], 'assignment' => $shots[4]];
+        $shotsOn = ($input['screenshots_supported'] ?? false) && in_array('pantallazos', $input['functions'], true) && $shots !== null && $shots[5]->mode !== 'off';
+        if ($shotsOn) { $parts[$shots[3]]['screenshots'] = $shots[5]; }
         // Keep the first 30 distinct hosts in lexical order across all assignments.
         $managementHosts = array_slice(self::normalizeTargets(array_keys($hosts)), 0, 30);
         $parts['platform']['compiler'] = self::VERSION;
@@ -146,6 +155,7 @@ final class PolicyComposer
         }
         if ($lockOn) { $document->time_change_lock = true; }
         if ($locationOn) { $document->location_tracking = true; }
+        if ($shotsOn) { $document->screenshots = json_decode(Util::json($shots[5])); }
         $validator->named('EffectivePolicy', self::versioned($document, 1));
         return $document;
     }
