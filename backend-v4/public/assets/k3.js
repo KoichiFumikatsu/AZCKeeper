@@ -3879,7 +3879,7 @@ async function plansPage() {
 // un respaldo que traduce verbo + objeto, para que una accion nueva nunca salga en ingles tecnico.
 const AUDIT_ACTIONS = {
   setDeviceLost: 'Cambió el estado de pérdida del equipo', setSiteLocation: 'Configuró reconocimiento de sede',
-  'location.out_of_hours_read': 'Consultó ubicación fuera de horario', 'location.lost_opened': 'Marcó equipo perdido o robado',
+  'location.out_of_hours_read': 'Consultó ubicación fuera de horario', 'screenshot.viewed': 'Abrió un pantallazo', 'location.lost_opened': 'Marcó equipo perdido o robado',
   'location.lost_closed': 'Cerró caso de pérdida', 'location.site_updated': 'Configuró reconocimiento de sede',
   putScheduleSettings: 'Cambió el margen de puntualidad y horario predeterminado', refreshUserSource: 'Actualizó una persona desde su origen', setUserPortalAccess: 'Cambió el acceso al Portal',
   reviewDualJobAlert: 'Marcar alerta revisada',
@@ -3908,7 +3908,7 @@ const AUDIT_ACTIONS = {
   createExpectedDevice: 'Agregó un equipo esperado', importExpectedDevices: 'Importó equipos esperados', externalImportExpectedDevices: 'Otro sistema cargó equipos esperados', cancelExpectedDevice: 'Canceló un equipo esperado',
   assignDevice: 'Asignó un equipo a una persona', transferDevice: 'Transfirió un equipo', patchDevice: 'Editó un equipo', createDeviceCommand: 'Envió un comando a un equipo', cancelDeviceCommand: 'Canceló un comando de un equipo',
   createHardeningCommand: 'Envió un endurecimiento a un equipo', setTenantHardening: 'Cambió la seguridad de cuentas de Windows', revealTenantHardening: 'Vio la contraseña de administrador local',
-  reportHardening: 'El equipo reportó su endurecimiento', reportSecurity: 'El equipo reportó su seguridad', reportCommandResult: 'El equipo respondió un comando',
+  reportHardening: 'El equipo reportó su endurecimiento', reportSecurity: 'El equipo reportó su seguridad', uploadScreenshot: 'El equipo subió un pantallazo', reportCommandResult: 'El equipo respondió un comando',
   deviceLogin: 'El equipo se conectó', deviceChallenge: 'El equipo pidió conectarse', syncDevice: 'El equipo se sincronizó', ingestEpisodes: 'El equipo envió actividad', ingestLogs: 'El equipo envió registros',
   createCheckIn: 'Se registró una entrada', externalCheckInsBatch: 'El sistema de puertas envió entradas',
   createUser: 'Creó una persona', patchUser: 'Editó una persona', batchUpdateUsers: 'Editó personas en lote',setUserAccess: 'Cambió el acceso de una persona', setSubscription: 'Cambió el plan de una persona',
