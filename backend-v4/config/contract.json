@@ -1,5 +1,5 @@
 {
-  "source_sha256": "91fdccebc159f1d817eaa93ee7bcd357e0efdde5177b64638b3fdbc39b7734ad",
+  "source_sha256": "c9542abf2d8cc4acd3811f0ffa9ce1af833962bec13c673c5641451fd5b7d0fc",
   "paths": {
     "/me": {
       "get": {
@@ -42859,6 +42859,71 @@
         }
       }
     },
+    "ScreenshotMeasure": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Modo medir de pantallazos (2026-11-27). Tamaño de una variante de una captura; nunca la imagen. Los rangos los valida el servidor por medición (rechazada sola).",
+      "required": [
+        "event_id",
+        "taken_at",
+        "monitor",
+        "source_width",
+        "source_height",
+        "width",
+        "quality",
+        "grayscale",
+        "bytes",
+        "encode_ms"
+      ],
+      "properties": {
+        "event_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "taken_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "monitor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "source_width": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "source_height": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "quality": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "grayscale": {
+          "type": "boolean"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16777215
+        },
+        "encode_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        }
+      }
+    },
     "ScreenshotReceipt": {
       "type": "object",
       "additionalProperties": false,
@@ -45568,6 +45633,13 @@
           "items": {
             "$ref": "#/components/schemas/PowerScheduleRunReport"
           }
+        },
+        "screenshot_measures": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "$ref": "#/components/schemas/ScreenshotMeasure"
+          }
         }
       }
     },
@@ -45711,6 +45783,13 @@
         "location_acks": {
           "type": "array",
           "maxItems": 100,
+          "items": {
+            "$ref": "#/components/schemas/Ack"
+          }
+        },
+        "screenshot_measure_acks": {
+          "type": "array",
+          "maxItems": 50,
           "items": {
             "$ref": "#/components/schemas/Ack"
           }

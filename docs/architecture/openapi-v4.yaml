@@ -25129,6 +25129,48 @@ components:
           maximum: 10000
       description: 'Targets tipados según kind: dominios, extensiones o identificadores de aplicación/control; nunca
         shell. La semántica de targets se valida por kind. Hosts de gestión no bloqueables; no secretos.'
+    ScreenshotMeasure:
+      type: object
+      additionalProperties: false
+      description: Modo medir de pantallazos (2026-11-27). Tamaño de una variante de una captura; nunca la imagen. Los rangos los valida el servidor por medición (rechazada sola).
+      required: [event_id, taken_at, monitor, source_width, source_height, width, quality, grayscale, bytes, encode_ms]
+      properties:
+        event_id:
+          type: string
+          format: uuid
+        taken_at:
+          type: string
+          format: date-time
+        monitor:
+          type: integer
+          minimum: 0
+          maximum: 255
+        source_width:
+          type: integer
+          minimum: 0
+          maximum: 65535
+        source_height:
+          type: integer
+          minimum: 0
+          maximum: 65535
+        width:
+          type: integer
+          minimum: 0
+          maximum: 65535
+        quality:
+          type: integer
+          minimum: 0
+          maximum: 100
+        grayscale:
+          type: boolean
+        bytes:
+          type: integer
+          minimum: 0
+          maximum: 16777215
+        encode_ms:
+          type: integer
+          minimum: 0
+          maximum: 65535
     ScreenshotReceipt:
       type: object
       additionalProperties: false
@@ -27433,6 +27475,11 @@ components:
           maxItems: 100
           items:
             $ref: '#/components/schemas/PowerScheduleRunReport'
+        screenshot_measures:
+          type: array
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/ScreenshotMeasure'
     SyncResponse:
       type: object
       additionalProperties: false
@@ -27530,6 +27577,11 @@ components:
         location_acks:
           type: array
           maxItems: 100
+          items:
+            $ref: '#/components/schemas/Ack'
+        screenshot_measure_acks:
+          type: array
+          maxItems: 50
           items:
             $ref: '#/components/schemas/Ack'
     Csrf:

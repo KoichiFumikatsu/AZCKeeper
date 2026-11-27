@@ -8,6 +8,7 @@ function screenshotTests(Database $db): void
     screenshotSchemaTests($db);
     screenshotPolicyTests($db);
     screenshotUploadTests($db);
+    screenshotMeasureTests($db);
 }
 
 /** Fila minima de screenshots para probar el esquema. */
@@ -164,4 +165,31 @@ function screenshotUploadTests(Database $db): void
     $r = $up($query(), $jpeg);
     check($r[0] === 403 && ($r[1]['detail'] ?? '') === 'feature_not_contracted:pantallazos', 'a person without the function cannot send screenshots ' . $r[0]);
     echo 'PASS screenshot upload (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
+}
+
+function screenshotMeasureTests(Database $db): void
+{
+    $before = $GLOBALS['checks'];
+    [$t, $key, $token, $device, $user] = screenshotDevice($db);
+    $seq = 0;
+    $sync = fn (array $measures) => request('POST', '/client/sync', ['protocol_version' => 1, 'sequence' => ++$seq, 'policy_version' => 1, 'release_id' => null, 'screenshot_measures' => $measures],
+        $key, $token['access_token'], Util::uuid());
+    $m = fn (array $o = []) => $o + ['event_id' => Util::uuid(), 'taken_at' => gmdate('Y-m-d\TH:i:s\Z', time() - 120), 'monitor' => 0, 'source_width' => 1920, 'source_height' => 1080,
+        'width' => 1280, 'quality' => 60, 'grayscale' => false, 'bytes' => 81234, 'encode_ms' => 35];
+    $batch = [$m(), $m(['width' => 1600, 'bytes' => 120456]), $m(['monitor' => 1, 'grayscale' => true, 'bytes' => 52000])];
+    $r = expect($sync($batch), 200, 'sync with measures');
+    check(array_column($r['screenshot_measure_acks'] ?? [], 'status') === ['accepted', 'accepted', 'accepted'], 'each measure is acknowledged');
+    $count = fn () => (int) $db->one('SELECT COUNT(*) n FROM screenshot_measures WHERE tenant_id=? AND device_id=?', [$t, $device])['n'];
+    check($count() === 3, 'three measures stored');
+    $r = expect($sync($batch), 200, 'the same measures again');
+    check(array_column($r['screenshot_measure_acks'], 'status') === ['duplicate', 'duplicate', 'duplicate'] && $count() === 3, 'a repeated measure is a duplicate, not a new row');
+    $r = expect($sync([$m(['width' => 500]), $m()]), 200, 'a bad measure does not stop the sync');
+    check(array_column($r['screenshot_measure_acks'], 'status') === ['rejected', 'accepted'] && $count() === 4, 'only the bad measure is rejected');
+    $r = expect($sync([]), 200, 'a sync without measures');
+    check(!isset($r['screenshot_measure_acks']) || $r['screenshot_measure_acks'] === [], 'nothing to acknowledge without measures');
+    $db->run('UPDATE users SET plan_tenant_id=NULL,plan_id=NULL WHERE tenant_id=? AND id=?', [$t, $user]);
+    $db->run('UPDATE tenants SET default_plan_tenant_id=NULL,default_plan_id=NULL WHERE tenant_id=?', [$t]);
+    $r = expect($sync([$m()]), 200, 'a measure of a person without the function');
+    check(array_column($r['screenshot_measure_acks'], 'status') === ['accepted'] && $count() === 4, 'it is acknowledged and dropped (the agent stops resending it)');
+    echo 'PASS screenshot measures (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
 }
