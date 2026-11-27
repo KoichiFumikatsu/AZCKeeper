@@ -271,6 +271,20 @@ Comportamiento en `TickAsync` (la sesión hace un tick por pedido del servicio):
 5. `mode=send` para las firmas cuyo plan tenga `pantallazos`.
 6. Paso aparte (otro plan): que el cliente elija la frecuencia desde el Portal.
 
+## Resultado de la Parte 1, servidor (2026-11-27)
+
+- Commits en `motor-1125`: `06a2370` (0080, permiso y función apagada), `b1920b9` (regla), `b3fd0c5` (subida cifrada), `69a6657` (mediciones), `2e83fab` (limpieza), `12b205c` (lectura motor y llave), `1d9cb6d` (resumen de mediciones).
+- Pruebas (`tests/screenshots.php`): esquema 7, regla 30, subida 18, mediciones 18, limpieza 12, lectura 22, resumen 19. Suite del motor 1.105; navegador 259 + 259.
+- Cambios sobre el plan:
+  - Archivos en `<dir>/<empresa>/<2 hex del id>/<id>.bin` (no por fecha): así se encuentran solo con empresa e id.
+  - `screenshot_measures` lleva `interval_minutes`: con días = minutos, lo guardado por persona = promedio × imágenes por persona y día × intervalo medido, igual para 10, 15 o 30 (`stored_per_person_bytes`).
+  - La subida también exige la función `pantallazos` de la persona (403): un agente con una regla vieja no guarda nada.
+  - Una medición de una persona sin la función se confirma y se descarta (el agente deja de reenviarla).
+  - `tests/export-contract.py`: `screenshots` agregado a las rutas que se exportan (sin eso `/screenshots/{id}` no llegaba al contrato).
+  - YAML: `off` va entre comillas; sin ellas el lector lo convierte en «falso».
+  - La pantalla del motor de la Task 7 queda para antes de prender la medición: la ruta `GET /engine/screenshot-measures` ya existe y está probada; sin agente 4.0.31 no hay datos que mostrar.
+  - La función `pantallazos` no está en el plan «Completo» ni encendida para ningún cliente: la enciende Koichi.
+
 ## Self-review
 
 - Decisiones 2026-11-27: comprimir (Tasks 9, Parte 0), frecuencia 10/15/30 (Task 2), días = minutos (Tasks 3 y 5), sin cambio de pestaña (Task 9 solo por intervalo), sin IA (no aparece), leer la pantalla (Parte 0 decide ancho; límites hasta 1920), tres modos (Tasks 2, 9, 11), ancho/calidad/formato en la regla (Task 2; formato solo JPEG, explicado arriba).
