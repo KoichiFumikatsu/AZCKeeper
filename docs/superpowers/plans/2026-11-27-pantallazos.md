@@ -286,6 +286,18 @@ Comportamiento en `TickAsync` (la sesión hace un tick por pedido del servicio):
   - La función `pantallazos` está en el plan «Completo» (una prueba exige que tenga todas las funciones de persona, `tests/plans.php:16`), pero no está encendida para ningún cliente: sin `tenant_features` nadie se captura. La enciende Koichi.
   - Catálogo: grupo «Monitoreo y productividad», después de «Clasificación»; 24 funciones. Auditoría del panel (`k3.js`): «El equipo subió un pantallazo» y «Abrió un pantallazo».
   - Suite completa: 9.726 → 9.862 comprobaciones, en verde (commits hasta `f9a3094`).
+## Resultado de la Parte 2, agente (2026-11-27, Tasks 8 a 11)
+
+- Commits en `motor-1125`: `406ee63` (regla generada y límites), `58c51d3` (captura en la sesión), `bfa86e5` (canal sesión-servicio), `d9f5f5d` (cola cifrada, mediciones en la sync, subida).
+- Pruebas: 14 nuevas en `tests/Keeper.Agent.Tests/ScreenshotTests.cs`; todo el agente 775 + instalador 161 en verde. Rompiendo a propósito la regla de bloqueado/escritorio seguro, la prueba falla.
+- Cambios sobre el plan:
+  - `client-v4/tools/generate.mjs`: `ScreenshotSettings` va a `Policy.g.cs` (lo usa la política).
+  - Canal: tramas de 1 MiB (no 512 KiB): un JPEG de 600 KB en base64 no cabía en 512. Cada imagen lleva `ShotId` para el acuse.
+  - La subida que falla por red, 429 o 5xx no tumba la sync: la imagen queda para la siguiente vuelta. 403, 409, 413, 415 y 422 la borran y se anota.
+  - Las mediciones se descartan primero si el outbox se llena (como los logs).
+  - Al prender (o al iniciar la sesión) se espera un intervalo entero antes de la primera captura.
+- Task 12 sin hacer (no la puede hacer Claude): instalador con la versión de `SCREENSHOTS_MIN_AGENT`, registro de la versión por Koichi y prueba en un equipo con dos monitores. Riesgo a revisar en esa prueba: la sesión no declara su manejo de escala de pantalla (DPI); con escala de 125-150 % la captura podría salir reducida por Windows y leerse peor. Cambiarlo puede mover las ventanas de bloqueo y de aviso: se decide con el equipo real.
+
 ## Self-review
 
 - Decisiones 2026-11-27: comprimir (Tasks 9, Parte 0), frecuencia 10/15/30 (Task 2), días = minutos (Tasks 3 y 5), sin cambio de pestaña (Task 9 solo por intervalo), sin IA (no aparece), leer la pantalla (Parte 0 decide ancho; límites hasta 1920), tres modos (Tasks 2, 9, 11), ancho/calidad/formato en la regla (Task 2; formato solo JPEG, explicado arriba).
