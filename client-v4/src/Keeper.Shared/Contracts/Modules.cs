@@ -22,6 +22,9 @@ public interface IEventSink
 {
     Task EnqueueAsync(LocationPoint point, CancellationToken ct) => throw new NotSupportedException("location_sink_unavailable");
     Task EnqueueAsync(PowerScheduleRunReport run, CancellationToken ct) => throw new NotSupportedException("power_schedule_sink_unavailable");
+    /// Pantallazos (2026-11-27): medicion del modo medir (va al outbox) e imagen del modo enviar (va a la cola de imagenes).
+    Task EnqueueAsync(ScreenshotMeasure measure, CancellationToken ct) => throw new NotSupportedException("screenshot_sink_unavailable");
+    Task EnqueueAsync(ScreenshotShot shot, CancellationToken ct) => throw new NotSupportedException("screenshot_sink_unavailable");
     Task EnqueueAsync(Episode episode, CancellationToken ct);
     Task EnqueueAsync(LogEntry log, CancellationToken ct);
     Task EnqueueAsync(SyncRequestCommandResultsItem result, CancellationToken ct);
