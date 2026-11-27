@@ -1,7 +1,8 @@
 -- Pantallazos (decisiones de Koichi 2026-11-27, plan docs/superpowers/plans/2026-11-27-pantallazos.md): una fila por
 -- imagen subida (la imagen va cifrada en disco, fuera de la web: ScreenshotStore) y una por medicion del modo medir.
 -- Se guardan tantos dias como minutos tiene el intervalo (expires_at). La funcion 'pantallazos' no se enciende aqui
--- para ningun cliente: la enciende Koichi por plan.
+-- para ningun cliente (tenant_features): la enciende Koichi. Entra al plan Completo, que tiene todas las funciones de
+-- persona; una persona solo la tiene si su plan la incluye Y su empresa la tiene encendida (PersonPlans).
 CREATE TABLE IF NOT EXISTS screenshots (
   tenant_id BINARY(16) NOT NULL,
   id BINARY(16) NOT NULL,
@@ -56,3 +57,8 @@ CREATE TABLE IF NOT EXISTS screenshot_measures (
 INSERT INTO permissions (code, label, resource, action, delegable, platform_only)
 SELECT 'pantallazos.ver', 'pantallazos.ver', 'pantallazos', 'ver', 1, 0
 WHERE NOT EXISTS (SELECT 1 FROM permissions WHERE code = 'pantallazos.ver');
+
+INSERT INTO person_plan_items (tenant_id, plan_id, feature_code)
+SELECT p.tenant_id, p.id, 'pantallazos' FROM person_plans p
+WHERE p.tenant_id = 0x00000000000040008000000000000001 AND p.name = 'Completo'
+  AND NOT EXISTS (SELECT 1 FROM person_plan_items i WHERE i.tenant_id = p.tenant_id AND i.plan_id = p.id AND i.feature_code = 'pantallazos');

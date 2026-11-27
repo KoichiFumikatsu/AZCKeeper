@@ -41,7 +41,8 @@ function screenshotSchemaTests(Database $db): void
     check(!$fails(fn () => screenshotRow($db, $t, $device, ['event_id' => $first['event_id'], 'monitor' => 1])), 'the second monitor of the same capture is its own row');
     check((bool) $db->one("SELECT code FROM permissions WHERE code='pantallazos.ver'"), 'the permission to see screenshots exists');
     // La funcion no se enciende en la migracion (secondTenant enciende todas para las pruebas): la enciende Koichi por plan.
-    check(!str_contains(file_get_contents(dirname(__DIR__) . '/migrations/0080_screenshots.sql'), 'tenant_features'), 'the migration turns screenshots on for nobody');
+    check(!preg_match('/INSERT[^;]*tenant_features/i', (string) file_get_contents(dirname(__DIR__) . '/migrations/0080_screenshots.sql')), 'the migration turns screenshots on for nobody');
+    check((bool) $db->one("SELECT i.feature_code FROM person_plan_items i JOIN person_plans p ON p.tenant_id=i.tenant_id AND p.id=i.plan_id WHERE p.name='Completo' AND i.feature_code='pantallazos'"), 'the Completo plan includes screenshots (it has every person function)');
     echo 'PASS screenshot schema (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
 }
 
@@ -52,12 +53,12 @@ function screenshotSettings(array $over = []): array
         'variants' => [['width' => 1600, 'quality' => 60, 'grayscale' => false]]];
 }
 
-/** Plan de persona de la plataforma con todas las funciones de persona, pantallazos incluida (el plan Completo no la trae). */
-function screenshotPlan(Database $db): string
+/** Plan de persona de la plataforma con todas las funciones de persona; sin pantallazos si $with es false. */
+function screenshotPlan(Database $db, bool $with = true): string
 {
     $platform = Util::bin('00000000-0000-4000-8000-000000000001'); $plan = Util::bin(Util::uuid());
     $db->run("INSERT INTO person_plans (tenant_id,id,name,badge_label) VALUES (?,?,?,'P')", [$platform, $plan, 'Con pantallazos ' . substr(Util::uuid(), 0, 8)]);
-    foreach (Features::codes() as $f) { if (Features::CATALOG[$f]['level'] === 'person') { $db->run('INSERT INTO person_plan_items (tenant_id,plan_id,feature_code) VALUES (?,?,?)', [$platform, $plan, $f]); } }
+    foreach (Features::codes() as $f) { if (Features::CATALOG[$f]['level'] === 'person' && ($with || $f !== 'pantallazos')) { $db->run('INSERT INTO person_plan_items (tenant_id,plan_id,feature_code) VALUES (?,?,?)', [$platform, $plan, $f]); } }
     return $plan;
 }
 
@@ -69,6 +70,7 @@ function screenshotPolicyTests(Database $db): void
     $plan = screenshotPlan($db); $platform = Util::bin('00000000-0000-4000-8000-000000000001');
     $mine = secondTenantMember($db, $a); $other = secondTenantMember($db, $a);
     $db->run('UPDATE users SET plan_tenant_id=?,plan_id=? WHERE tenant_id=? AND id=?', [$platform, $plan, $t, $mine['id']]);
+    $db->run('UPDATE users SET plan_tenant_id=?,plan_id=? WHERE tenant_id=? AND id=?', [$platform, screenshotPlan($db, false), $t, $other['id']]);
     $body = fn (string $type, string $target, array $s) => ['name' => 'Pantallazos ' . substr(Util::uuid(), 0, 8), 'target_type' => $type, 'target_id' => Util::id($target), 'enabled' => true,
         'rules' => [], 'screenshots' => $s];
     $created = expect(adminRequest($admin, 'POST', '/policies', $body('firm', $a['firm_id'], screenshotSettings())), 201, 'a firm screenshot rule');
