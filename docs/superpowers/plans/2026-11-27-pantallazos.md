@@ -31,6 +31,7 @@
 | En el servidor | cada archivo cifrado (AES-256-GCM con la llave del servidor) | los pantallazos muestran casos de las firmas |
 | Quién elige la frecuencia en esta primera versión | Koichi, por firma (regla de firma, parte A de la fase 4) | que el cliente la elija desde el Portal es un paso aparte |
 | Quién ve | firma y jefe por la llave; Koichi en el motor; la persona no | cada imagen abierta queda en la auditoría |
+| Dos planes | Keeper decide si se captura (función `pantallazos`, por persona); el Portal decide si la firma los ve (Profesional sí, Básico no, decisión de Koichi 2026-11-27) | si no coinciden, se guardan pantallazos que nadie ve: el plan Profesional debe dar `pantallazos` en Keeper y el Básico no |
 
 ---
 
