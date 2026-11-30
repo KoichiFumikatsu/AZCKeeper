@@ -1,5 +1,5 @@
 {
-  "source_sha256": "030bbbc56c3513887b41eccd528b57dc1637a44a4becdccfe8260dc7c90737bf",
+  "source_sha256": "6271589f8fffb9d067c0edd2cf09cb7b382a8dba09d2736471c0193e587184c4",
   "paths": {
     "/me": {
       "get": {
@@ -28512,7 +28512,8 @@
               "name",
               "total",
               "scaled",
-              "self"
+              "self",
+              "key"
             ],
             "properties": {
               "name": {
@@ -28527,6 +28528,10 @@
               },
               "self": {
                 "type": "boolean"
+              },
+              "key": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{32}$"
               }
             }
           }
@@ -39912,7 +39917,8 @@
         "productive",
         "punctuality",
         "settings",
-        "data_through"
+        "data_through",
+        "key"
       ],
       "properties": {
         "period": {
@@ -40062,6 +40068,11 @@
               "type": "null"
             }
           ]
+        },
+        "key": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$",
+          "description": "Clave opaca de la persona que pide (la misma de su fila en /score/area). No se puede revertir ni usar en otras rutas."
         }
       }
     },

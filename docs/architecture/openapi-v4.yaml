@@ -23406,7 +23406,7 @@ components:
       type: object
       additionalProperties: false
       description: Puntaje de 0 a 100 de la persona que pide (GET /score con la llave, 2026-11-30). Sin ventanas, apps ni horas de llegada.
-      required: [period, days, total, scaled, attendance, productive, punctuality, settings, data_through]
+      required: [period, days, total, scaled, attendance, productive, punctuality, settings, data_through, key]
       properties:
         period:
           $ref: '#/components/schemas/ScorePeriod'
@@ -23495,6 +23495,10 @@ components:
           - type: string
             format: date-time
           - type: 'null'
+        key:
+          type: string
+          pattern: ^[0-9a-f]{32}$
+          description: Clave opaca de la persona que pide (la misma de su fila en /score/area). No se puede revertir ni usar en otras rutas.
     AreaScoreList:
       type: object
       additionalProperties: false
@@ -23509,7 +23513,7 @@ components:
           items:
             type: object
             additionalProperties: false
-            required: [name, total, scaled, self]
+            required: [name, total, scaled, self, key]
             properties:
               name:
                 type: string
@@ -23520,6 +23524,9 @@ components:
                 type: boolean
               self:
                 type: boolean
+              key:
+                type: string
+                pattern: ^[0-9a-f]{32}$
     PortalKeyMe:
       type: object
       additionalProperties: false
