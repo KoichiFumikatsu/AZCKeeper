@@ -225,7 +225,7 @@ function portalKeyCalls(Database $db, array $o, string $probe): array
         'listHolidayCalendars' => '/schedules/holiday-calendars', 'listAbsences' => "/absences?$d", 'listTenantDevices' => "/tenants/$tid/devices?limit=100", 'getDevice' => "/devices/$dev",
         'getTenantProtection' => "/tenants/$tid/protection", 'listSchedules' => '/schedules', 'getDoorDaily' => '/doors/daily?date=2026-09-10', 'listDoorPasses' => '/doors/passes?date=2026-09-10',
         'listInstallCoverage' => '/devices/install-coverage', 'getDeviceSecurity' => "/devices/$dev/security",
-        'listOrganization' => '/organization?limit=100', 'getPersonScore' => "/score?$d", 'listAreaScores' => "/score/area?$d", 'listTenants' => '/tenants', 'listDualJobAlerts' => '/reports/dual-job-alerts', 'getAppClassification' => '/app-classification', 'listDoors' => '/doors'];
+        'listOrganization' => '/organization?limit=100', 'getPersonScore' => "/score?$d", 'listAreaScores' => '/score/area?from=2026-09-10&to=2026-09-17', 'listTenants' => '/tenants', 'listDualJobAlerts' => '/reports/dual-job-alerts', 'getAppClassification' => '/app-classification', 'listDoors' => '/doors'];
 }
 
 /** Numeros de una respuesta, por ruta JSON, salvo los de configuracion. */

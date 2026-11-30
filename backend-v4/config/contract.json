@@ -1,5 +1,5 @@
 {
-  "source_sha256": "e462bcc83dbfe18c603d3d512c3f1d4eaf629dc4bad0f4548c26ba0a57a03587",
+  "source_sha256": "8ae5e7635dd81eb65e7cf224dc125b10c9dbb445146eec666c906d8c221884d7",
   "paths": {
     "/me": {
       "get": {
@@ -6488,6 +6488,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -6505,6 +6508,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
         "parameters": [
@@ -6526,7 +6532,7 @@
         ],
         "operationId": "listAreaScores",
         "summary": "Puntaje total de las personas del área de quien pide",
-        "description": "Solo con la llave del Portal a nombre de una persona (person=), pedido del Portal 2026-11-30. Nombre y total de las personas activas de su área en toda la empresa, de mayor a menor; self marca su fila. Sin firma, id ni desglose. Mismo periodo que /score.",
+        "description": "Solo con la llave del Portal a nombre de una persona (person=), pedido del Portal 2026-11-30. Nombre y total de las personas activas de su área en toda la empresa, de mayor a menor; self marca su fila. Sin firma, id ni desglose. Mismo periodo que /score. Mínimo 7 días (422 area_period_too_short): con menos se deduciría la llegada o una ausencia de un compañero. ",
         "security": [
           {
             "portalKey": []
@@ -6547,6 +6553,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -6564,6 +6573,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
         "parameters": [

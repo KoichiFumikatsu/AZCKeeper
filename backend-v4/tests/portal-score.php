@@ -126,6 +126,16 @@ function portalPersonLookupTests(Database $db): void
     $rows = $db->run("SELECT http_status,target_user_id,subject_kind,outcome FROM portal_requests WHERE tenant_id=? AND key_id=? AND operation='lookupPortalPerson' ORDER BY at", [$t, Util::bin($key['id'])])->fetchAll();
     check(count($rows) === 4 && $rows[0]['target_user_id'] === $o['juan']['id'] && $rows[0]['subject_kind'] === null
         && (int) $rows[3]['http_status'] === 404 && $rows[3]['outcome'] === 'denied' && $rows[3]['target_user_id'] === null, 'found and not found are logged ' . json_encode(array_column($rows, 'http_status')));
+    // Aislamiento: el mismo tipo de numero en otra empresa, o en una fuente que no es la duena de 'personas', no se encuentra.
+    $other = secondTenant($db); $ot = $other['tenant_id']; $osrc = Util::bin(Util::uuid());
+    $db->run("INSERT INTO data_sources (tenant_id,id,name,kind,config_ciphertext) VALUES (?,?,'One otra empresa','rest','')", [$ot, $osrc]);
+    $db->run("INSERT INTO data_domain_owners (tenant_id,domain,source_id) VALUES (?,'personas',?)", [$ot, $osrc]);
+    $db->run("INSERT INTO entity_links (tenant_id,entity_type,entity_id,source_id,external_id,link_method) VALUES (?,'user',?,?,'emp-201','manual')", [$ot, $other['id'], $osrc]);
+    check($find('emp-201')[0] === 404, 'a number of another company is not found');
+    $stray = Util::bin(Util::uuid());
+    $db->run("INSERT INTO data_sources (tenant_id,id,name,kind,config_ciphertext) VALUES (?,?,'Otra fuente','rest','')", [$t, $stray]);
+    $db->run("INSERT INTO entity_links (tenant_id,entity_type,entity_id,source_id,external_id,link_method) VALUES (?,'user',?,?,'emp-301','manual')", [$t, $o['bl2']['id'], $stray]);
+    check($find('emp-301')[0] === 404, 'a number from a source that does not own people is not found');
     echo 'PASS portal person lookup (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
 }
 
@@ -192,13 +202,14 @@ function portalAreaScoreTests(Database $db): void
     scoreFixture($db, $o, 'juan');
     portalKeyMoveToNewFirm($db, $o, ['agTorre'], 'Firma B', '2026-09-02 12:00:00');
     $db->run("UPDATE users SET status='inactive' WHERE tenant_id=? AND id=?", [$t, $o['coord2']['id']]);
-    $q = '/score/area?from=2026-09-14&to=2026-09-19';
+    $q = '/score/area?from=2026-09-14&to=2026-09-21';
     [$s, $j] = portalKeyRequest($key, 'GET', $q, null, 'person=' . Util::id($o['juan']['id']));
     check($s === 200 && array_column($j['data'], 'name') === ['juan', 'ag808', 'agTorre', 'bl1'], 'her area, all firms, active people, best first ' . json_encode($j));
     // Util::json no conserva el ",0": un total redondo llega como entero. Se compara como numero.
     $row = fn (array $r): array => ['name' => $r['name'], 'total' => $r['total'] === null ? null : (float) $r['total'], 'scaled' => $r['scaled'], 'self' => $r['self']];
-    check(array_keys($j['data'][0]) === ['name', 'total', 'scaled', 'self'] && $row($j['data'][0]) === ['name' => 'juan', 'total' => 56.2, 'scaled' => false, 'self' => true]
+    check(array_keys($j['data'][0]) === ['name', 'total', 'scaled', 'self'] && $row($j['data'][0]) === ['name' => 'juan', 'total' => 42.0, 'scaled' => false, 'self' => true]
         && $row($j['data'][1]) === ['name' => 'ag808', 'total' => 0.0, 'scaled' => false, 'self' => false], 'only name, total, scaled and which row is hers');
+    check((portalKeyRequest($key, 'GET', '/score/area?from=2026-09-14&to=2026-09-20', null, 'person=' . Util::id($o['juan']['id']))[1]['detail'] ?? null) === 'area_period_too_short', 'the area table needs at least 7 days');
     check(!str_contains(json_encode($j), Util::id($o['agTorre']['id'])) && !str_contains(json_encode($j), 'Firma B'), 'no ids and no firm');
     $other = portalKeyRequest($key, 'GET', $q, null, 'person=' . Util::id($o['bl1']['id']))[1]['data'];
     check(array_column($other, 'self', 'name')['bl1'] === true && !in_array('zafra', array_column($other, 'name'), true), 'each one sees her row marked; other areas stay out');

@@ -4174,6 +4174,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PersonScore'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -4186,6 +4188,8 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
       parameters:
       - $ref: '#/components/parameters/From'
       - $ref: '#/components/parameters/To'
@@ -4197,7 +4201,7 @@ paths:
       - admin
       operationId: listAreaScores
       summary: Puntaje total de las personas del área de quien pide
-      description: Solo con la llave del Portal a nombre de una persona (person=), pedido del Portal 2026-11-30. Nombre y total de las personas activas de su área en toda la empresa, de mayor a menor; self marca su fila. Sin firma, id ni desglose. Mismo periodo que /score.
+      description: 'Solo con la llave del Portal a nombre de una persona (person=), pedido del Portal 2026-11-30. Nombre y total de las personas activas de su área en toda la empresa, de mayor a menor; self marca su fila. Sin firma, id ni desglose. Mismo periodo que /score. Mínimo 7 días (422 area_period_too_short): con menos se deduciría la llegada o una ausencia de un compañero.'
       security:
       - portalKey: []
       x-tenant-boundary: Tenant de la llave; el área de la persona que pide.
@@ -4210,6 +4214,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AreaScoreList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -4222,6 +4228,8 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
       parameters:
       - $ref: '#/components/parameters/From'
       - $ref: '#/components/parameters/To'
