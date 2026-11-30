@@ -22,7 +22,7 @@ Y una tabla de ajustes con fecha desde la que rigen (migración 0081), que se ca
 2. **Tolerancia de la puntualidad = el margen que ya tiene la empresa** (`punctuality_margins`, el mismo del reporte de presencia; hoy 15 minutos en Grupo AZC). No hay una segunda tolerancia. El límite donde la puntualidad llega a 0 (60 minutos) sí es un ajuste del puntaje.
 3. **Día asistido = actividad en su equipo o paso de entrada por puerta ese día** (la misma fuente que la hora de llegada de los reportes).
 4. **Los ajustes rigen desde una fecha.** Cambiar un peso no cambia los periodos anteriores al cambio.
-5. El tiempo esperado del tiempo productivo es la jornada de todos los días que cuentan, no solo de los días con datos del equipo (30 de noviembre, tras el caso del Portal de 1 día de 20 que daba 71,5; el dueño no marcó preferencia y se aplicó la recomendada).
+5. Tiempo productivo (30 de noviembre, tras el caso del Portal de 1 día de 20 que daba 71,5): un día no asistido (sin equipo ni puerta) entra en lo esperado con 0; un día solo con puerta queda fuera; vacío solo si no queda ninguna jornada esperada; si va vacío, el total suma asistencia y puntualidad.
 6. Opción A: se calcula en cada pedido con lo que Keeper ya tiene; si el área grande no cabe (sección 9), se pasa a guardar el puntaje por persona y día (opción B), con una nueva consulta al dueño.
 
 ## 3. Lo medido en devkeep (30 de noviembre, solo lectura)
@@ -54,7 +54,11 @@ Y una tabla de ajustes con fecha desde la que rigen (migración 0081), que se ca
 
 **Asistencia** = peso × (días asistidos ÷ días que cuentan). Asistido: día que cuenta con datos del equipo (la definición `REPORTED` de `ProductivityFormula`) o con un paso de entrada por puerta.
 
-**Tiempo productivo** = peso × mín(1, P ÷ J). **J = la jornada de todos los días que cuentan** (la del calendario, `workday_seconds`, haya o no datos del equipo); P = el tiempo productivo de esos días (`ProductivityFormula`: en uso, en apps y sitios productivos; 0 en un día sin datos del equipo). Productivo = la clasificación actual de apps y sitios (base, empresa y excepciones por área o cargo). Así, faltar baja la asistencia y también el tiempo productivo: quien viene 1 día de 20, al 100 % y a tiempo, saca 24,0 y no 71,5 (caso del Portal, 30 de noviembre; el dueño no eligió entre las opciones y se tomó la recomendada). Costo aceptado: cuando hay días sin datos del equipo, este número no coincide con el porcentaje de productividad del panel (que deja fuera esos días, decisión del 24 de noviembre), y un día en que el agente no reportó suma 0 productivo.
+**Tiempo productivo** = peso × mín(1, P ÷ J), día por día según el día (decisión del dueño, 30 de noviembre):
+- día con datos del equipo: su jornada entra en J y su tiempo productivo en P;
+- día sin datos del equipo y sin paso de entrada por puerta (no asistió): su jornada entra en J y suma 0 a P;
+- día solo con puerta (asistió con el equipo apagado): queda fuera de J y de P, no suma ni resta.
+J es la jornada del calendario (`workday_seconds`); P, el tiempo en uso en apps y sitios productivos (`ProductivityFormula`, con la clasificación actual: base, empresa y excepciones por área o cargo). **Si J = 0** (todos los días que cuentan fueron solo con puerta), **esta parte va vacía** (`null`), no en 0; quien faltó todo el periodo tiene J > 0 y saca 0. Así, quien viene 1 día de 20, al 100 % y a tiempo, saca 24,0 y no 71,5 (caso del Portal). Costo aceptado: cuando hay días no asistidos, este número no coincide con el porcentaje de productividad del panel (que deja fuera los días sin datos, decisión del 24 de noviembre).
 
 **Puntualidad**, día por día sobre los días asistidos que tienen hora de llegada (un día con datos del equipo pero sin hora de llegada cuenta como asistido y no entra en la puntualidad):
 - llegada = la de los reportes (primera actividad del equipo; si no hay, primer paso de entrada por puerta); entrada esperada = `ActivityCalendar::scheduledStart`;
@@ -66,7 +70,7 @@ Y una tabla de ajustes con fecha desde la que rigen (migración 0081), que se ca
 
 **Pesos** = los vigentes el día `mín(to, hoy)`. El límite L va día por día (decisión 4).
 
-**Total** = suma de los tres puntos, con un decimal. Si no contó ningún día, `total` y los puntos van `null` (no 0).
+**Total** = suma de los tres puntos, con un decimal. Si no contó ningún día, `total` y los puntos van `null` (no 0). Si solo el tiempo productivo va vacío, el total suma asistencia y puntualidad (decisión del dueño, 30 de noviembre; con los pesos de hoy, máximo 50).
 
 **Respuesta 200:**
 
@@ -140,7 +144,7 @@ El margen no está aquí: se sigue cambiando donde ya se cambia (`ScheduleSettin
 En la suite de MySQL (`tests/mysql-smoke.ps1`), un archivo nuevo de pruebas del puntaje:
 
 - Búsqueda: persona activa, inactiva, de AZC sin firma, número inexistente (404), número mal formado (422), con `Keeper-On-Behalf` (422), fila en el registro con destino.
-- Puntaje: día completo a tiempo; 10 minutos tarde con margen 15 (1); 35 minutos (0,556); 60 o más (0); límite cambiado a mitad del periodo; margen de la empresa distinto (la tolerancia lo sigue); día solo con puerta (asistido, 0 productivo ese día); 1 día de 20 al 100 % (24,0); festivo y ausencia de jornada completa (no cuentan); ausencia parcial (baja J); día futuro (no cuenta); ningún día (null); pesos tomados en `mín(to, hoy)`; 63 días (422); firma y jefe (403 `subject_route`).
+- Puntaje: día completo a tiempo; 10 minutos tarde con margen 15 (1); 35 minutos (0,556); 60 o más (0); límite cambiado a mitad del periodo; margen de la empresa distinto (la tolerancia lo sigue); día solo con puerta (asistido, fuera del tiempo productivo; si todos son así, productivo vacío y total = asistencia + puntualidad); 1 día de 20 al 100 % (24,0); faltar todo el periodo (0, no vacío); festivo y ausencia de jornada completa (no cuentan); ausencia parcial (baja J); día futuro (no cuenta); ningún día (null); pesos tomados en `mín(to, hoy)`; 63 días (422); firma y jefe (403 `subject_route`).
 - Área: personas de varias firmas en la misma área, solo nombre, total y `self`, orden, inactivos fuera, persona sin área (lista vacía), otra área no aparece.
 - La parte ya transcurrida de hoy no lleva prueba propia: dependería de la hora a la que corre la suite. La calcula `ActivityCalendar::workday`, la misma jornada del reporte de productividad.
 - Contrato: YAML, `config/contract.json` exportado y las tres rutas en la lista blanca del Portal.
