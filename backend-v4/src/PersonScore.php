@@ -99,14 +99,20 @@ final class PersonScore
             $timed++;
             $punctual += self::punctuality((int) $r['late_seconds'], max(0, (int) $r['margin_minutes']), ScoreSettings::at($history, (string) $r['day'])['late_limit_minutes']);
         }
-        // Sin jornada esperada (todos los dias que cuentan fueron solo con puerta): tiempo productivo vacio, no 0; el total
-        // suma asistencia y puntualidad (decision de Koichi 2026-11-30).
+        // Sin jornada esperada (todos los dias que cuentan fueron solo con puerta): tiempo productivo vacio, no 0.
         $raw = $counted === 0 ? [null, null, null] : [$w['attendance_weight'] * $attended / $counted,
             $j > 0 ? $w['productive_weight'] * min(1, $p / $j) : null, $w['punctuality_weight'] * ($timed > 0 ? $punctual / $timed : 0)];
         $points = array_map(static fn (int|float|null $x): ?float => $x === null ? null : round($x, 1), $raw);
+        // Total (decision de Koichi 2026-11-30): suma de las tres partes. Sin tiempo productivo se escala a 100 con los pesos de
+        // asistencia y puntualidad vigentes y se marca scaled; si esos dos pesos son 0 no hay con que escalar: vacio.
+        $total = null; $scaled = false;
+        if ($counted > 0 && $raw[1] !== null) { $total = round($raw[0] + $raw[1] + $raw[2], 1); }
+        elseif ($counted > 0 && $w['attendance_weight'] + $w['punctuality_weight'] > 0) {
+            $total = round(($raw[0] + $raw[2]) / ($w['attendance_weight'] + $w['punctuality_weight']) * 100, 1); $scaled = true;
+        }
         $last = $rows === [] ? null : $rows[array_key_last($rows)];
         return ['days' => ['counted' => $counted, 'attended' => $attended],
-            'total' => $counted === 0 ? null : round(array_sum(array_filter($raw, static fn (int|float|null $x): bool => $x !== null)), 1),
+            'total' => $total, 'scaled' => $scaled,
             'attendance' => ['achieved' => $attended, 'expected' => $counted, 'points' => $points[0], 'max' => $w['attendance_weight']],
             'productive' => ['achieved_seconds' => $p, 'expected_seconds' => $j, 'points' => $points[1], 'max' => $w['productive_weight']],
             'punctuality' => ['achieved' => round($punctual, 2), 'expected' => $timed, 'points' => $points[2], 'max' => $w['punctuality_weight']],

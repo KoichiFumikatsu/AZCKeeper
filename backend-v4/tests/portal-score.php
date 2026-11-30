@@ -65,7 +65,7 @@ function scoreFormulaTests(): void
     check($s['attendance'] === ['achieved' => 3, 'expected' => 4, 'points' => 22.5, 'max' => 30], 'attendance is proportional');
     check($s['productive'] === ['achieved_seconds' => 32400, 'expected_seconds' => 97200, 'points' => 16.7, 'max' => 50], 'days with computer and days not attended enter productive time; the door-only day stays out');
     check($s['punctuality']['expected'] === 3 && $s['punctuality']['points'] === 17.0, 'punctuality averages the attended days ' . json_encode($s['punctuality']));
-    check($s['total'] === 56.2 && $s['settings'] === ['margin_minutes' => 15, 'limit_minutes' => 60], 'the total adds the three parts');
+    check($s['total'] === 56.2 && $s['scaled'] === false && $s['settings'] === ['margin_minutes' => 15, 'limit_minutes' => 60], 'the total adds the three parts');
     // Caso del Portal: 1 dia de 20, al 100 % y a tiempo, sin puerta los otros 19: 24,0 y no 71,5. Faltar todo: 0, no vacio.
     $absent = fn (int $from, int $n): array => array_map(fn (int $i): array => $day(sprintf('2026-10-%02d', $i), 32400, false, null, 0, 0, 15, false), range($from, $from + $n - 1));
     check(PersonScore::compute(array_merge([$day('2026-10-01', 32400, true, 0, 32400, 32400)], $absent(2, 19)), [], '2026-10-20')['total'] === 24.0, 'coming 1 day of 20 lowers attendance and productive time');
@@ -81,7 +81,18 @@ function scoreFormulaTests(): void
     $s = PersonScore::compute([$rows[3]], [], '2026-09-17');
     check($s['total'] === null && $s['attendance']['points'] === null && $s['days']['counted'] === 0, 'no counted day gives an empty score');
     $s = PersonScore::compute([$rows[2]], [], '2026-09-16');
-    check($s['productive']['points'] === null && $s['productive']['expected_seconds'] === 0 && $s['attendance']['points'] === 30.0 && $s['punctuality']['points'] === 20.0 && $s['total'] === 50.0, 'door-only days: productive time empty, total is attendance plus punctuality');
+    check($s['productive']['points'] === null && $s['productive']['expected_seconds'] === 0 && $s['attendance']['points'] === 30.0 && $s['punctuality']['points'] === 20.0
+        && $s['total'] === 100.0 && $s['scaled'] === true, 'door-only days on time: total scaled to 100 without productive time');
+    // Tarde la mitad de las veces (una a tiempo, otra desde el limite): (30 + 10) / 50 * 100 = 80.
+    $doors = [$day('2026-09-16', 32400, false, 0), $day('2026-09-17', 32400, false, 3600)];
+    $s = PersonScore::compute($doors, [], '2026-09-17');
+    check($s['total'] === 80.0 && $s['scaled'] === true, 'late half the time with door only scales to 80');
+    // El divisor sigue a los pesos: con 50/30/20, (50 + 10) / 70 * 100 = 85.7.
+    $w = ['from_day' => '2026-01-01', 'attendance_weight' => 50, 'productive_weight' => 30, 'punctuality_weight' => 20, 'late_limit_minutes' => 60];
+    check(PersonScore::compute($doors, [$w], '2026-09-17')['total'] === 85.7, 'the divisor follows the weights');
+    // Sin peso de asistencia ni de puntualidad no hay con que escalar: vacio y sin marca.
+    $s = PersonScore::compute([$rows[2]], [['attendance_weight' => 0, 'productive_weight' => 100, 'punctuality_weight' => 0] + $w], '2026-09-16');
+    check($s['total'] === null && $s['scaled'] === false, 'nothing to scale with: empty total');
     // Con datos del equipo y sin hora de llegada: asistido, fuera de la puntualidad. Margen -1 (antes de la primera fila) es 0.
     $s = PersonScore::compute([$day('2026-09-14', 32400, true, null, 32400, 0, 15, false)], [], '2026-09-14');
     check($s['days']['attended'] === 1 && $s['punctuality']['expected'] === 0 && $s['punctuality']['points'] === 0.0, 'attended without arrival time stays out of punctuality');
@@ -148,7 +159,7 @@ function portalScoreRouteTests(Database $db): void
     $week = '/score?from=2026-09-14&to=2026-09-19';
     [$s, $j] = portalKeyRequest($key, 'GET', $week, null, $me);
     check($s === 200 && $j['total'] === 56.2 && $j['days'] === ['counted' => 4, 'attended' => 3], 'the person gets her score ' . json_encode($j));
-    check(array_keys($j) === ['period', 'days', 'total', 'attendance', 'productive', 'punctuality', 'settings', 'data_through'], 'only the score: no windows, apps or arrival times');
+    check(array_keys($j) === ['period', 'days', 'total', 'scaled', 'attendance', 'productive', 'punctuality', 'settings', 'data_through'], 'only the score: no windows, apps or arrival times');
     check($j['period'] === ['from' => '2026-09-14', 'to' => '2026-09-19'] && $j['settings'] === ['margin_minutes' => 15, 'limit_minutes' => 60], 'the tolerance is the company margin');
     // El margen de la empresa manda: con 40 minutos, llegar 35 tarde ya no resta.
     $db->run("INSERT INTO punctuality_margins (tenant_id,from_day,minutes) VALUES (?,'2026-09-01',40)", [$t]);

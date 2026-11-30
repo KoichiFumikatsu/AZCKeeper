@@ -1,5 +1,5 @@
 {
-  "source_sha256": "4b25a11ed1413777b0b5c795aa4a0ba30328dacddac99e39b9c0d2b5b2a21d42",
+  "source_sha256": "cd6ac528858ed80addcad6b81728b5b806c7a0f23634a5dd7f11635a1e4f4292",
   "paths": {
     "/me": {
       "get": {
@@ -39383,6 +39383,7 @@
         "period",
         "days",
         "total",
+        "scaled",
         "attendance",
         "productive",
         "punctuality",
@@ -39413,6 +39414,10 @@
         },
         "total": {
           "$ref": "#/components/schemas/ScorePoints"
+        },
+        "scaled": {
+          "type": "boolean",
+          "description": "true si el total se escaló a 100 sin tiempo productivo (solo días con puerta, sin datos del equipo)."
         },
         "attendance": {
           "type": "object",
