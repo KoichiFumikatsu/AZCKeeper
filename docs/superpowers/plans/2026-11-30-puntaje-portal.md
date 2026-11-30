@@ -1236,7 +1236,7 @@ git commit -m "Plan del puntaje del Portal: resultado" -m "Co-Authored-By: Claud
 
 ```bash
 cd /c/Users/FumiWork/Documents/AZCKeeper-motor-dk
-git cherry-pick 00cde80 084914a ff06216 a5e982f cb5ec2e dde94b2   # Tasks 1, 2, 3, 4, 4b y 5 (sin cb5ec2e, area() lee un scaled que compute no devuelve)
+git cherry-pick 00cde80 084914a ff06216 a5e982f cb5ec2e dde94b2 33c971b   # Tasks 1, 2, 3, 4, 4b, 5 y arreglos de la revision final (sin cb5ec2e, area() lee un scaled que compute no devuelve; sin 33c971b, no hay minimo de 7 dias)
 ```
 
 En cada conflicto: dejar las líneas de la rama de devkeep (sin `listUserScreenshots`, `getScreenshot`, `screenshotTests`, `"screenshots"` en `admin_roots`) y sumar solo lo del puntaje. Nunca resolver `backend-v4/config/contract.json` a mano: regenerarlo con `python backend-v4/tests/export-contract.py` y agregarlo.
@@ -1308,3 +1308,29 @@ ssh azc-root "cd /home/keeper/web/devkeep.azclegal.com/public_html && su -s /bin
 - `/portal/v1/score` y `/portal/v1/people/by-one` sin llave responden 401.
 - El Portal pide `/score/area` para una persona del área de 117 personas con 62 días y reporta el tiempo de respuesta.
 - Vigilancia del registro del servidor una hora (syncs 200, sin 5xx), y aviso a la sesión del Portal.
+
+## Resultado
+
+Construido el 30 de noviembre de 2026 en `motor-1125`, con un agente por tarea y una revision de cada tarea (requisitos y calidad), mas una revision final de toda la funcion. Nada publicado ni subido.
+
+| Tarea | Commit | Pruebas |
+|---|---|---|
+| 1. Ajustes con fecha, 0081, comando | 00cde80 | score settings, 10 |
+| 2. Calculo (`compute`) | 084914a | score formula, 17 (20 tras la 4b) |
+| 3. Busqueda por numero de One | ff06216 | portal person lookup, 7 (9 tras los arreglos) |
+| 4. `GET /score` | a5e982f | portal score route, 15 |
+| 4b. Total escalado y `scaled` | cb5ec2e | score formula, 20 |
+| 5. `GET /score/area` | dde94b2 | portal area score, 7 (8 tras los arreglos) |
+| Arreglos de la revision final | 33c971b | minimo de 7 dias, 400/503 en el contrato, aislamiento de la busqueda |
+
+Suite completa: `SMOKE PASS: 9937 assertions` (antes de la funcion: 9875). El contrato regenerado no cambia (`contract.json` coincide con el YAML).
+
+Desvios del plan:
+- Lo de `listAreaScores` (rutas del Portal, lista de `person`, despacho, `READ_ONLY`) paso de la Task 4 a la 5, junto con su ruta del contrato.
+- Regla del tiempo productivo cambiada dos veces por Koichi durante la construccion (decision 5 de la spec); se agrego la Task 4b.
+- `Util::json` no conserva el ",0" de un numero redondo: las pruebas HTTP comparan totales como numero.
+- La descripcion de `/score/area` va entre comillas simples en el YAML porque contiene ": ".
+- Revision final: la Task 7 omitia la 4b y la Task 8 no medía la consulta real. Koichi decidio minimo de 7 dias en la tabla del area y medicion con EXPLAIN real antes y un pedido controlado despues.
+- Los commits 084914a, ff06216, a5e982f, cb5ec2e y dde94b2 llevan la firma de Claude Sonnet 5.5 (el modelo de esos agentes).
+
+Menores que quedan (no bloquean): desempate por nombre con `<=>` sin collation; sin prueba de "vacios al final" ni de empate en el area; `lookup()` repite el preambulo de `firms()` y un 404 no deja gastado el numero de un solo uso (igual que los 422/429 de `firms()`); sin prueba de base de datos de los CHECK de la 0081; `--limit` mayor de 65535 lo rechaza la base y no la validacion.
