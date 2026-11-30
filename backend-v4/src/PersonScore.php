@@ -11,6 +11,8 @@ namespace Keeper;
 final class PersonScore
 {
     public const MAX_DAYS = 62;
+    /** Tabla del area: minimo 7 dias (decision de Koichi 2026-11-30): con menos se deduce la llegada o una ausencia de un companero. */
+    public const AREA_MIN_DAYS = 7;
 
     public function __construct(private Database $db, private array $c) {}
 
@@ -28,6 +30,7 @@ final class PersonScore
     public function area(): array
     {
         $s = $this->subject(); [$from, $to] = self::period(); $t = $this->c['tenant_id'];
+        if ((new \DateTimeImmutable($from))->diff(new \DateTimeImmutable($to))->days < self::AREA_MIN_DAYS) { throw new ApiError(422, 'validation_failed', [], 'area_period_too_short'); }
         $period = ['from' => $from, 'to' => $to];
         $area = $this->db->one('SELECT u.area_id,o.placeholder FROM users u JOIN org_units o ON o.tenant_id=u.tenant_id AND o.id=u.area_id WHERE u.tenant_id=? AND u.id=?', [$t, $s->id]);
         if (!$area || $area['placeholder']) { return AdminApi::response(['period' => $period, 'data' => []]); }
