@@ -23362,7 +23362,7 @@ components:
       type: object
       additionalProperties: false
       description: Puntaje de 0 a 100 de la persona que pide (GET /score con la llave, 2026-11-30). Sin ventanas, apps ni horas de llegada.
-      required: [period, days, total, attendance, productive, punctuality, settings, data_through]
+      required: [period, days, total, scaled, attendance, productive, punctuality, settings, data_through]
       properties:
         period:
           $ref: '#/components/schemas/ScorePeriod'
@@ -23379,6 +23379,9 @@ components:
               minimum: 0
         total:
           $ref: '#/components/schemas/ScorePoints'
+        scaled:
+          type: boolean
+          description: true si el total se escaló a 100 sin tiempo productivo (solo días con puerta, sin datos del equipo).
         attendance:
           type: object
           additionalProperties: false
