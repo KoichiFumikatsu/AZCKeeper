@@ -1,5 +1,5 @@
 {
-  "source_sha256": "48259af41ea5f5ab519b4027ee962d67df3fec69afb62db9c919b948892756f6",
+  "source_sha256": "fdd5b983403c8dae9f2a82b22e25e96d905d9accedcba6611d3b9338501dae87",
   "paths": {
     "/me": {
       "get": {
@@ -6865,6 +6865,65 @@
           }
         ],
         "x-permission": "roles.ver"
+      }
+    },
+    "/score": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "getPersonScore",
+        "summary": "Puntaje de 0 a 100 de la persona que pide",
+        "description": "Solo con la llave del Portal a nombre de una persona (person=), pedido del Portal 2026-11-30. Asistencia, tiempo productivo y puntualidad del periodo (from incluido, to excluido, hasta 62 días). Sin ventanas, apps ni horas de llegada.",
+        "security": [
+          {
+            "portalKey": []
+          }
+        ],
+        "x-tenant-boundary": "Tenant de la llave; solo la persona que pide.",
+        "x-resources": [
+          "PersonScore"
+        ],
+        "responses": {
+          "200": {
+            "description": "Puntaje",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonScore"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/From"
+          },
+          {
+            "$ref": "#/components/parameters/To"
+          }
+        ],
+        "x-permission": "reportes.ver",
+        "x-max-body-bytes": 0
       }
     },
     "/reports/productivity": {
@@ -26451,7 +26510,7 @@
         "type": "string",
         "format": "date"
       },
-      "description": "Exclusivo. Máximo 31 días detalle/dashboard, 366 en productivity."
+      "description": "Exclusivo. Máximo 31 días detalle/dashboard, 62 en puntaje, 366 en productivity."
     },
     "Area": {
       "name": "area_id",
@@ -39726,6 +39785,167 @@
         }
       }
     },
+    "PersonScore": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Puntaje de 0 a 100 de la persona que pide (GET /score con la llave, 2026-11-30). Sin ventanas, apps ni horas de llegada.",
+      "required": [
+        "period",
+        "days",
+        "total",
+        "attendance",
+        "productive",
+        "punctuality",
+        "settings",
+        "data_through"
+      ],
+      "properties": {
+        "period": {
+          "$ref": "#/components/schemas/ScorePeriod"
+        },
+        "days": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "counted",
+            "attended"
+          ],
+          "properties": {
+            "counted": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "attended": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "total": {
+          "$ref": "#/components/schemas/ScorePoints"
+        },
+        "attendance": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "achieved",
+            "expected",
+            "points",
+            "max"
+          ],
+          "properties": {
+            "achieved": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "expected": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "points": {
+              "$ref": "#/components/schemas/ScorePoints"
+            },
+            "max": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100
+            }
+          }
+        },
+        "productive": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "achieved_seconds",
+            "expected_seconds",
+            "points",
+            "max"
+          ],
+          "properties": {
+            "achieved_seconds": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "expected_seconds": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "points": {
+              "$ref": "#/components/schemas/ScorePoints"
+            },
+            "max": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100
+            }
+          }
+        },
+        "punctuality": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "achieved",
+            "expected",
+            "points",
+            "max"
+          ],
+          "properties": {
+            "achieved": {
+              "type": "number",
+              "minimum": 0
+            },
+            "expected": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "points": {
+              "$ref": "#/components/schemas/ScorePoints"
+            },
+            "max": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100
+            }
+          }
+        },
+        "settings": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "margin_minutes",
+            "limit_minutes"
+          ],
+          "properties": {
+            "margin_minutes": {
+              "oneOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "limit_minutes": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "data_through": {
+          "oneOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
     "PersonSourceRefresh": {
       "type": "object",
       "additionalProperties": false,
@@ -43231,6 +43451,36 @@
           ]
         }
       }
+    },
+    "ScorePeriod": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "to"
+      ],
+      "properties": {
+        "from": {
+          "type": "string",
+          "format": "date"
+        },
+        "to": {
+          "type": "string",
+          "format": "date"
+        }
+      }
+    },
+    "ScorePoints": {
+      "oneOf": [
+        {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "ScreenshotDay": {
       "type": "object",

@@ -8,6 +8,7 @@ function portalScoreTests(Database $db): void
     scoreSettingsTests($db);
     scoreFormulaTests();
     portalPersonLookupTests($db);
+    portalScoreRouteTests($db);
 }
 
 /** Comando de ajustes: salida y codigo de salida. */
@@ -114,4 +115,59 @@ function portalPersonLookupTests(Database $db): void
     check(count($rows) === 4 && $rows[0]['target_user_id'] === $o['juan']['id'] && $rows[0]['subject_kind'] === null
         && (int) $rows[3]['http_status'] === 404 && $rows[3]['outcome'] === 'denied' && $rows[3]['target_user_id'] === null, 'found and not found are logged ' . json_encode(array_column($rows, 'http_status')));
     echo 'PASS portal person lookup (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
+}
+
+/**
+ * Semana del 14 al 18 de septiembre de 2026 de una persona de accessOrg (horario 8:00-17:00 de Bogota, todos los dias):
+ * 14 y 15 con datos del equipo, llegada a las 8:05 y a las 8:35, 4,5 h productivas cada dia; 16 solo con puerta a las
+ * 8:00; 17 de vacaciones todo el dia; 18 sin nada.
+ */
+function scoreFixture(Database $db, array $o, string $who): void
+{
+    $t = $o['tenant']; $u = $o[$who]['id'];
+    $a = $db->one('SELECT id FROM user_assignments WHERE tenant_id=? AND user_id=? ORDER BY starts_at DESC LIMIT 1', [$t, $u])['id'];
+    foreach (['2026-09-14' => '13:05:00', '2026-09-15' => '13:35:00'] as $day => $first) {
+        $db->run("INSERT INTO day_summary (tenant_id,day,user_id,user_assignment_id,active_seconds,idle_seconds,productive_seconds,expected_seconds,coverage_percent,productivity_percent,calculation_version,timezone,calculated_at,data_through,first_activity)
+            VALUES (?,?,?,?,28800,600,16200,32400,90,50,'score-test','America/Bogota',?,?,?)", [$t, $day, $u, $a, "$day 23:00:00", "$day 23:00:00", "$day $first"]);
+    }
+    $door = Util::bin(Util::uuid());
+    $db->run("INSERT INTO doors (tenant_id,id,site_id,name,source_ref) VALUES (?,?,?,'Puerta puntaje',?)", [$t, $door, $o[$who]['site_id'], 'score-' . bin2hex($u)]);
+    $cid = Util::bin(Util::uuid());
+    $db->run("INSERT INTO check_ins (tenant_id,id,event_id,source_identity,user_id,door_id,site_id,source,direction,occurred_at,body_hash) VALUES (?,?,?,'test:score',?,?,?,'door','in','2026-09-16 13:00:00',?)",
+        [$t, $cid, $cid, $u, $door, $o[$who]['site_id'], random_bytes(32)]);
+    $db->run("INSERT INTO absences (tenant_id,id,user_id,kind,starts_at,ends_at) VALUES (?,?,?,'vacaciones','2026-09-17 05:00:00','2026-09-18 05:00:00')", [$t, Util::bin(Util::uuid()), $u]);
+}
+
+/** GET /score con la llave a nombre de la persona. */
+function portalScoreRouteTests(Database $db): void
+{
+    $before = $GLOBALS['checks'];
+    $o = accessOrg($db); $t = $o['tenant']; $key = (new PortalKeys($db))->create($t, 'Puntaje');
+    scoreFixture($db, $o, 'juan');
+    $me = 'person=' . Util::id($o['juan']['id']);
+    $week = '/score?from=2026-09-14&to=2026-09-19';
+    [$s, $j] = portalKeyRequest($key, 'GET', $week, null, $me);
+    check($s === 200 && $j['total'] === 56.2 && $j['days'] === ['counted' => 4, 'attended' => 3], 'the person gets her score ' . json_encode($j));
+    check(array_keys($j) === ['period', 'days', 'total', 'attendance', 'productive', 'punctuality', 'settings', 'data_through'], 'only the score: no windows, apps or arrival times');
+    check($j['period'] === ['from' => '2026-09-14', 'to' => '2026-09-19'] && $j['settings'] === ['margin_minutes' => 15, 'limit_minutes' => 60], 'the tolerance is the company margin');
+    // El margen de la empresa manda: con 40 minutos, llegar 35 tarde ya no resta.
+    $db->run("INSERT INTO punctuality_margins (tenant_id,from_day,minutes) VALUES (?,'2026-09-01',40)", [$t]);
+    check((float) portalKeyRequest($key, 'GET', $week, null, $me)[1]['punctuality']['points'] === 20.0, 'a wider company margin changes the score too');
+    $db->run('DELETE FROM punctuality_margins WHERE tenant_id=?', [$t]);
+    // Periodo: to excluido, hasta 62 dias; los dias futuros no cuentan.
+    check((portalKeyRequest($key, 'GET', '/score?from=2026-09-14&to=2026-11-16', null, $me)[1]['detail'] ?? null) === 'invalid_period', '63 days is too long');
+    check(portalKeyRequest($key, 'GET', '/score?from=2026-09-14&to=2026-11-15', null, $me)[0] === 200, '62 days is allowed');
+    check((portalKeyRequest($key, 'GET', '/score?from=2026-09-14&to=2026-09-14', null, $me)[1]['detail'] ?? null) === 'invalid_period', 'an empty period is refused');
+    $zone = new DateTimeZone($db->one('SELECT timezone FROM tenants WHERE tenant_id=?', [$t])['timezone']);
+    $tomorrow = (new DateTimeImmutable('tomorrow', $zone))->format('Y-m-d'); $later = (new DateTimeImmutable($tomorrow))->modify('+5 days')->format('Y-m-d');
+    $future = portalKeyRequest($key, 'GET', "/score?from=$tomorrow&to=$later", null, $me)[1];
+    check($future['total'] === null && $future['days']['counted'] === 0, 'future days do not count');
+    // Solo la persona: ni firma ni jefe; el panel no tiene esta ruta.
+    check((portalKeyRequest($key, 'GET', $week, null, 'firm=' . Util::id($o['base']['firm_id']))[1]['detail'] ?? null) === 'subject_route', 'a firm does not ask for a score');
+    check((portalKeyRequest($key, 'GET', $week, null, 'boss=' . Util::id($o['coord2']['id']))[1]['detail'] ?? null) === 'subject_route', 'nor a boss');
+    $platform = adminFixture($db, [], [], true); $platform['tenant'] = $t;
+    check(adminRequest($platform, 'GET', $week)[0] === 404, 'the panel has no score');
+    $log = $db->run("SELECT subject_kind,outcome FROM portal_requests WHERE tenant_id=? AND key_id=? AND operation='getPersonScore'", [$t, Util::bin($key['id'])])->fetchAll();
+    check(count(array_filter($log, static fn ($x) => $x['subject_kind'] === 'person' && $x['outcome'] === 'delivered')) === 4, 'each score request is logged');
+    echo 'PASS portal score route (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
 }
