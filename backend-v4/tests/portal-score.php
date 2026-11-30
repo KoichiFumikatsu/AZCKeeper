@@ -9,6 +9,7 @@ function portalScoreTests(Database $db): void
     scoreFormulaTests();
     portalPersonLookupTests($db);
     portalScoreRouteTests($db);
+    portalAreaScoreTests($db);
 }
 
 /** Comando de ajustes: salida y codigo de salida. */
@@ -181,4 +182,31 @@ function portalScoreRouteTests(Database $db): void
     $log = $db->run("SELECT subject_kind,outcome FROM portal_requests WHERE tenant_id=? AND key_id=? AND operation='getPersonScore'", [$t, Util::bin($key['id'])])->fetchAll();
     check(count(array_filter($log, static fn ($x) => $x['subject_kind'] === 'person' && $x['outcome'] === 'delivered')) === 4, 'each score request is logged');
     echo 'PASS portal score route (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
+}
+
+/** GET /score/area: nombre y total de las personas activas del area de quien pide, de todas las firmas. */
+function portalAreaScoreTests(Database $db): void
+{
+    $before = $GLOBALS['checks'];
+    $o = accessOrg($db); $t = $o['tenant']; $key = (new PortalKeys($db))->create($t, 'Area');
+    scoreFixture($db, $o, 'juan');
+    portalKeyMoveToNewFirm($db, $o, ['agTorre'], 'Firma B', '2026-09-02 12:00:00');
+    $db->run("UPDATE users SET status='inactive' WHERE tenant_id=? AND id=?", [$t, $o['coord2']['id']]);
+    $q = '/score/area?from=2026-09-14&to=2026-09-19';
+    [$s, $j] = portalKeyRequest($key, 'GET', $q, null, 'person=' . Util::id($o['juan']['id']));
+    check($s === 200 && array_column($j['data'], 'name') === ['juan', 'ag808', 'agTorre', 'bl1'], 'her area, all firms, active people, best first ' . json_encode($j));
+    // Util::json no conserva el ",0": un total redondo llega como entero. Se compara como numero.
+    $row = fn (array $r): array => ['name' => $r['name'], 'total' => $r['total'] === null ? null : (float) $r['total'], 'scaled' => $r['scaled'], 'self' => $r['self']];
+    check(array_keys($j['data'][0]) === ['name', 'total', 'scaled', 'self'] && $row($j['data'][0]) === ['name' => 'juan', 'total' => 56.2, 'scaled' => false, 'self' => true]
+        && $row($j['data'][1]) === ['name' => 'ag808', 'total' => 0.0, 'scaled' => false, 'self' => false], 'only name, total, scaled and which row is hers');
+    check(!str_contains(json_encode($j), Util::id($o['agTorre']['id'])) && !str_contains(json_encode($j), 'Firma B'), 'no ids and no firm');
+    $other = portalKeyRequest($key, 'GET', $q, null, 'person=' . Util::id($o['bl1']['id']))[1]['data'];
+    check(array_column($other, 'self', 'name')['bl1'] === true && !in_array('zafra', array_column($other, 'name'), true), 'each one sees her row marked; other areas stay out');
+    $noArea = Util::bin(Util::uuid()); $db->run("INSERT INTO org_units (tenant_id,id,kind,name,placeholder) VALUES (?,?,'area','Sin área',TRUE)", [$t, $noArea]);
+    $db->run('UPDATE users SET area_id=? WHERE tenant_id=? AND id=?', [$noArea, $t, $o['zafra']['id']]);
+    check(portalKeyRequest($key, 'GET', $q, null, 'person=' . Util::id($o['zafra']['id']))[1]['data'] === [], 'a person without area gets no table');
+    check((portalKeyRequest($key, 'GET', $q, null, 'firm=' . Util::id($o['base']['firm_id']))[1]['detail'] ?? null) === 'subject_route', 'a firm does not ask for the area table');
+    // La persona sigue viendo solo lo suyo en las demas rutas: la copia con su area es solo para esta lectura.
+    check((portalKeyRequest($key, 'GET', '/users/' . Util::id($o['bl1']['id']), null, 'person=' . Util::id($o['juan']['id']))[1]['detail'] ?? null) === 'subject_scope', 'the area table does not widen her scope');
+    echo 'PASS portal area score (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
 }

@@ -1,5 +1,5 @@
 {
-  "source_sha256": "e8ae1f3bedc26541ba8b9fb850e831b5dbcf84fd0fa44a844a019c0ee119b5e6",
+  "source_sha256": "6b1b79fc2fcce5d81b99dfb7955783bad651c1f6bab58e4596b105fda74e4e35",
   "paths": {
     "/me": {
       "get": {
@@ -6891,6 +6891,65 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PersonScore"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/From"
+          },
+          {
+            "$ref": "#/components/parameters/To"
+          }
+        ],
+        "x-permission": "reportes.ver",
+        "x-max-body-bytes": 0
+      }
+    },
+    "/score/area": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "listAreaScores",
+        "summary": "Puntaje total de las personas del área de quien pide",
+        "description": "Solo con la llave del Portal a nombre de una persona (person=), pedido del Portal 2026-11-30. Nombre y total de las personas activas de su área en toda la empresa, de mayor a menor; self marca su fila. Sin firma, id ni desglose. Mismo periodo que /score.",
+        "security": [
+          {
+            "portalKey": []
+          }
+        ],
+        "x-tenant-boundary": "Tenant de la llave; el área de la persona que pide.",
+        "x-resources": [
+          "AreaScoreList"
+        ],
+        "responses": {
+          "200": {
+            "description": "Tabla del área",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AreaScoreList"
                 }
               }
             }
@@ -28415,6 +28474,49 @@
           "type": "array",
           "items": {
             "$ref": "#/components/schemas/AppUsage"
+          }
+        }
+      }
+    },
+    "AreaScoreList": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Tabla del área (GET /score/area con la llave, 2026-11-30). Vacía si la persona está en \"Sin área\".",
+      "required": [
+        "period",
+        "data"
+      ],
+      "properties": {
+        "period": {
+          "$ref": "#/components/schemas/ScorePeriod"
+        },
+        "data": {
+          "type": "array",
+          "maxItems": 2000,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "total",
+              "scaled",
+              "self"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "maxLength": 160
+              },
+              "total": {
+                "$ref": "#/components/schemas/ScorePoints"
+              },
+              "scaled": {
+                "type": "boolean"
+              },
+              "self": {
+                "type": "boolean"
+              }
+            }
           }
         }
       }

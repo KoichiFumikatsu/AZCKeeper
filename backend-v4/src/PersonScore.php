@@ -24,6 +24,27 @@ final class PersonScore
             + ['data_through' => self::dataThrough($rows)]);
     }
 
+    /** GET /score/area: nombre y total de las personas activas del area de quien pide, en toda la empresa (todas las firmas). */
+    public function area(): array
+    {
+        $s = $this->subject(); [$from, $to] = self::period(); $t = $this->c['tenant_id'];
+        $period = ['from' => $from, 'to' => $to];
+        $area = $this->db->one('SELECT u.area_id,o.placeholder FROM users u JOIN org_units o ON o.tenant_id=u.tenant_id AND o.id=u.area_id WHERE u.tenant_id=? AND u.id=?', [$t, $s->id]);
+        if (!$area || $area['placeholder']) { return AdminApi::response(['period' => $period, 'data' => []]); }
+        $people = $this->db->run("SELECT id,display_name FROM users WHERE tenant_id=? AND area_id=? AND status='active' ORDER BY id", [$t, $area['area_id']])->fetchAll();
+        $ids = array_column($people, 'id');
+        $byPerson = [];
+        foreach ($this->rows($from, $to, $ids, $s->withPeople($ids)) as $r) { $byPerson[$r['user_id']][] = $r; }
+        $history = ScoreSettings::history($this->db, $t); $day = $this->weightsDay($to);
+        $data = array_map(function (array $p) use ($byPerson, $history, $day, $s): array {
+            $score = self::compute($byPerson[$p['id']] ?? [], $history, $day);
+            return ['name' => $p['display_name'], 'total' => $score['total'], 'scaled' => $score['scaled'], 'self' => $p['id'] === $s->id];
+        }, $people);
+        // Mayor total primero, los vacios al final, empate por nombre.
+        usort($data, static fn (array $a, array $b): int => [$a['total'] === null, -($a['total'] ?? 0), $a['name']] <=> [$b['total'] === null, -($b['total'] ?? 0), $b['name']]);
+        return AdminApi::response(['period' => $period, 'data' => $data]);
+    }
+
     /** from incluido y to excluido (como todos los reportes), de 1 a 62 dias. El contrato ya valido que son fechas. */
     public static function period(): array
     {
