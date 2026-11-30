@@ -95,7 +95,8 @@ J es la jornada del calendario (`workday_seconds`); P, el tiempo en uso en apps 
 `GET /portal/v1/score/area?from&to`, a nombre de `person=` (operación `listAreaScores`), mismo periodo y mismas reglas.
 
 - Personas: activas, de la misma área actual que quien pide (`users.area_id`), en toda la empresa (todas las firmas y AZC), incluida ella.
-- Cada fila: `{"name": "...", "total": 84.3 | null, "scaled": true|false, "self": true|false}`. `scaled` dice que ese total se escaló sin tiempo productivo; `self` marca la fila de quien pide. Sin firma, sin id y sin desglose.
+- Cada fila: `{"name": "...", "total": 84.3 | null, "scaled": true|false, "self": true|false, "key": "<32 hex>"}`. `scaled` dice que ese total se escaló sin tiempo productivo; `self` marca la fila de quien pide. Sin firma, sin id y sin desglose.
+- `key` (decisión del dueño, 30 de noviembre, a pedido del Portal para guardar una sola copia por área y periodo): HMAC del id de la persona y de su empresa con la llave de Keeper, 32 hex. Estable, no se puede revertir al id, no sirve en ninguna ruta. `GET /score` trae la `key` de quien pide para que el Portal reconozca su fila. Cambia si cambia la llave de Keeper.
 - Orden: total de mayor a menor, los `null` al final, empate por nombre.
 - Respuesta: `{"period": {...}, "data": [...]}`. Si quien pide está en "Sin área": `data` vacío.
 - Cómo se lee: con una copia de quien pide cuyo alcance son las personas activas de su área (`PortalSubject::withPeople`), solo para esta lectura; las rutas siguen autorizadas con el alcance de la persona.
