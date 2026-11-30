@@ -22,11 +22,11 @@ final class PortalSubject
     public const OPERATIONS = [
         'firm' => self::SHARED,
         'boss' => self::SHARED,
-        // Persona: su puntaje (pedido del Portal 2026-11-30); sin ventanas, apps ni horas.
+        // Persona: su puntaje y la tabla de su area (pedido del Portal 2026-11-30); sin ventanas, apps ni horas.
         // Persona: lo suyo, nunca su actividad (entrega 4 del Portal). Sus pasos por puerta si: dependen de su plan (funcion
         // 'puertas', por persona), que el Portal lee en effective-plan (decision de Koichi 2026-11-26).
         'person' => ['getUser', 'getUserEffectivePlan', 'listUserEffectivePlans', 'listHolidayCalendars', 'listAbsences', 'createAbsence',
-            'listTenantDevices', 'getDevice', 'getDeviceSecurity', 'listSchedules', 'getDoorDaily', 'listDoorPasses', 'getMe', 'listOrganization', 'getPersonScore'],
+            'listTenantDevices', 'getDevice', 'getDeviceSecurity', 'listSchedules', 'getDoorDaily', 'listDoorPasses', 'getMe', 'listOrganization', 'getPersonScore', 'listAreaScores'],
     ];
     /** x-permission de esas operaciones (la prueba lo compara con el contrato) + titulos de ventanas para firma y jefe (confirmado 2026-11-26). */
     public const PERMISSIONS = [
@@ -105,6 +105,12 @@ final class PortalSubject
     }
 
     public function scope(): AccessScope { return new AccessScope('people', [], [], [], [], $this->people); }
+
+    /**
+     * Copia con otras personas en el alcance (tabla del area del puntaje, 2026-11-30): solo para LEER esa tabla
+     * (PersonScore::area). Las rutas se siguen autorizando con el alcance de quien pide; nunca se guarda en el contexto.
+     */
+    public function withPeople(array $people): self { return new self($this->kind, $this->id, array_values($people), $this->day, $this->tenant); }
 
     /**
      * Unidades que este nombre ve en /organization (pedido del Portal 2026-11-27): la firma que pide, y la firma, la sede
