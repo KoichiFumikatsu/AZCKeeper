@@ -17,7 +17,7 @@
 - Medir en devkeep: solo SELECT sueltos, `READ UNCOMMITTED`, `max_statement_time` de 10 s o menos, `EXPLAIN` antes. Nada de `CREATE TABLE ... SELECT`.
 - La pantalla del supervisor está congelada: los ajustes se cambian solo con el comando del servidor.
 - Límites: solo los de la spec (62 días, pesos que suman 100, límite mayor que 0, `emp-` y dígitos) y `maxItems: 2000` en la tabla del área (igual que la lista de firmas). Ninguno más; si hace falta otro, decirle a Koichi qué, archivo y línea.
-- Fórmula (spec §5): días que cuentan = jornada del calendario mayor que 0; asistido = datos del equipo o paso de entrada por puerta; tiempo productivo = peso × mín(1, P ÷ J) donde un día con datos del equipo suma su jornada (`workday_seconds`) a J y su `workday_productive_seconds` a P, un día sin equipo ni puerta suma su jornada a J y 0 a P, y un día solo con puerta queda fuera; si J = 0 la parte va `null` y el total suma asistencia y puntualidad (decisión 5 de la spec); puntualidad = promedio sobre los días asistidos con hora de llegada de: 1 hasta el margen, 0 desde el límite, `(L − tarde) ÷ (L − M)` en medio; margen = el de la empresa (`max(0, margin_minutes)` de `readRows`); pesos de `mín(último día del periodo, hoy)`; límite, día por día. Total y puntos con un decimal; sin días que cuenten, `null`.
+- Fórmula (spec §5): días que cuentan = jornada del calendario mayor que 0; asistido = datos del equipo o paso de entrada por puerta; tiempo productivo = peso × mín(1, P ÷ J) donde un día con datos del equipo suma su jornada (`workday_seconds`) a J y su `workday_productive_seconds` a P, un día sin equipo ni puerta suma su jornada a J y 0 a P, y un día solo con puerta queda fuera; si J = 0 la parte va `null` y el total se escala a 100: (asistencia + puntualidad) ÷ (peso de asistencia + peso de puntualidad) × 100, con `scaled: true` (Task 4b; si esos dos pesos son 0, total `null` y `scaled: false`) (decisión 5 de la spec); puntualidad = promedio sobre los días asistidos con hora de llegada de: 1 hasta el margen, 0 desde el límite, `(L − tarde) ÷ (L − M)` en medio; margen = el de la empresa (`max(0, margin_minutes)` de `readRows`); pesos de `mín(último día del periodo, hoy)`; límite, día por día. Total y puntos con un decimal; sin días que cuenten, `null`.
 - Periodo: `from` incluido, `to` excluido (como todos los reportes), `from < to`, máximo 62 días; si no, 422 `invalid_period`.
 - Comentarios del código en español sin tildes, como el resto del repositorio. Commits con la línea `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 - Pruebas desde `backend-v4`: iteración con `$env:KEEPER_TEST_ENGINE_ONLY='1'; powershell -NoProfile -ExecutionPolicy Bypass -File tests/mysql-smoke.ps1 -MySqlPort 13390 -HttpPort 18090`; suite completa igual sin la variable. Contrato: `python backend-v4/tests/export-contract.py` desde la raíz del repositorio.
@@ -922,6 +922,107 @@ git commit -m "Llave del Portal: puntaje de 0 a 100 de la persona (GET /score)" 
 
 ---
 
+### Task 4b: Total escalado sin tiempo productivo (`scaled`)
+
+Cambio de Koichi del 30 de noviembre, después de las tareas 2 y 4: si solo el tiempo productivo va vacío, el total ya no suma asistencia y puntualidad con tope 50; se escala a 100 con los pesos vigentes y se marca.
+
+**Files:**
+- Modify: `backend-v4/src/PersonScore.php` (`compute`)
+- Modify: `backend-v4/tests/portal-score.php` (`scoreFormulaTests`, `portalScoreRouteTests`)
+- Modify: `docs/architecture/openapi-v4.yaml` (esquema `PersonScore`)
+- Regenerate: `backend-v4/config/contract.json`
+
+**Interfaces:**
+- Produces: `PersonScore::compute` devuelve además la clave `scaled` (bool), justo después de `total`. La usa la Task 5 en cada fila del área.
+
+- [ ] **Step 1: Escribir la prueba que falla**
+
+En `scoreFormulaTests`, reemplazar el bloque que empieza con `$s = PersonScore::compute([$rows[2]], [], '2026-09-16');` (la comprobación `door-only days: productive time empty, total is attendance plus punctuality`) por:
+
+```php
+    $s = PersonScore::compute([$rows[2]], [], '2026-09-16');
+    check($s['productive']['points'] === null && $s['productive']['expected_seconds'] === 0 && $s['attendance']['points'] === 30.0 && $s['punctuality']['points'] === 20.0
+        && $s['total'] === 100.0 && $s['scaled'] === true, 'door-only days on time: total scaled to 100 without productive time');
+    // Tarde la mitad de las veces (una a tiempo, otra desde el limite): (30 + 10) / 50 * 100 = 80.
+    $doors = [$day('2026-09-16', 32400, false, 0), $day('2026-09-17', 32400, false, 3600)];
+    $s = PersonScore::compute($doors, [], '2026-09-17');
+    check($s['total'] === 80.0 && $s['scaled'] === true, 'late half the time with door only scales to 80');
+    // El divisor sigue a los pesos: con 50/30/20, (50 + 10) / 70 * 100 = 85.7.
+    $w = ['from_day' => '2026-01-01', 'attendance_weight' => 50, 'productive_weight' => 30, 'punctuality_weight' => 20, 'late_limit_minutes' => 60];
+    check(PersonScore::compute($doors, [$w], '2026-09-17')['total'] === 85.7, 'the divisor follows the weights');
+    // Sin peso de asistencia ni de puntualidad no hay con que escalar: vacio y sin marca.
+    $s = PersonScore::compute([$rows[2]], [['attendance_weight' => 0, 'productive_weight' => 100, 'punctuality_weight' => 0] + $w], '2026-09-16');
+    check($s['total'] === null && $s['scaled'] === false, 'nothing to scale with: empty total');
+```
+
+y en la comprobación `the total adds the three parts` reemplazar `$s['total'] === 56.2 &&` por `$s['total'] === 56.2 && $s['scaled'] === false &&`.
+
+En `portalScoreRouteTests`, reemplazar `array_keys($j) === ['period', 'days', 'total', 'attendance', 'productive', 'punctuality', 'settings', 'data_through']` por `array_keys($j) === ['period', 'days', 'total', 'scaled', 'attendance', 'productive', 'punctuality', 'settings', 'data_through']`.
+
+- [ ] **Step 2: Correr y ver que falla**
+
+Run: el comando de iteración.
+Expected: FAIL en `door-only days on time: total scaled to 100 without productive time` (hoy da 50.0 y no trae `scaled`).
+
+- [ ] **Step 3: Implementación**
+
+En `backend-v4/src/PersonScore.php`, en `compute`, reemplazar:
+
+```php
+        // Sin jornada esperada (todos los dias que cuentan fueron solo con puerta): tiempo productivo vacio, no 0; el total
+        // suma asistencia y puntualidad (decision de Koichi 2026-11-30).
+```
+
+por:
+
+```php
+        // Sin jornada esperada (todos los dias que cuentan fueron solo con puerta): tiempo productivo vacio, no 0.
+```
+
+y reemplazar la línea de `'total' => ...` del arreglo que devuelve por:
+
+```php
+            'total' => $total, 'scaled' => $scaled,
+```
+
+y, justo antes del `return`, agregar:
+
+```php
+        // Total (decision de Koichi 2026-11-30): suma de las tres partes. Sin tiempo productivo se escala a 100 con los pesos de
+        // asistencia y puntualidad vigentes y se marca scaled; si esos dos pesos son 0 no hay con que escalar: vacio.
+        $total = null; $scaled = false;
+        if ($counted > 0 && $raw[1] !== null) { $total = round($raw[0] + $raw[1] + $raw[2], 1); }
+        elseif ($counted > 0 && $w['attendance_weight'] + $w['punctuality_weight'] > 0) {
+            $total = round(($raw[0] + $raw[2]) / ($w['attendance_weight'] + $w['punctuality_weight']) * 100, 1); $scaled = true;
+        }
+```
+
+- [ ] **Step 4: Contrato**
+
+En `docs/architecture/openapi-v4.yaml`, en el esquema `PersonScore`: reemplazar `required: [period, days, total, attendance, productive, punctuality, settings, data_through]` por `required: [period, days, total, scaled, attendance, productive, punctuality, settings, data_through]` y, después del bloque de la propiedad `total`, agregar:
+
+```yaml
+        scaled:
+          type: boolean
+          description: true si el total se escaló a 100 sin tiempo productivo (solo días con puerta, sin datos del equipo).
+```
+
+Regenerar: `python backend-v4/tests/export-contract.py`.
+
+- [ ] **Step 5: Correr y ver que pasa**
+
+Run: el comando de iteración.
+Expected: `PASS score formula (20 assertions)`, `PASS portal score route (12 assertions)` y `SMOKE PASS`.
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add backend-v4/src/PersonScore.php backend-v4/tests/portal-score.php docs/architecture/openapi-v4.yaml backend-v4/config/contract.json
+git commit -m "Puntaje del Portal: total escalado a 100 sin tiempo productivo (scaled)" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+---
+
 ### Task 5: Tabla del área (`GET /score/area`)
 
 **Files:**
@@ -952,7 +1053,10 @@ function portalAreaScoreTests(Database $db): void
     $q = '/score/area?from=2026-09-14&to=2026-09-19';
     [$s, $j] = portalKeyRequest($key, 'GET', $q, null, 'person=' . Util::id($o['juan']['id']));
     check($s === 200 && array_column($j['data'], 'name') === ['juan', 'ag808', 'agTorre', 'bl1'], 'her area, all firms, active people, best first ' . json_encode($j));
-    check($j['data'][0] === ['name' => 'juan', 'total' => 56.2, 'self' => true] && $j['data'][1] === ['name' => 'ag808', 'total' => 0.0, 'self' => false], 'only name, total and which row is hers');
+    // Util::json no conserva el ",0": un total redondo llega como entero. Se compara como numero.
+    $row = fn (array $r): array => ['name' => $r['name'], 'total' => $r['total'] === null ? null : (float) $r['total'], 'scaled' => $r['scaled'], 'self' => $r['self']];
+    check(array_keys($j['data'][0]) === ['name', 'total', 'scaled', 'self'] && $row($j['data'][0]) === ['name' => 'juan', 'total' => 56.2, 'scaled' => false, 'self' => true]
+        && $row($j['data'][1]) === ['name' => 'ag808', 'total' => 0.0, 'scaled' => false, 'self' => false], 'only name, total, scaled and which row is hers');
     check(!str_contains(json_encode($j), Util::id($o['agTorre']['id'])) && !str_contains(json_encode($j), 'Firma B'), 'no ids and no firm');
     $other = portalKeyRequest($key, 'GET', $q, null, 'person=' . Util::id($o['bl1']['id']))[1]['data'];
     check(array_column($other, 'self', 'name')['bl1'] === true && !in_array('zafra', array_column($other, 'name'), true), 'each one sees her row marked; other areas stay out');
@@ -1033,13 +1137,15 @@ y, justo antes de `    PortalKeyMe:`:
           items:
             type: object
             additionalProperties: false
-            required: [name, total, self]
+            required: [name, total, scaled, self]
             properties:
               name:
                 type: string
                 maxLength: 160
               total:
                 $ref: '#/components/schemas/ScorePoints'
+              scaled:
+                type: boolean
               self:
                 type: boolean
 ```
@@ -1075,7 +1181,10 @@ En `backend-v4/src/PersonScore.php`, después de `mine()`, agregar:
         $byPerson = [];
         foreach ($this->rows($from, $to, $ids, $s->withPeople($ids)) as $r) { $byPerson[$r['user_id']][] = $r; }
         $history = ScoreSettings::history($this->db, $t); $day = $this->weightsDay($to);
-        $data = array_map(fn (array $p): array => ['name' => $p['display_name'], 'total' => self::compute($byPerson[$p['id']] ?? [], $history, $day)['total'], 'self' => $p['id'] === $s->id], $people);
+        $data = array_map(function (array $p) use ($byPerson, $history, $day, $s): array {
+            $score = self::compute($byPerson[$p['id']] ?? [], $history, $day);
+            return ['name' => $p['display_name'], 'total' => $score['total'], 'scaled' => $score['scaled'], 'self' => $p['id'] === $s->id];
+        }, $people);
         // Mayor total primero, los vacios al final, empate por nombre.
         usort($data, static fn (array $a, array $b): int => [$a['total'] === null, -($a['total'] ?? 0), $a['name']] <=> [$b['total'] === null, -($b['total'] ?? 0), $b['name']]);
         return AdminApi::response(['period' => $period, 'data' => $data]);
