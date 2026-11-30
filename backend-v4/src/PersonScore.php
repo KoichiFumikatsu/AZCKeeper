@@ -1,0 +1,64 @@
+<?php
+declare(strict_types=1);
+namespace Keeper;
+
+/**
+ * Puntaje de 0 a 100 de una persona por la llave del Portal (pedido del Portal y decisiones de Koichi 2026-11-30,
+ * docs/superpowers/specs/2026-11-30-puntaje-portal-design.md). Se calcula en cada pedido sobre las filas de los reportes
+ * (ActivityReports::readRows): la misma jornada, la misma llegada (equipo o puerta) y el mismo margen de puntualidad que
+ * el reporte de presencia. Nada de ventanas, apps ni horas sueltas de llegada o salida sale de aqui.
+ */
+final class PersonScore
+{
+    public const MAX_DAYS = 62;
+
+    public function __construct(private Database $db, private array $c) {}
+
+    /** Valor de puntualidad de un dia, de 0 a 1: completo hasta el margen, 0 desde el limite, en linea recta en medio. */
+    public static function punctuality(int $lateSeconds, int $marginMinutes, int $limitMinutes): float
+    {
+        $late = $lateSeconds / 60;
+        if ($late <= $marginMinutes) { return 1.0; }
+        if ($late >= $limitMinutes || $limitMinutes <= $marginMinutes) { return 0.0; }
+        return ($limitMinutes - $late) / ($limitMinutes - $marginMinutes);
+    }
+
+    /**
+     * Puntaje de un periodo con las filas de readRows de UNA persona (una por dia).
+     * @param list<array> $history ScoreSettings::history; $weightsDay dia de los pesos (el ultimo del periodo o hoy)
+     */
+    public static function compute(array $rows, array $history, string $weightsDay): array
+    {
+        $w = ScoreSettings::at($history, $weightsDay);
+        $counted = 0; $attended = 0; $j = 0; $p = 0; $timed = 0; $punctual = 0.0;
+        foreach ($rows as $r) {
+            // Festivo, ausencia de jornada completa, dia sin franja o futuro: jornada 0, el dia no cuenta.
+            if ((int) $r['workday_seconds'] <= 0) { continue; }
+            $counted++;
+            // Solo puerta: asistio con el equipo apagado (la llegada de los reportes ya incluye la puerta).
+            $doorOnly = !$r['measured'] && $r['first_activity'] !== null;
+            // Tiempo productivo (decision de Koichi 2026-11-30): con datos del equipo, su jornada y su tiempo productivo; sin equipo
+            // ni puerta (no asistio), su jornada con 0 (P de un dia sin datos es 0, ProductivityFormula::day); solo puerta, fuera.
+            // Por eso no coincide con el % del panel, que deja fuera todos los dias sin datos (decision 2026-11-24).
+            if (!$doorOnly) { $j += (int) $r['workday_seconds']; $p += (int) $r['workday_productive_seconds']; }
+            if (!$r['measured'] && !$doorOnly) { continue; }
+            $attended++;
+            // Sin hora de llegada no hay puntualidad que medir: asistio, pero no entra en el promedio.
+            if ($r['late_seconds'] === null) { continue; }
+            $timed++;
+            $punctual += self::punctuality((int) $r['late_seconds'], max(0, (int) $r['margin_minutes']), ScoreSettings::at($history, (string) $r['day'])['late_limit_minutes']);
+        }
+        // Sin jornada esperada (todos los dias que cuentan fueron solo con puerta): tiempo productivo vacio, no 0; el total
+        // suma asistencia y puntualidad (decision de Koichi 2026-11-30).
+        $raw = $counted === 0 ? [null, null, null] : [$w['attendance_weight'] * $attended / $counted,
+            $j > 0 ? $w['productive_weight'] * min(1, $p / $j) : null, $w['punctuality_weight'] * ($timed > 0 ? $punctual / $timed : 0)];
+        $points = array_map(static fn (int|float|null $x): ?float => $x === null ? null : round($x, 1), $raw);
+        $last = $rows === [] ? null : $rows[array_key_last($rows)];
+        return ['days' => ['counted' => $counted, 'attended' => $attended],
+            'total' => $counted === 0 ? null : round(array_sum(array_filter($raw, static fn (int|float|null $x): bool => $x !== null)), 1),
+            'attendance' => ['achieved' => $attended, 'expected' => $counted, 'points' => $points[0], 'max' => $w['attendance_weight']],
+            'productive' => ['achieved_seconds' => $p, 'expected_seconds' => $j, 'points' => $points[1], 'max' => $w['productive_weight']],
+            'punctuality' => ['achieved' => round($punctual, 2), 'expected' => $timed, 'points' => $points[2], 'max' => $w['punctuality_weight']],
+            'settings' => ['margin_minutes' => $last === null ? null : max(0, (int) $last['margin_minutes']), 'limit_minutes' => $w['late_limit_minutes']]];
+    }
+}
