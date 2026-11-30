@@ -16,7 +16,7 @@
 - Nada se publica en devkeep sin la frase literal de Koichi. La migración 0081 se le consulta antes de correrla en devkeep.
 - Medir en devkeep: solo SELECT sueltos, `READ UNCOMMITTED`, `max_statement_time` de 10 s o menos, `EXPLAIN` antes. Nada de `CREATE TABLE ... SELECT`.
 - La pantalla del supervisor está congelada: los ajustes se cambian solo con el comando del servidor.
-- Límites: solo los de la spec (62 días, pesos que suman 100, límite mayor que 0, `emp-` y dígitos) y `maxItems: 2000` en la tabla del área (igual que la lista de firmas). Ninguno más; si hace falta otro, decirle a Koichi qué, archivo y línea.
+- Límites: solo los de la spec (62 días, pesos que suman 100, límite mayor que 0, `emp-` y dígitos, mínimo 7 días en la tabla del área) y `maxItems: 2000` en la tabla del área (igual que la lista de firmas). Ninguno más; si hace falta otro, decirle a Koichi qué, archivo y línea.
 - Fórmula (spec §5): días que cuentan = jornada del calendario mayor que 0; asistido = datos del equipo o paso de entrada por puerta; tiempo productivo = peso × mín(1, P ÷ J) donde un día con datos del equipo suma su jornada (`workday_seconds`) a J y su `workday_productive_seconds` a P, un día sin equipo ni puerta suma su jornada a J y 0 a P, y un día solo con puerta queda fuera; si J = 0 la parte va `null` y el total se escala a 100: (asistencia + puntualidad) ÷ (peso de asistencia + peso de puntualidad) × 100, con `scaled: true` (Task 4b; si esos dos pesos son 0, total `null` y `scaled: false`) (decisión 5 de la spec); puntualidad = promedio sobre los días asistidos con hora de llegada de: 1 hasta el margen, 0 desde el límite, `(L − tarde) ÷ (L − M)` en medio; margen = el de la empresa (`max(0, margin_minutes)` de `readRows`); pesos de `mín(último día del periodo, hoy)`; límite, día por día. Total y puntos con un decimal; sin días que cuenten, `null`.
 - Periodo: `from` incluido, `to` excluido (como todos los reportes), `from < to`, máximo 62 días; si no, 422 `invalid_period`.
 - Comentarios del código en español sin tildes, como el resto del repositorio. Commits con la línea `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
@@ -1236,7 +1236,7 @@ git commit -m "Plan del puntaje del Portal: resultado" -m "Co-Authored-By: Claud
 
 ```bash
 cd /c/Users/FumiWork/Documents/AZCKeeper-motor-dk
-git cherry-pick <commit Task 1> <commit Task 2> <commit Task 3> <commit Task 4> <commit Task 5>
+git cherry-pick 00cde80 084914a ff06216 a5e982f cb5ec2e dde94b2   # Tasks 1, 2, 3, 4, 4b y 5 (sin cb5ec2e, area() lee un scaled que compute no devuelve)
 ```
 
 En cada conflicto: dejar las líneas de la rama de devkeep (sin `listUserScreenshots`, `getScreenshot`, `screenshotTests`, `"screenshots"` en `admin_roots`) y sumar solo lo del puntaje. Nunca resolver `backend-v4/config/contract.json` a mano: regenerarlo con `python backend-v4/tests/export-contract.py` y agregarlo.
@@ -1253,41 +1253,30 @@ Expected: `SMOKE PASS` y `SUITE_RC=0`.
 
 ---
 
-### Task 8: Medición en devkeep antes de publicar (solo lectura)
+### Task 8: Medición en devkeep (decisión de Koichi del 30 de noviembre: EXPLAIN real antes, un pedido después)
 
-**Files:** script en el scratchpad de la sesión; nada en el repositorio.
+La aplicación trabaja en READ COMMITTED (`backend-v4/src/Database.php:17`): el `CREATE TEMPORARY TABLE ... SELECT` de `readRows` no toma bloqueos compartidos como la sesión de terminal del 24 de noviembre. Lo que se mide es la duración y el plan de la consulta real. `Database` es `final` y `readRows` arma su SELECT adentro, así que el script lo arma igual, con las mismas piezas públicas, y le antepone `EXPLAIN FORMAT=JSON`. Copiar la base fuera del servidor queda descartado.
 
-- [ ] **Step 1: EXPLAIN de las tablas base para el área más grande y 62 días**
+**Files:** script en el scratchpad de la sesión y en `/home/keeper/tmp`; nada en el repositorio.
 
-Script `puntaje-medir-1.sh` (se manda con `ssh azc-root "bash -s" < puntaje-medir-1.sh`):
+- [ ] **Step 1: Script de EXPLAIN**
 
-```bash
-#!/bin/bash
-# Solo lectura (Grupo AZC): plan de las tablas base del puntaje del area mas grande, 62 dias. Sin CREATE ... SELECT.
-mariadb -t keeper_v4 <<'SQL'
-SET SESSION TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
-SET SESSION max_statement_time=10;
-SET @t = UNHEX(REPLACE('6e888b88-b3ef-4ac8-adae-d2fcf12d6b12','-',''));
-SET @to = UTC_DATE() + INTERVAL 1 DAY; SET @from = @to - INTERVAL 62 DAY;
-SELECT u.area_id INTO @area FROM users u JOIN org_units a ON a.tenant_id=u.tenant_id AND a.id=u.area_id
-  WHERE u.tenant_id=@t AND u.status='active' AND NOT a.placeholder GROUP BY u.area_id ORDER BY COUNT(*) DESC LIMIT 1;
-EXPLAIN SELECT COUNT(*),SUM(d.productive_seconds) FROM day_summary d JOIN users u ON u.tenant_id=d.tenant_id AND u.id=d.user_id
-  WHERE d.tenant_id=@t AND d.day>=@from AND d.day<@to AND u.area_id=@area AND u.status='active';
-EXPLAIN SELECT COUNT(*) FROM focus_daily f JOIN users u ON u.tenant_id=f.tenant_id AND u.id=f.user_id
-  WHERE f.tenant_id=@t AND f.day>=@from AND f.day<@to AND u.area_id=@area AND u.status='active';
-EXPLAIN SELECT COUNT(*),SUM(e.active_seconds) FROM episode_daily e JOIN users u ON u.tenant_id=e.tenant_id AND u.id=e.user_id
-  WHERE e.tenant_id=@t AND e.day>=@from AND e.day<@to AND u.area_id=@area AND u.status='active';
-EXPLAIN SELECT COUNT(*) FROM check_ins c JOIN users u ON u.tenant_id=c.tenant_id AND u.id=c.user_id
-  WHERE c.tenant_id=@t AND c.occurred_at>=@from AND c.occurred_at<@to AND u.area_id=@area AND u.status='active';
-SQL
-```
+Escribir `puntaje-explain.php` (PHP CLI, corre como `keeper` desde `public_html` con `config/bootstrap.php`):
+1. `SET SESSION TRANSACTION ISOLATION LEVEL READ UNCOMMITTED` y `SET SESSION max_statement_time=10`.
+2. Tenant de Grupo AZC; área activa más grande (la misma consulta de conteo ya usada en la medición del 30 de noviembre); `$from` = hoy − 61 días, `$to` = mañana.
+3. `ActivityCalendar::create($db, $tenant, $from, $to)`: crea la tabla temporal del calendario con DDL propio e `INSERT ... VALUES` (solo lee `schedules` y `schedule_days` con SELECT sueltos). Es el único DDL, y es temporal de la sesión.
+4. Armar el SELECT de `activity_report_data` copiando literal, del commit publicado, el cuerpo de `ActivityReports::readRows` (las variables `$expected`, `$first`, `$scheduledLocal`, `$scheduled`, `$last`, `$base` y la lista de columnas del `CREATE TEMPORARY TABLE activity_report_data ... AS SELECT`), con `$scope` = `a.user_id IN (...)` de las personas del área. Antes de copiarlo, comprobar con `git diff` que `ActivityReports.php` no cambió entre el commit publicado y este.
+5. Correr solo `EXPLAIN FORMAT=JSON <ese SELECT>` y guardar la salida; borrar la tabla temporal.
 
-Expected: ninguna fila con `type=ALL` sobre `day_summary`, `focus_daily`, `episode_daily` o `check_ins`. Si aparece, parar: no correr el Step 2 y llevarle el resultado a Koichi.
+Mostrar el script a Koichi antes de correrlo.
 
-- [ ] **Step 2: Tiempo de esas lecturas**
+- [ ] **Step 2: Leer el plan**
 
-El mismo script sin `EXPLAIN` y con `mariadb -t -vv` (imprime el tiempo de cada consulta).
-Expected: la suma de las cuatro por debajo de 2 s. Si pasa de 2 s, parar y llevarle a Koichi la opción B (guardar el puntaje por persona y día), porque cada pedido del área crea tablas temporales con esas lecturas y retiene bloqueos compartidos ese tiempo (incidente del 24 de noviembre).
+Expected: ningún `"access_type": "ALL"` sobre `day_summary`, `focus_daily`, `episode_daily`, `check_ins`, `absences` o `holidays`; la tabla derivada de `episode_daily` usa la llave `(tenant_id,user_id,day)` o sale como `LATERAL`. Si hay recorridos completos, parar y llevarle a Koichi el plan y la opción B (guardar el puntaje por persona y día).
+
+- [ ] **Step 3 (después de publicar, en la Task 9): un pedido controlado**
+
+El Portal pide una sola vez `/score/area` para una persona del área de 117 con 62 días y reporta el tiempo total (`curl -w %{time_total}` o el de su cliente), fuera de los minutos en que corre la tarea de productividad. Si tarda más de 5 s, se devuelven los archivos desde la copia de respaldo de la publicación (la ruta es nueva: nadie más la usa) y se le lleva a Koichi la opción B.
 
 ---
 

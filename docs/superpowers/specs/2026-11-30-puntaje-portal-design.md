@@ -68,7 +68,7 @@ J es la jornada del calendario (`workday_seconds`); P, el tiempo en uso en apps 
 - puntualidad = peso × promedio de esos valores. Ejemplo con M = 15 y L = 60: 35 minutos tarde dan 0,556 (11,1 de 20 si fuera el único día), no 10;
 - si hubo días que cuentan pero ningún día asistido con hora de llegada, la puntualidad da 0 puntos (no hay llegada que promediar).
 
-**Pesos** = los vigentes el día `mín(to, hoy)`. El límite L va día por día (decisión 4).
+**Pesos** = los vigentes el día `mín(último día del periodo, hoy)`; como `to` va excluido, el último día es `to` − 1. El límite L va día por día (decisión 4).
 
 **Total** = suma de los tres puntos, con un decimal. Si no contó ningún día, `total` y los puntos van `null` (no 0). Si solo el tiempo productivo va vacío, el total se escala a 100 con los pesos vigentes: (asistencia + puntualidad) ÷ (peso de asistencia + peso de puntualidad) × 100, y la respuesta lo marca con `scaled: true` (decisión del dueño, 30 de noviembre, reemplaza «suma con máximo 50»). Con los pesos de hoy el divisor es 50: asistir todos los días con puerta y a tiempo da 100; tarde la mitad de las veces, 80. Si esos dos pesos son 0, no hay con qué escalar: total vacío y `scaled: false`. En cualquier otro caso `scaled` es `false`.
 
@@ -78,7 +78,7 @@ J es la jornada del calendario (`workday_seconds`); P, el tiempo en uso en apps 
 {
   "period": {"from": "2026-11-01", "to": "2026-12-01"},
   "days": {"counted": 20, "attended": 19},
-  "total": 84.3,
+  "total": 85.0,
   "scaled": false,
   "attendance": {"achieved": 19, "expected": 20, "points": 28.5, "max": 30},
   "productive": {"achieved_seconds": 498000, "expected_seconds": 576000, "points": 43.2, "max": 50},
@@ -100,6 +100,7 @@ J es la jornada del calendario (`workday_seconds`); P, el tiempo en uso en apps 
 - Respuesta: `{"period": {...}, "data": [...]}`. Si quien pide está en "Sin área": `data` vacío.
 - Cómo se lee: con una copia de quien pide cuyo alcance son las personas activas de su área (`PortalSubject::withPeople`), solo para esta lectura; las rutas siguen autorizadas con el alcance de la persona.
 - Consecuencia aceptada por el dueño: una persona ve nombre y total de personas de otras firmas de su misma área.
+- **Periodo mínimo de 7 días** (decisión del dueño, 30 de noviembre): con un día se deduciría la hora de llegada de un compañero (filas escaladas) o una ausencia como una incapacidad (total vacío). Un periodo más corto da 422 `area_period_too_short`. Los primeros días del mes en curso, el Portal pide los últimos 7 días.
 
 ## 7. Ajustes
 
@@ -124,7 +125,7 @@ php config/score-settings.php set --tenant=<uuid> --from=AAAA-MM-DD --attendance
 
 El margen no está aquí: se sigue cambiando donde ya se cambia (`ScheduleSettings`).
 
-**Límites que trae este diseño:** solo los pedidos (62 días, pesos que suman 100) y los de forma (`emp-N`, fechas válidas, límite mayor que 0). Ninguno más.
+**Límites que trae este diseño:** solo los pedidos (62 días, pesos que suman 100), el mínimo de 7 días de la tabla del área (decisión del 30 de noviembre, `PersonScore::AREA_MIN_DAYS`) y los de forma (`emp-N`, fechas válidas, límite mayor que 0). Ninguno más.
 
 ## 8. Registro y permisos
 
@@ -134,7 +135,7 @@ El margen no está aquí: se sigue cambiando donde ya se cambia (`ScheduleSettin
 
 ## 9. Riesgos
 
-1. **Costo del área grande.** 117 personas × 62 días ≈ 7.300 días-persona por pedido. Antes de publicar se mide en devkeep con `EXPLAIN` y con el pedido real (lectura sin bloqueos, 10 s como máximo). Si no cabe, se para y se le lleva al dueño la opción B.
+1. **Costo del área grande.** 117 personas × 62 días ≈ 7.300 días-persona por pedido, con subconsultas por fila y la agregación de `episode_daily` del periodo. La aplicación trabaja en READ COMMITTED (`Database.php:17`), así que el riesgo no son los bloqueos compartidos (el incidente del 24 de noviembre vino de una sesión de terminal) sino la duración del pedido, la concurrencia, los procesos de PHP ocupados y la memoria. Medición (decisión del dueño, 30 de noviembre): antes de publicar, `EXPLAIN FORMAT=JSON` de la consulta real en devkeep, creando solo la tabla temporal del calendario (sin leer tablas de la base para llenarla); después de publicar, un solo pedido del Portal de 117 × 62 con su tiempo. Si va lento, se devuelven los archivos desde la copia de respaldo y se le lleva al dueño la opción B. Copiar la base fuera del servidor queda descartado.
 2. **Retención.** Los días más viejos que `retention_settings.aggregate_months` no tienen datos del equipo: cuentan como no asistidos si tienen jornada. Hay que revisar en el plan si el calendario también los recorta.
 3. **Atraso del día en curso.** El puntaje de hoy va unos minutos detrás (7 medidos); por eso la respuesta trae `data_through`.
 4. **Las 47 personas de One sin Keeper** reciben 404 en la búsqueda hasta que existan en Keeper.
