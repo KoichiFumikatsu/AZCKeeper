@@ -1334,3 +1334,11 @@ Desvios del plan:
 - Los commits 084914a, ff06216, a5e982f, cb5ec2e y dde94b2 llevan la firma de Claude Sonnet 5.5 (el modelo de esos agentes).
 
 Menores que quedan (no bloquean): desempate por nombre con `<=>` sin collation; sin prueba de "vacios al final" ni de empate en el area; `lookup()` repite el preambulo de `firms()` y un 404 no deja gastado el numero de un solo uso (igual que los 422/429 de `firms()`); sin prueba de base de datos de los CHECK de la 0081; `--limit` mayor de 65535 lo rechaza la base y no la validacion.
+
+### Publicacion (Tasks 7 a 9)
+
+- Task 7: rama `motor-1125-devkeep` con los 7 commits (3a6cc2d..f251f7f), sin pantallazos (grep 0); suite de esa rama `SMOKE PASS: 9803`.
+- Task 8: `EXPLAIN FORMAT=JSON` de la consulta real en devkeep (30-nov, 20:52 UTC): un solo recorrido completo, `episode_daily` en la derivada `ed` (unas 65.437 filas, 19,4 MB, una vez por pedido, igual que en los reportes actuales); todo lo demas por indice. Koichi eligio seguir.
+- Task 9: publicado el 30-nov a las 20:56 UTC (TS 20261130-205632) con la frase de Koichi; 10 archivos iguales a f251f7f; migraciones 80 -> 81; `score_settings` vacia; respaldo en `/home/keeper/deploy-backups/20261130-205632`.
+- El servidor ya estaba sobrecargado desde las 20:46 por `restic check` (verificacion del respaldo) y trafico de `mi.azclegal.com`: 157 sync con 503 y 199 con 504 entre las 20:51 y las 21:53, ninguno de las rutas del puntaje. Desde las 22:00, todo 200.
+- Pedido controlado (autorizado por Koichi): `/score/area` de 62 dias para una persona del area de 117, 22:19:35 UTC: 200 con 117 filas, 2840 ms medidos por el Portal (unos 2,8 s en el servidor), por debajo del tope de 5 s. Se queda publicado.
