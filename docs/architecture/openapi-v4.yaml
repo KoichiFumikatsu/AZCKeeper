@@ -241,6 +241,44 @@ paths:
       parameters: []
       x-permission: sesion
       x-max-body-bytes: 0
+  /portal/v1/people/by-one:
+    get:
+      tags:
+      - auth
+      operationId: lookupPortalPerson
+      summary: Persona por su número de One
+      description: Solo con la llave del Portal (portalKey), sin Keeper-On-Behalf (pedido del Portal 2026-11-30). Id de Keeper, área y si está activa, por el número de One (emp-N) de la fuente dueña de las personas. También para el personal de AZC sin firma.
+      security:
+      - portalKey: []
+      x-tenant-boundary: Tenant de la llave.
+      x-resources:
+      - PortalPersonLookup
+      responses:
+        '200':
+          description: Persona
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PortalPersonLookup'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+      parameters:
+      - name: one_id
+        in: query
+        required: true
+        schema:
+          type: string
+          pattern: ^emp-[0-9]+$
+      x-permission: sesion
+      x-max-body-bytes: 0
   /portal/v1/password:
     post:
       tags:
@@ -22990,6 +23028,30 @@ components:
           - type: integer
             minimum: 0
           - type: 'null'
+    PortalPersonLookup:
+      type: object
+      additionalProperties: false
+      description: Persona por su número de One (GET /portal/v1/people/by-one, 2026-11-30). area es null si está en "Sin área".
+      required: [id, area, active]
+      properties:
+        id:
+          type: string
+          format: uuid
+        area:
+          oneOf:
+          - type: 'null'
+          - type: object
+            additionalProperties: false
+            required: [id, name]
+            properties:
+              id:
+                type: string
+                format: uuid
+              name:
+                type: string
+                maxLength: 160
+        active:
+          type: boolean
     PortalKeyMe:
       type: object
       additionalProperties: false

@@ -7,6 +7,7 @@ function portalScoreTests(Database $db): void
 {
     scoreSettingsTests($db);
     scoreFormulaTests();
+    portalPersonLookupTests($db);
 }
 
 /** Comando de ajustes: salida y codigo de salida. */
@@ -85,4 +86,32 @@ function scoreFormulaTests(): void
     check($s['days']['attended'] === 1 && $s['punctuality']['expected'] === 0 && $s['punctuality']['points'] === 0.0, 'attended without arrival time stays out of punctuality');
     check(PersonScore::compute([$day('2026-09-14', 32400, true, 60, 32400, 0, -1)], [], '2026-09-14')['punctuality']['points'] === 19.7, 'before the first company margin the tolerance is 0, as in the reports');
     echo 'PASS score formula (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
+}
+
+/** Busqueda por numero de One: sin quien pide, solo id de Keeper, area y si esta activa. */
+function portalPersonLookupTests(Database $db): void
+{
+    $before = $GLOBALS['checks'];
+    $o = accessOrg($db); $t = $o['tenant']; $key = (new PortalKeys($db))->create($t, 'Busqueda por One');
+    $src = Util::bin(Util::uuid());
+    $db->run("INSERT INTO data_sources (tenant_id,id,name,kind,config_ciphertext) VALUES (?,?,'One prueba','rest','')", [$t, $src]);
+    $db->run("INSERT INTO data_domain_owners (tenant_id,domain,source_id) VALUES (?,'personas',?)", [$t, $src]);
+    foreach (['juan' => 'emp-101', 'bl1' => 'emp-102', 'zafra' => 'emp-103'] as $k => $one) {
+        $db->run("INSERT INTO entity_links (tenant_id,entity_type,entity_id,source_id,external_id,link_method) VALUES (?,'user',?,?,?,'manual')", [$t, $o[$k]['id'], $src, $one]);
+    }
+    $db->run("UPDATE users SET status='inactive' WHERE tenant_id=? AND id=?", [$t, $o['bl1']['id']]);
+    $noArea = Util::bin(Util::uuid()); $db->run("INSERT INTO org_units (tenant_id,id,kind,name,placeholder) VALUES (?,?,'area','Sin área',TRUE)", [$t, $noArea]);
+    $db->run('UPDATE users SET area_id=? WHERE tenant_id=? AND id=?', [$noArea, $t, $o['zafra']['id']]);
+    $find = fn (string $one, ?string $subject = null): array => portalKeyRequest($key, 'GET', '/people/by-one?one_id=' . $one, null, $subject);
+    [$s, $j] = $find('emp-101');
+    check($s === 200 && $j === ['id' => Util::id($o['juan']['id']), 'area' => ['id' => Util::id($o['agentes']), 'name' => 'Agentes de servicio'], 'active' => true], 'a One number gives the Keeper id, area and active ' . json_encode($j));
+    check($find('emp-102')[1]['active'] === false, 'an inactive person is found and marked inactive');
+    check($find('emp-103')[1]['area'] === null, 'a person in "Sin área" has no area');
+    check($find('emp-999')[0] === 404, 'an unknown number is 404');
+    check($find('juan')[0] === 422, 'a number that is not emp-N is 422');
+    check(($find('emp-101', 'person=' . Util::id($o['juan']['id']))[1]['detail'] ?? null) === 'subject_not_allowed', 'the lookup goes without a name');
+    $rows = $db->run("SELECT http_status,target_user_id,subject_kind,outcome FROM portal_requests WHERE tenant_id=? AND key_id=? AND operation='lookupPortalPerson' ORDER BY at", [$t, Util::bin($key['id'])])->fetchAll();
+    check(count($rows) === 4 && $rows[0]['target_user_id'] === $o['juan']['id'] && $rows[0]['subject_kind'] === null
+        && (int) $rows[3]['http_status'] === 404 && $rows[3]['outcome'] === 'denied' && $rows[3]['target_user_id'] === null, 'found and not found are logged ' . json_encode(array_column($rows, 'http_status')));
+    echo 'PASS portal person lookup (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
 }

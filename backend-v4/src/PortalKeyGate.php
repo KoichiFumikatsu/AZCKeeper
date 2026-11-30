@@ -77,4 +77,31 @@ final class PortalKeyGate
         PortalRequestLog::insert($this->db, $key, null, $r, null, 200, null);
         return AdminApi::response(['data' => $data], 200, ['Cache-Control' => 'no-store']);
     }
+
+    /**
+     * GET /portal/v1/people/by-one (pedido del Portal 2026-11-30): id de Keeper, area y si esta activa, por el numero de One
+     * (entity_links de la fuente duena de 'personas'). Sin nombre de quien pide, como /firms. Encontrada o no, queda en el
+     * registro; el 404 se escribe despues del rollback de la peticion (Application::afterRollback).
+     */
+    public function lookup(Request $r): array
+    {
+        try { $key = (new PortalKeys($this->db))->authenticate($r); }
+        catch (ApiError $e) { error_log('keeper portal_key_rejected reason=' . (PortalSignature::$lastReason ?? $e->errorCode)); throw $e; }
+        $this->account($r);
+        if ($r->header(PortalSignature::SUBJECT) !== '') { throw new ApiError(422, 'validation_failed', [], 'subject_not_allowed'); }
+        $this->limiter->take([['portal-key', bin2hex($key['tenant_id'] . $key['id']), Config::number('PORTAL_KEY_RATE', 120), Config::number('PORTAL_KEY_BURST', 30)]]);
+        $row = $this->db->one("SELECT u.id,u.status,a.id area_id,a.name area_name,a.placeholder FROM entity_links l
+            JOIN data_domain_owners o ON o.tenant_id=l.tenant_id AND o.domain='personas' AND o.source_id=l.source_id
+            JOIN users u ON u.tenant_id=l.tenant_id AND u.id=l.entity_id
+            JOIN org_units a ON a.tenant_id=u.tenant_id AND a.id=u.area_id
+            WHERE l.tenant_id=? AND l.entity_type='user' AND l.external_id=?", [$key['tenant_id'], $_GET['one_id']]);
+        if (!$row) {
+            $e = new ApiError(404, 'resource_not_found');
+            $e->afterRollback = fn () => PortalRequestLog::insert($this->db, $key, null, $r, null, 404, $e);
+            throw $e;
+        }
+        PortalRequestLog::insert($this->db, $key, null, $r, $row['id'], 200, null);
+        return AdminApi::response(['id' => Util::id($row['id']), 'area' => $row['placeholder'] ? null : ['id' => Util::id($row['area_id']), 'name' => $row['area_name']],
+            'active' => $row['status'] === 'active'], 200, ['Cache-Control' => 'no-store']);
+    }
 }
