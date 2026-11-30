@@ -14,6 +14,57 @@ final class PersonScore
 
     public function __construct(private Database $db, private array $c) {}
 
+    /** GET /score: el puntaje de la persona que pide. */
+    public function mine(): array
+    {
+        $s = $this->subject(); [$from, $to] = self::period();
+        $rows = $this->rows($from, $to, [$s->id], $s);
+        return AdminApi::response(['period' => ['from' => $from, 'to' => $to]]
+            + self::compute($rows, ScoreSettings::history($this->db, $this->c['tenant_id']), $this->weightsDay($to))
+            + ['data_through' => self::dataThrough($rows)]);
+    }
+
+    /** from incluido y to excluido (como todos los reportes), de 1 a 62 dias. El contrato ya valido que son fechas. */
+    public static function period(): array
+    {
+        $from = $_GET['from']; $to = $_GET['to'];
+        if ($from >= $to || (new \DateTimeImmutable($from))->diff(new \DateTimeImmutable($to))->days > self::MAX_DAYS) {
+            throw new ApiError(422, 'validation_failed', [], 'invalid_period');
+        }
+        return [$from, $to];
+    }
+
+    /** Persona que pide: solo con la llave a nombre de una persona; el panel y la sesion del Portal no tienen estas rutas. */
+    private function subject(): PortalSubject
+    {
+        $s = $this->c['portal_subject'] ?? null;
+        if (!$s instanceof PortalSubject || $s->kind !== 'person') { throw new ApiError(404, 'resource_not_found'); }
+        return $s;
+    }
+
+    /** Filas de los reportes de $people, leidas con el alcance de $subject. */
+    private function rows(string $from, string $to, array $people, PortalSubject $subject): array
+    {
+        if ($people === []) { return []; }
+        $c = ['portal_subject' => $subject] + $this->c;
+        return (new ActivityReports($this->db, $c, new AdminAccess($this->db, $c, 'reportes.ver')))->readRows($from, $to, ['user_ids' => $people]);
+    }
+
+    /** Dia de los pesos: el ultimo del periodo, o hoy si el periodo sigue abierto. */
+    private function weightsDay(string $to): string
+    {
+        $last = (new \DateTimeImmutable($to))->modify('-1 day')->format('Y-m-d');
+        return min($last, (new \DateTimeImmutable('now', new \DateTimeZone($this->c['timezone'])))->format('Y-m-d'));
+    }
+
+    /** Hasta donde llegan los datos (el mas reciente de las filas). */
+    private static function dataThrough(array $rows): ?string
+    {
+        $max = null;
+        foreach ($rows as $r) { if ($r['data_through'] !== null && ($max === null || $r['data_through'] > $max)) { $max = $r['data_through']; } }
+        return $max === null ? null : Util::time($max);
+    }
+
     /** Valor de puntualidad de un dia, de 0 a 1: completo hasta el margen, 0 desde el limite, en linea recta en medio. */
     public static function punctuality(int $lateSeconds, int $marginMinutes, int $limitMinutes): float
     {

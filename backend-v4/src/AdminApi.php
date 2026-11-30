@@ -190,7 +190,7 @@ final class AdminApi
             'listSuspiciousApps','createSuspiciousApp','getSuspiciousApp','putSuspiciousApp','deleteSuspiciousApp','reviewDualJobAlert','reviewSuspiciousDetection','listDualJobAlerts','listSuspiciousDetections','listComplianceSignals',
             'listInstallCoverage','putInstallCoverage','listClientLogs','getServerHealth','getPanelSettings','putPanelSettings'=>(new OperationsApi($this->db,$this->c,$this->access,$this->r))->dispatch($op,$id,$b),
             'getAdminDashboard','getAppsReport','getPresenceReport','getUserActivity','getUserPolicies','getPeopleReport'=>(new ActivityReports($this->db,$this->c,$this->access))->dispatch($op,$id),
-            'getUserEffectivePlan'=>$this->userEffectivePlan($id), 'listUserEffectivePlans'=>$this->userEffectivePlans(),
+            'getUserEffectivePlan'=>$this->userEffectivePlan($id), 'listUserEffectivePlans'=>$this->userEffectivePlans(), 'getPersonScore'=>(new PersonScore($this->db,$this->c))->mine(),
             'issueMigrationAuthorization','validateMigrationAuthorization','getEscrowKey','persistDeviceEscrow','verifyDeviceEscrow','recoverDeviceEscrow','getDeviceMigration','setDeviceMigration'=>(new MigrationApi($this->db,$this->c,$this->access,$this->r))->dispatch($op,$id,$b),
             'listTenants','createTenant','getTenant','patchTenant','setRbacGate'=>$this->tenants($op,$b), 'uploadTenantLogo'=>$this->tenantLogo($b),
             'provisionTenant'=>$this->provisionTenant($b), 'listRoleTemplates'=>$this->roleTemplates(),

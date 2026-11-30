@@ -22,10 +22,11 @@ final class PortalSubject
     public const OPERATIONS = [
         'firm' => self::SHARED,
         'boss' => self::SHARED,
+        // Persona: su puntaje (pedido del Portal 2026-11-30); sin ventanas, apps ni horas.
         // Persona: lo suyo, nunca su actividad (entrega 4 del Portal). Sus pasos por puerta si: dependen de su plan (funcion
         // 'puertas', por persona), que el Portal lee en effective-plan (decision de Koichi 2026-11-26).
         'person' => ['getUser', 'getUserEffectivePlan', 'listUserEffectivePlans', 'listHolidayCalendars', 'listAbsences', 'createAbsence',
-            'listTenantDevices', 'getDevice', 'getDeviceSecurity', 'listSchedules', 'getDoorDaily', 'listDoorPasses', 'getMe', 'listOrganization'],
+            'listTenantDevices', 'getDevice', 'getDeviceSecurity', 'listSchedules', 'getDoorDaily', 'listDoorPasses', 'getMe', 'listOrganization', 'getPersonScore'],
     ];
     /** x-permission de esas operaciones (la prueba lo compara con el contrato) + titulos de ventanas para firma y jefe (confirmado 2026-11-26). */
     public const PERMISSIONS = [
