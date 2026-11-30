@@ -23,7 +23,17 @@ final class PersonScore
         $rows = $this->rows($from, $to, [$s->id], $s);
         return AdminApi::response(['period' => ['from' => $from, 'to' => $to]]
             + self::compute($rows, ScoreSettings::history($this->db, $this->c['tenant_id']), $this->weightsDay($to))
-            + ['data_through' => self::dataThrough($rows)]);
+            + ['data_through' => self::dataThrough($rows), 'key' => self::key($this->c['tenant_id'], $s->id)]);
+    }
+
+    /**
+     * Clave opaca de una persona para el Portal (decision de Koichi 2026-11-30): le permite guardar una sola copia de la tabla
+     * del area y reconocer la fila de quien la abre. HMAC con la llave de Keeper: estable, no se puede revertir al id y no
+     * sirve en ninguna ruta. Cambia si cambia la llave de Keeper.
+     */
+    private static function key(string $tenant, string $user): string
+    {
+        return substr(hash_hmac('sha256', 'keeper:score-key:v1:' . $tenant . $user, Config::key()), 0, 32);
     }
 
     /** GET /score/area: nombre y total de las personas activas del area de quien pide, en toda la empresa (todas las firmas). */
@@ -39,9 +49,9 @@ final class PersonScore
         $byPerson = [];
         foreach ($this->rows($from, $to, $ids, $s->withPeople($ids)) as $r) { $byPerson[$r['user_id']][] = $r; }
         $history = ScoreSettings::history($this->db, $t); $day = $this->weightsDay($to);
-        $data = array_map(function (array $p) use ($byPerson, $history, $day, $s): array {
+        $data = array_map(function (array $p) use ($byPerson, $history, $day, $s, $t): array {
             $score = self::compute($byPerson[$p['id']] ?? [], $history, $day);
-            return ['name' => $p['display_name'], 'total' => $score['total'], 'scaled' => $score['scaled'], 'self' => $p['id'] === $s->id];
+            return ['name' => $p['display_name'], 'total' => $score['total'], 'scaled' => $score['scaled'], 'self' => $p['id'] === $s->id, 'key' => self::key($t, $p['id'])];
         }, $people);
         // Mayor total primero, los vacios al final, empate por nombre.
         usort($data, static fn (array $a, array $b): int => [$a['total'] === null, -($a['total'] ?? 0), $a['name']] <=> [$b['total'] === null, -($b['total'] ?? 0), $b['name']]);

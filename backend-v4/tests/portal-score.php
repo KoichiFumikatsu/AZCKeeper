@@ -170,7 +170,9 @@ function portalScoreRouteTests(Database $db): void
     $week = '/score?from=2026-09-14&to=2026-09-19';
     [$s, $j] = portalKeyRequest($key, 'GET', $week, null, $me);
     check($s === 200 && $j['total'] === 56.2 && $j['days'] === ['counted' => 4, 'attended' => 3], 'the person gets her score ' . json_encode($j));
-    check(array_keys($j) === ['period', 'days', 'total', 'scaled', 'attendance', 'productive', 'punctuality', 'settings', 'data_through'], 'only the score: no windows, apps or arrival times');
+    check(array_keys($j) === ['period', 'days', 'total', 'scaled', 'attendance', 'productive', 'punctuality', 'settings', 'data_through', 'key'], 'only the score: no windows, apps or arrival times');
+    check(preg_match('/^[0-9a-f]{32}$/D', $j['key']) === 1 && !str_contains($j['key'], bin2hex($o['juan']['id'])), 'the score carries an opaque key');
+    check(portalKeyRequest($key, 'GET', '/score?from=2026-09-01&to=2026-09-10', null, $me)[1]['key'] === $j['key'], 'the key is stable across periods');
     check($j['period'] === ['from' => '2026-09-14', 'to' => '2026-09-19'] && $j['settings'] === ['margin_minutes' => 15, 'limit_minutes' => 60], 'the tolerance is the company margin');
     // El margen de la empresa manda: con 40 minutos, llegar 35 tarde ya no resta.
     $db->run("INSERT INTO punctuality_margins (tenant_id,from_day,minutes) VALUES (?,'2026-09-01',40)", [$t]);
@@ -190,7 +192,7 @@ function portalScoreRouteTests(Database $db): void
     $platform = adminFixture($db, [], [], true); $platform['tenant'] = $t;
     check(adminRequest($platform, 'GET', $week)[0] === 404, 'the panel has no score');
     $log = $db->run("SELECT subject_kind,outcome FROM portal_requests WHERE tenant_id=? AND key_id=? AND operation='getPersonScore'", [$t, Util::bin($key['id'])])->fetchAll();
-    check(count(array_filter($log, static fn ($x) => $x['subject_kind'] === 'person' && $x['outcome'] === 'delivered')) === 4, 'each score request is logged');
+    check(count(array_filter($log, static fn ($x) => $x['subject_kind'] === 'person' && $x['outcome'] === 'delivered')) === 5, 'each score request is logged');
     echo 'PASS portal score route (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
 }
 
@@ -207,12 +209,16 @@ function portalAreaScoreTests(Database $db): void
     check($s === 200 && array_column($j['data'], 'name') === ['juan', 'ag808', 'agTorre', 'bl1'], 'her area, all firms, active people, best first ' . json_encode($j));
     // Util::json no conserva el ",0": un total redondo llega como entero. Se compara como numero.
     $row = fn (array $r): array => ['name' => $r['name'], 'total' => $r['total'] === null ? null : (float) $r['total'], 'scaled' => $r['scaled'], 'self' => $r['self']];
-    check(array_keys($j['data'][0]) === ['name', 'total', 'scaled', 'self'] && $row($j['data'][0]) === ['name' => 'juan', 'total' => 42.0, 'scaled' => false, 'self' => true]
+    check(array_keys($j['data'][0]) === ['name', 'total', 'scaled', 'self', 'key'] && $row($j['data'][0]) === ['name' => 'juan', 'total' => 42.0, 'scaled' => false, 'self' => true]
         && $row($j['data'][1]) === ['name' => 'ag808', 'total' => 0.0, 'scaled' => false, 'self' => false], 'only name, total, scaled and which row is hers');
+    $mine = portalKeyRequest($key, 'GET', '/score?from=2026-09-14&to=2026-09-21', null, 'person=' . Util::id($o['juan']['id']))[1]['key'];
+    $keys = array_column($j['data'], 'key', 'name');
+    check($keys['juan'] === $mine && count(array_unique($keys)) === count($keys), 'each row has its own key and hers matches /score');
     check((portalKeyRequest($key, 'GET', '/score/area?from=2026-09-14&to=2026-09-20', null, 'person=' . Util::id($o['juan']['id']))[1]['detail'] ?? null) === 'area_period_too_short', 'the area table needs at least 7 days');
     check(!str_contains(json_encode($j), Util::id($o['agTorre']['id'])) && !str_contains(json_encode($j), 'Firma B'), 'no ids and no firm');
     $other = portalKeyRequest($key, 'GET', $q, null, 'person=' . Util::id($o['bl1']['id']))[1]['data'];
     check(array_column($other, 'self', 'name')['bl1'] === true && !in_array('zafra', array_column($other, 'name'), true), 'each one sees her row marked; other areas stay out');
+    check(array_column($other, 'key', 'name')['juan'] === $mine, 'the key of a row is the same whoever asks');
     $noArea = Util::bin(Util::uuid()); $db->run("INSERT INTO org_units (tenant_id,id,kind,name,placeholder) VALUES (?,?,'area','Sin área',TRUE)", [$t, $noArea]);
     $db->run('UPDATE users SET area_id=? WHERE tenant_id=? AND id=?', [$noArea, $t, $o['zafra']['id']]);
     check(portalKeyRequest($key, 'GET', $q, null, 'person=' . Util::id($o['zafra']['id']))[1]['data'] === [], 'a person without area gets no table');
