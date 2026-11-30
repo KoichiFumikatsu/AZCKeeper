@@ -17,7 +17,7 @@
 - Medir en devkeep: solo SELECT sueltos, `READ UNCOMMITTED`, `max_statement_time` de 10 s o menos, `EXPLAIN` antes. Nada de `CREATE TABLE ... SELECT`.
 - La pantalla del supervisor está congelada: los ajustes se cambian solo con el comando del servidor.
 - Límites: solo los de la spec (62 días, pesos que suman 100, límite mayor que 0, `emp-` y dígitos) y `maxItems: 2000` en la tabla del área (igual que la lista de firmas). Ninguno más; si hace falta otro, decirle a Koichi qué, archivo y línea.
-- Fórmula (spec §5): días que cuentan = jornada del calendario mayor que 0; asistido = datos del equipo o paso de entrada por puerta; tiempo productivo = peso × mín(1, P ÷ J) con P y J de `ProductivityFormula` (0 si J = 0); puntualidad = promedio sobre los días asistidos con hora de llegada de: 1 hasta el margen, 0 desde el límite, `(L − tarde) ÷ (L − M)` en medio; margen = el de la empresa (`max(0, margin_minutes)` de `readRows`); pesos de `mín(último día del periodo, hoy)`; límite, día por día. Total y puntos con un decimal; sin días que cuenten, `null`.
+- Fórmula (spec §5): días que cuentan = jornada del calendario mayor que 0; asistido = datos del equipo o paso de entrada por puerta; tiempo productivo = peso × mín(1, P ÷ J) con J = jornada del calendario (`workday_seconds`) de TODOS los días que cuentan y P = `workday_productive_seconds` de esos días (decisión 5 de la spec); puntualidad = promedio sobre los días asistidos con hora de llegada de: 1 hasta el margen, 0 desde el límite, `(L − tarde) ÷ (L − M)` en medio; margen = el de la empresa (`max(0, margin_minutes)` de `readRows`); pesos de `mín(último día del periodo, hoy)`; límite, día por día. Total y puntos con un decimal; sin días que cuenten, `null`.
 - Periodo: `from` incluido, `to` excluido (como todos los reportes), `from < to`, máximo 62 días; si no, 422 `invalid_period`.
 - Comentarios del código en español sin tildes, como el resto del repositorio. Commits con la línea `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 - Pruebas desde `backend-v4`: iteración con `$env:KEEPER_TEST_ENGINE_ONLY='1'; powershell -NoProfile -ExecutionPolicy Bypass -File tests/mysql-smoke.ps1 -MySqlPort 13390 -HttpPort 18090`; suite completa igual sin la variable. Contrato: `python backend-v4/tests/export-contract.py` desde la raíz del repositorio.
@@ -252,7 +252,7 @@ git commit -m "Puntaje del Portal: ajustes con fecha (0081, ScoreSettings) y com
 
 **Interfaces:**
 - Consumes: `ScoreSettings::at(array $history, string $day): array`.
-- Produces: `PersonScore::punctuality(int $lateSeconds, int $marginMinutes, int $limitMinutes): float`; `PersonScore::compute(array $rows, array $history, string $weightsDay): array` con claves `days` (`counted`, `attended`), `total`, `attendance` (`achieved`, `expected`, `points`, `max`), `productive` (`achieved_seconds`, `expected_seconds`, `points`, `max`), `punctuality` (`achieved`, `expected`, `points`, `max`), `settings` (`margin_minutes`, `limit_minutes`). Cada fila de `$rows` trae las claves de `ActivityReports::readRows`: `day`, `workday_seconds`, `measured`, `first_activity`, `late_seconds`, `margin_minutes`, `workday_expected_seconds`, `workday_productive_seconds`, `data_through`.
+- Produces: `PersonScore::punctuality(int $lateSeconds, int $marginMinutes, int $limitMinutes): float`; `PersonScore::compute(array $rows, array $history, string $weightsDay): array` con claves `days` (`counted`, `attended`), `total`, `attendance` (`achieved`, `expected`, `points`, `max`), `productive` (`achieved_seconds`, `expected_seconds`, `points`, `max`), `punctuality` (`achieved`, `expected`, `points`, `max`), `settings` (`margin_minutes`, `limit_minutes`). Cada fila de `$rows` trae las claves de `ActivityReports::readRows`: `day`, `workday_seconds`, `measured`, `first_activity`, `late_seconds`, `margin_minutes`, `workday_productive_seconds`, `data_through`.
 
 - [ ] **Step 1: Escribir la prueba que falla**
 
@@ -288,16 +288,19 @@ function scoreFormulaTests(): void
     $s = PersonScore::compute($rows, [], '2026-09-18');
     check($s['days'] === ['counted' => 4, 'attended' => 3], 'a day off does not count; a day without computer and door is not attended');
     check($s['attendance'] === ['achieved' => 3, 'expected' => 4, 'points' => 22.5, 'max' => 30], 'attendance is proportional');
-    check($s['productive'] === ['achieved_seconds' => 32400, 'expected_seconds' => 64800, 'points' => 25.0, 'max' => 50], 'productive time only over days with computer data');
+    check($s['productive'] === ['achieved_seconds' => 32400, 'expected_seconds' => 129600, 'points' => 12.5, 'max' => 50], 'productive time against the workday of every counted day');
     check($s['punctuality']['expected'] === 3 && $s['punctuality']['points'] === 17.0, 'punctuality averages the attended days ' . json_encode($s['punctuality']));
-    check($s['total'] === 64.5 && $s['settings'] === ['margin_minutes' => 15, 'limit_minutes' => 60], 'the total adds the three parts');
+    check($s['total'] === 52.0 && $s['settings'] === ['margin_minutes' => 15, 'limit_minutes' => 60], 'the total adds the three parts');
+    // Caso del Portal: 1 dia de 20, al 100 % y a tiempo, no puede sacar 71,5.
+    $one = array_merge([$day('2026-10-01', 32400, true, 0, 32400, 32400)], array_map(fn (int $i): array => $day(sprintf('2026-10-%02d', $i + 1), 32400, false, null, 0, 0, 15, false), range(1, 19)));
+    check(PersonScore::compute($one, [], '2026-10-20')['total'] === 24.0, 'coming 1 day of 20 lowers attendance and productive time');
     // Ajustes con fecha: pesos del ultimo dia del periodo; el limite, dia por dia.
     $h = [['from_day' => '2026-09-15', 'attendance_weight' => 50, 'productive_weight' => 30, 'punctuality_weight' => 20, 'late_limit_minutes' => 35]];
     $s = PersonScore::compute($rows, $h, '2026-09-18');
-    check($s['attendance']['points'] === 37.5 && $s['productive']['points'] === 15.0 && $s['punctuality']['points'] === 13.3 && $s['total'] === 65.8, 'weights of the last day, limit per day ' . json_encode($s));
+    check($s['attendance']['points'] === 37.5 && $s['productive']['points'] === 7.5 && $s['punctuality']['points'] === 13.3 && $s['total'] === 58.3, 'weights of the last day, limit per day ' . json_encode($s));
     $s = PersonScore::compute([$rows[0]], $h, '2026-09-14');
     check($s['total'] === 75.0 && $s['attendance']['max'] === 30, 'a period before the change keeps the old weights');
-    // Sin dias que cuenten: vacio, no 0. Sin datos del equipo: tiempo productivo 0.
+    // Sin dias que cuenten: vacio, no 0. Dia solo con puerta: asistido, a tiempo, 0 productivo ese dia.
     $s = PersonScore::compute([$rows[3]], [], '2026-09-17');
     check($s['total'] === null && $s['attendance']['points'] === null && $s['days']['counted'] === 0, 'no counted day gives an empty score');
     $s = PersonScore::compute([$rows[2]], [], '2026-09-16');
@@ -357,8 +360,9 @@ final class PersonScore
             // Festivo, ausencia de jornada completa, dia sin franja o futuro: jornada 0, el dia no cuenta.
             if ((int) $r['workday_seconds'] <= 0) { continue; }
             $counted++;
-            // Tiempo productivo: solo dias con datos del equipo (ProductivityFormula::day, decision de Koichi 2026-11-24).
-            $j += (int) $r['workday_expected_seconds']; $p += (int) $r['workday_productive_seconds'];
+            // Tiempo productivo contra la jornada de TODOS los dias que cuentan (2026-11-30): faltar tambien lo baja. P de un dia
+            // sin datos del equipo es 0 (ProductivityFormula::day). Por eso no coincide con el % del panel, que deja fuera esos dias.
+            $j += (int) $r['workday_seconds']; $p += (int) $r['workday_productive_seconds'];
             // Asistio: datos del equipo o paso de entrada por puerta (la llegada de los reportes ya incluye la puerta).
             if (!$r['measured'] && $r['first_activity'] === null) { continue; }
             $attended++;
@@ -384,7 +388,7 @@ final class PersonScore
 - [ ] **Step 4: Correr y ver que pasa**
 
 Run: el comando de iteración.
-Expected: `PASS score formula (15 assertions)` y `SMOKE PASS`.
+Expected: `PASS score formula (16 assertions)` y `SMOKE PASS`.
 
 - [ ] **Step 5: Commit**
 
@@ -642,7 +646,7 @@ function portalScoreRouteTests(Database $db): void
     $me = 'person=' . Util::id($o['juan']['id']);
     $week = '/score?from=2026-09-14&to=2026-09-19';
     [$s, $j] = portalKeyRequest($key, 'GET', $week, null, $me);
-    check($s === 200 && $j['total'] === 64.5 && $j['days'] === ['counted' => 4, 'attended' => 3], 'the person gets her score ' . json_encode($j));
+    check($s === 200 && $j['total'] === 52.0 && $j['days'] === ['counted' => 4, 'attended' => 3], 'the person gets her score ' . json_encode($j));
     check(array_keys($j) === ['period', 'days', 'total', 'attendance', 'productive', 'punctuality', 'settings', 'data_through'], 'only the score: no windows, apps or arrival times');
     check($j['period'] === ['from' => '2026-09-14', 'to' => '2026-09-19'] && $j['settings'] === ['margin_minutes' => 15, 'limit_minutes' => 60], 'the tolerance is the company margin');
     // El margen de la empresa manda: con 40 minutos, llegar 35 tarde ya no resta.
@@ -942,7 +946,7 @@ function portalAreaScoreTests(Database $db): void
     $q = '/score/area?from=2026-09-14&to=2026-09-19';
     [$s, $j] = portalKeyRequest($key, 'GET', $q, null, 'person=' . Util::id($o['juan']['id']));
     check($s === 200 && array_column($j['data'], 'name') === ['juan', 'ag808', 'agTorre', 'bl1'], 'her area, all firms, active people, best first ' . json_encode($j));
-    check($j['data'][0] === ['name' => 'juan', 'total' => 64.5, 'self' => true] && $j['data'][1] === ['name' => 'ag808', 'total' => 0.0, 'self' => false], 'only name, total and which row is hers');
+    check($j['data'][0] === ['name' => 'juan', 'total' => 52.0, 'self' => true] && $j['data'][1] === ['name' => 'ag808', 'total' => 0.0, 'self' => false], 'only name, total and which row is hers');
     check(!str_contains(json_encode($j), Util::id($o['agTorre']['id'])) && !str_contains(json_encode($j), 'Firma B'), 'no ids and no firm');
     $other = portalKeyRequest($key, 'GET', $q, null, 'person=' . Util::id($o['bl1']['id']))[1]['data'];
     check(array_column($other, 'self', 'name')['bl1'] === true && !in_array('zafra', array_column($other, 'name'), true), 'each one sees her row marked; other areas stay out');
