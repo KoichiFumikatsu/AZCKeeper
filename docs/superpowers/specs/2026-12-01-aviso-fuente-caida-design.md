@@ -1,4 +1,4 @@
-﻿# Aviso de fuente caída o frenada (diseño)
+# Aviso de fuente caída o frenada (diseño)
 
 Fecha: 2026-12-01. Rama: `motor-1125`. Estado: diseño aprobado por Koichi en el chat (canal «Campana + correo», umbral «Sí, con 2 horas»). No se publica en devkeep sin su frase literal.
 
