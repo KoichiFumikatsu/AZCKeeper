@@ -9,6 +9,7 @@ function sourceHealthTests(Database $db): void
     smtpMailerTests();
     sourceHealthStateTests($db);
     sourceHealthMailTests($db);
+    sourceHealthCronTests($db);
 }
 
 /** Servidor SMTP falso: respuestas guionadas; registra lo escrito, si se subio a TLS y si se cerro. */
@@ -213,4 +214,20 @@ function sourceHealthMailTests(Database $db): void
     $db->run("UPDATE tenants SET timezone='America/Bogota' WHERE tenant_id=?", [$t4]);
     check($r['opened'] === 1 && $r['mail_failed'] === 1 && $db->one('SELECT open_mail FROM source_alerts WHERE tenant_id=? AND source_id=?', [$t4, $s4])['open_mail'] === 'pending', 'a mail that cannot be built counts as failed instead of stopping the pass');
     echo 'PASS source health mail (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
+}
+
+function sourceHealthCronTests(Database $db): void
+{
+    $before = $GLOBALS['checks'];
+    $db->run("DELETE FROM cron_runs WHERE job='source_alerts'");
+    [$exit, $err] = cronScript('source-health.php', []);
+    $job = cronJob(Keeper\CronRun::health($db), 'source_alerts');
+    check($exit === 0 && $err === '' && $job['status'] === 'ok' && $job['stale_after_minutes'] === 30 && $job['label'] === 'Aviso de fuentes caídas', 'the scheduled task runs and is seen in server health ' . $err);
+    $db->run('RENAME TABLE source_alerts TO source_alerts_away');
+    [$exit, $err] = cronScript('source-health.php', []);
+    $db->run('RENAME TABLE source_alerts_away TO source_alerts');
+    check($exit === 1 && str_starts_with($err, 'source_alerts_failed: PDOException') && cronJob(Keeper\CronRun::health($db), 'source_alerts')['status'] === 'failed', 'a failed pass is registered and exits with 1');
+    [$exit, $err] = cronScript('source-health.php', ['--test-mail']);
+    check($exit === 1 && trim($err) === 'mail_not_configured', 'test mail without configuration says so and sends nothing');
+    echo 'PASS source health cron (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
 }

@@ -12,6 +12,7 @@ final class CronRun
         'productivity' => ['label' => 'Cálculo de productividad', 'every' => 'cada hora', 'stale_minutes' => 120],
         'retention' => ['label' => 'Revisión de retención', 'every' => 'cada noche', 'stale_minutes' => 1560],
         'health' => ['label' => 'Estado de los módulos', 'every' => 'cada 10 minutos', 'stale_minutes' => 30],
+        'source_alerts' => ['label' => 'Aviso de fuentes caídas', 'every' => 'cada 10 minutos', 'stale_minutes' => 30],
     ];
 
     /** Nunca lanza: registrar la corrida no puede tumbar el trabajo ni esconder su error real. */
