@@ -121,6 +121,7 @@ final class DataSources
         }
         $this->db->run('DELETE i FROM sync_items i JOIN sync_runs r ON r.tenant_id=i.tenant_id AND r.id=i.run_id WHERE i.tenant_id=? AND r.source_id=?', [$this->tenant, $s['id']]);
         $this->db->run('DELETE FROM sync_runs WHERE tenant_id=? AND source_id=?', [$this->tenant, $s['id']]);
+        $this->db->run('DELETE FROM source_alerts WHERE tenant_id=? AND source_id=?', [$this->tenant, $s['id']]);
         $this->db->run('DELETE FROM entity_links WHERE tenant_id=? AND source_id=?', [$this->tenant, $s['id']]);
         $this->db->run('DELETE FROM data_sources WHERE tenant_id=? AND id=?', [$this->tenant, $s['id']]);
         $this->audit('deleteDataSource', 'data_source', $s['id'], []);
