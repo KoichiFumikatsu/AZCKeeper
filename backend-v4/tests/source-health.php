@@ -107,6 +107,14 @@ function sourceHealthStateTests(Database $db): void
     $h->check($now->modify('+21 minutes'), $t);
     $a = $rows();
     check(count($a) === 1 && (int) $a[0]['abierta'] === 1 && (int) $a[0]['failed_runs'] === 2 && $a[0]['last_error'] === 'door_events_invalid_envelope', 'an applied round with a door error is not good');
+    // Una simulacion lanzada a mano no es una vuelta del cron: no cuenta como fallida, no cambia el ultimo error ni abre un freno.
+    foreach ([['blocked', 'too_many_deactivations', '+25 minutes'], ['simulated', null, '+26 minutes']] as [$status, $reason, $when]) {
+        $time = $now->modify($when)->format('Y-m-d H:i:s.u');
+        $db->run("INSERT INTO sync_runs (tenant_id,id,source_id,kind,trigger_kind,simulate,status,started_at,finished_at,blocked_reason) VALUES (?,?,?,'full','manual',1,?,?,?,?)", [$t, Util::bin(Util::uuid()), $s, $status, $time, $time, $reason]);
+    }
+    $r = $h->check($now->modify('+27 minutes'), $t);
+    $a = $rows();
+    check($r['opened'] === 0 && count($a) === 1 && (int) $a[0]['failed_runs'] === 2 && $a[0]['last_error'] === 'door_events_invalid_envelope', 'a manual simulation is neither a failed round nor a block');
     // Recuperada con la primera vuelta buena.
     $run('applied', $now->modify('+30 minutes'));
     check($h->check($now->modify('+31 minutes'), $t)['closed'] === 1, 'the first good round closes it');
@@ -197,5 +205,12 @@ function sourceHealthMailTests(Database $db): void
     $down = false; $count = count($sent);
     $h->check($now->modify('+10 minutes'), $t3);
     check($db->one('SELECT open_mail,close_mail FROM source_alerts WHERE tenant_id=? AND source_id=?', [$t3, $s3]) === ['open_mail' => 'skipped', 'close_mail' => 'skipped'] && count($sent) === $count, 'an outage that ends before its mail left sends nothing');
+    // Un correo que no se puede armar (zona horaria invalida de la empresa) cuenta como fallido y no frena la pasada.
+    [, $t4, $s4, $run4] = sourceHealthFixture($db, $now);
+    $run4('applied', $now->modify('-3 hours'));
+    $db->run("UPDATE tenants SET timezone='Invalida/Zona' WHERE tenant_id=?", [$t4]);
+    $r = $h->check($now, $t4);
+    $db->run("UPDATE tenants SET timezone='America/Bogota' WHERE tenant_id=?", [$t4]);
+    check($r['opened'] === 1 && $r['mail_failed'] === 1 && $db->one('SELECT open_mail FROM source_alerts WHERE tenant_id=? AND source_id=?', [$t4, $s4])['open_mail'] === 'pending', 'a mail that cannot be built counts as failed instead of stopping the pass');
     echo 'PASS source health mail (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
 }

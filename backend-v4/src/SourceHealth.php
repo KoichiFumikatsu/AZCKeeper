@@ -15,6 +15,8 @@ final class SourceHealth
     public const MAIL_RETRY_SECONDS = 86400;
     /** Vuelta buena: aplicada y sin error (tampoco de las entradas por puerta, que no frenan la vuelta). */
     private const GOOD = "status='applied' AND error_code IS NULL";
+    /** Vueltas reales del cron o del panel: una simulacion lanzada a mano no cuenta (misma regla que EngineHealthWorker::sync). */
+    private const REAL = "simulate=FALSE AND status<>'running'";
     /** Las fuentes que corre el cron (DataSync::due), solo en vivo: una en simulacion nunca tiene vueltas aplicadas. */
     private const WATCHED = "s.active=TRUE AND s.kind='rest' AND s.interval_minutes IS NOT NULL AND s.mode='live'
         AND EXISTS (SELECT 1 FROM tenant_features f WHERE f.tenant_id=s.tenant_id AND f.feature_code='one')";
@@ -49,7 +51,7 @@ final class SourceHealth
     {
         $key = [$s['tenant_id'], $s['id']];
         $good = $this->db->one('SELECT MAX(finished_at) t FROM sync_runs WHERE tenant_id=? AND source_id=? AND ' . self::GOOD, $key)['t'];
-        $last = $this->db->one('SELECT status,error_code,blocked_reason FROM sync_runs WHERE tenant_id=? AND source_id=? ORDER BY started_at DESC,id DESC LIMIT 1', $key);
+        $last = $this->db->one('SELECT status,error_code,blocked_reason FROM sync_runs WHERE tenant_id=? AND source_id=? AND ' . self::REAL . ' ORDER BY started_at DESC,id DESC LIMIT 1', $key);
         $error = $last === null || ($last['status'] === 'applied' && $last['error_code'] === null) ? null : ($last['error_code'] ?? $last['blocked_reason'] ?? $last['status']);
         $mail = $this->mail === null ? 'skipped' : 'pending';
         $open = []; $opened = 0; $closed = 0;
@@ -57,6 +59,7 @@ final class SourceHealth
             if ($good !== null && ($a['last_good_at'] === null || $good > $a['last_good_at'])) {
                 // Recuperada. Correo de cierre solo si salio el de apertura; uno de apertura aun pendiente ya no se manda.
                 // close_mail va antes que open_mail: MySQL asigna de izquierda a derecha y close_mail lee el open_mail original.
+                // closed_at = fin de la vuelta buena (no la hora de la pasada): la duracion se mide desde last_good_at.
                 $this->db->run("UPDATE source_alerts SET closed_at=?,failed_runs=?,close_mail=IF(open_mail='sent',?,'skipped'),open_mail=IF(open_mail='pending','skipped',open_mail),mail_attempts=0 WHERE tenant_id=? AND id=?",
                     [$good, $this->failed($s, $a['last_good_at'], $good), $mail, $s['tenant_id'], $a['id']]);
                 $closed++;
@@ -87,7 +90,7 @@ final class SourceHealth
     /** Vueltas que no fueron buenas entre $since y $until (sin limite si son null). */
     private function failed(array $s, ?string $since, ?string $until): int
     {
-        return (int) $this->db->one('SELECT COUNT(*) n FROM sync_runs WHERE tenant_id=? AND source_id=? AND started_at>? AND started_at<? AND NOT (' . self::GOOD . ')',
+        return (int) $this->db->one('SELECT COUNT(*) n FROM sync_runs WHERE tenant_id=? AND source_id=? AND started_at>? AND started_at<? AND ' . self::REAL . ' AND NOT (' . self::GOOD . ')',
             [$s['tenant_id'], $s['id'], $since ?? '1000-01-01 00:00:00', $until ?? '9999-12-31 23:59:59'])['n'];
     }
 
@@ -105,8 +108,8 @@ final class SourceHealth
                 $this->db->run("UPDATE source_alerts SET $field=? WHERE tenant_id=? AND id=?", [$this->mail === null ? 'skipped' : 'failed', $a['tenant_id'], $a['id']]);
                 continue;
             }
-            [$subject, $body] = $this->compose($a, $field === 'close_mail', $now);
             try {
+                [$subject, $body] = $this->compose($a, $field === 'close_mail', $now);
                 ($this->mail)($subject, $body);
                 $this->db->run("UPDATE source_alerts SET $field='sent',mail_attempts=0 WHERE tenant_id=? AND id=?", [$a['tenant_id'], $a['id']]);
                 $sent++;
