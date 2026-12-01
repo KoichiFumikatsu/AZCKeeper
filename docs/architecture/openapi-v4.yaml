@@ -22849,7 +22849,7 @@ components:
             properties:
               job:
                 type: string
-                enum: [productivity, retention, health]
+                enum: [productivity, retention, health, source_alerts]
               label:
                 type: string
                 maxLength: 80
