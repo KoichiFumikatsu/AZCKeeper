@@ -111,6 +111,14 @@ Sección nueva con la misma regla de las demás: función `one` y `AdminAccess` 
 - 24 horas de reintento de un correo fallido (propuesto).
 - 10 s de espera SMTP por conexión y por respuesta (propuesto).
 
+## Consecuencias aceptadas por Koichi (2026-12-02)
+
+- Al aprobar un freno, la campana sigue en «esperando aprobación» hasta la siguiente vuelta del cron (10-20 minutos con AZC One; hasta un intervalo en una fuente lenta): la vuelta de aprobar no cuenta.
+- Una fuente con vueltas buenas antiguas que se pausa y se reactiva puede avisar «lleva N h» en la primera pasada y cerrarse con «volvió a sincronizar» unos 10 minutos después («Aceptarlo por ahora»).
+- Una fuente vigilada que nunca tuvo una vuelta del cron no avisa (por ejemplo si falta la línea de `sync-cron.php`).
+- Caída y freno abiertos a la vez suman 2 en la campana y, al recuperarse, mandan dos correos de «volvió a sincronizar».
+- Si una fuente no se puede evaluar en una pasada, las demás siguen y el trabajo queda «failed» en Salud del servidor.
+
 ## Lo que este aviso NO cubre
 
 - Si el servidor entero o el cron se caen, este comando tampoco corre y no avisa. Cubrirlo necesita un vigilante externo (un servicio que espere un latido periódico); queda fuera y es decisión de Koichi.
