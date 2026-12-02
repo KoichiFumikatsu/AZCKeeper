@@ -219,13 +219,16 @@ function sourceHealthMailTests(Database $db): void
 function sourceHealthCronTests(Database $db): void
 {
     $before = $GLOBALS['checks'];
+    // El comando corre como proceso aparte y lee el .env: con las variables vacias aqui, nunca hay correo en las pruebas
+    // (Config::load no pisa una variable que ya existe).
+    foreach (['SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_PASS', 'MAIL_FROM', 'MAIL_TO'] as $name) { putenv("KEEPER_ALERT_$name="); }
     $db->run("DELETE FROM cron_runs WHERE job='source_alerts'");
     [$exit, $err] = cronScript('source-health.php', []);
     $job = cronJob(Keeper\CronRun::health($db), 'source_alerts');
     check($exit === 0 && $err === '' && $job['status'] === 'ok' && $job['stale_after_minutes'] === 30 && $job['label'] === 'Aviso de fuentes caídas', 'the scheduled task runs and is seen in server health ' . $err);
     $db->run('RENAME TABLE source_alerts TO source_alerts_away');
-    [$exit, $err] = cronScript('source-health.php', []);
-    $db->run('RENAME TABLE source_alerts_away TO source_alerts');
+    try { [$exit, $err] = cronScript('source-health.php', []); }
+    finally { $db->run('RENAME TABLE source_alerts_away TO source_alerts'); }
     check($exit === 1 && str_starts_with($err, 'source_alerts_failed: PDOException') && cronJob(Keeper\CronRun::health($db), 'source_alerts')['status'] === 'failed', 'a failed pass is registered and exits with 1');
     [$exit, $err] = cronScript('source-health.php', ['--test-mail']);
     check($exit === 1 && trim($err) === 'mail_not_configured', 'test mail without configuration says so and sends nothing');
