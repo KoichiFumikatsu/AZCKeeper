@@ -21,8 +21,13 @@ try {
     $db = new Database(); CronRun::start($db, 'source_alerts');
     $mail = $smtp === null ? null : static function (string $subject, string $body) use ($smtp): void { $smtp->send($subject, $body); };
     $result = (new SourceHealth($db, $mail, Config::get('ORIGIN')))->check(new DateTimeImmutable('now', new DateTimeZone('UTC')));
-    isset($result['skipped']) ? CronRun::skipped($db, 'source_alerts') : CronRun::ok($db, 'source_alerts');
     echo Util::json($result + ['mail' => $smtp === null ? 'not_configured' : 'configured']) . PHP_EOL;
+    if (isset($result['skipped'])) { CronRun::skipped($db, 'source_alerts'); }
+    elseif (isset($result['source_errors'])) {
+        // Una fuente que no se pudo evaluar es una falla del aviso: Salud del servidor debe verla, no un «ok».
+        CronRun::failed($db, 'source_alerts', 'SourceError', $result['source_errors'] . ' fuente(s) sin evaluar: ' . $result['source_error']);
+        fwrite(STDERR, 'source_alerts_failed: SourceError: ' . $result['source_error'] . PHP_EOL); exit(1);
+    } else { CronRun::ok($db, 'source_alerts'); }
 } catch (Throwable $e) {
     try { CronRun::fail($db ?? new Database(), 'source_alerts', $e); } catch (Throwable) {}
     fwrite(STDERR, 'source_alerts_failed: ' . get_class($e) . ': ' . CronRun::clean($e->getMessage()) . PHP_EOL); exit(1);

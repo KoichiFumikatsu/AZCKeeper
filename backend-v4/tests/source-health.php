@@ -273,7 +273,19 @@ function sourceHealthCronTests(Database $db): void
     check($exit === 1 && str_starts_with($err, 'source_alerts_failed: PDOException') && cronJob(Keeper\CronRun::health($db), 'source_alerts')['status'] === 'failed', 'a failed pass is registered and exits with 1');
     [$exit, $err] = cronScript('source-health.php', ['--test-mail']);
     check($exit === 1 && trim($err) === 'mail_not_configured', 'test mail without configuration says so and sends nothing');
-    echo 'PASS source health cron (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
+    // Una fuente que no se puede evaluar no frena a las demas, pero el trabajo queda failed (no «ok») y el comando sale con 1.
+    $now = new DateTimeImmutable('now', new DateTimeZone('UTC'));
+    [, $tBad, $sBad, $runBad] = sourceHealthFixture($db, $now);
+    [, $tOk, $sOk, $runOk] = sourceHealthFixture($db, $now);
+    $runBad('applied', $now->modify('-3 hours'));
+    $runOk('applied', $now->modify('-3 hours'));
+    $db->pdo->exec("CREATE TRIGGER source_alerts_test_fail BEFORE INSERT ON source_alerts FOR EACH ROW BEGIN IF NEW.source_id = 0x" . bin2hex($sBad) . " THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'fuente de prueba'; END IF; END");
+    try { [$exit, $err] = cronScript('source-health.php', []); }
+    finally { $db->pdo->exec('DROP TRIGGER IF EXISTS source_alerts_test_fail'); }
+    $job = cronJob(Keeper\CronRun::health($db), 'source_alerts');
+    check($exit === 1 && str_starts_with($err, 'source_alerts_failed: SourceError') && $job['status'] === 'failed', 'a source that cannot be evaluated marks the job failed ' . $err);
+    check(!$db->one('SELECT 1 x FROM source_alerts WHERE tenant_id=? AND source_id=?', [$tBad, $sBad]) && (bool) $db->one('SELECT 1 x FROM source_alerts WHERE tenant_id=? AND source_id=? AND closed_at IS NULL', [$tOk, $sOk]), 'and the other sources are still evaluated');
+    echo 'PASS source health cron ('. ($GLOBALS['checks'] - $before) . " assertions)\n";
 }
 
 function sourceHealthPanelTests(Database $db): void
