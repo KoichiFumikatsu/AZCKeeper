@@ -1063,3 +1063,10 @@ Frase: «autorizo publicar en devkeep el aviso de fuentes con la migración 0082
 4. Koichi pone en el `.env` las variables `KEEPER_ALERT_*` de un buzón de supremebox (no pasan por el chat) y corre `php config/source-health.php --test-mail` como `keeper`. Esperado: `test_mail_sent` y el correo en el buzón destino. Ojo: `Config::load` rechaza cualquier línea del `.env` que no sea `NOMBRE=valor` y eso tumba la web y los crons; el `--test-mail` lo comprueba enseguida.
 5. Recién entonces la línea de cron del usuario `keeper` (Hestia): `5-59/10 * * * * /usr/bin/php /home/keeper/web/devkeep.azclegal.com/public_html/config/source-health.php >> /home/keeper/web/devkeep.azclegal.com/private/source-health.log 2>&1` (un episodio que se abre sin correo configurado queda `skipped` para siempre).
 6. Vigilar `private/source-health.log` y Salud del servidor en las dos primeras pasadas.
+
+## Resultado (2026-12-02)
+
+- Commits en `motor-1125`: 89aba74 (SMTP), 00e36e4 + cdaf7ce (episodios; las simulaciones no cuentan), 3cd65c4 + e9d3a1b (comando del cron; pruebas sin correo real), 70a37a1 (campana), 4346393 (revisión final: solo vueltas del cron, umbral por intervalo, fuentes nuevas sin falso aviso, nombres sin caracteres de control, primera vuelta buena, candado por base), bc4601b (una fuente que no se puede evaluar marca el trabajo como fallido). Documentos: 3ff3b6b, de32a7f.
+- Suite completa: `SMOKE PASS: 10041 assertions` (smtp mailer 15, source health state 25, mail 13, cron 5, panel 40, notifications 90).
+- Revisión de cada tarea y revisión final de toda la rama (dos rondas) aprobadas. Decisiones de Koichi del 2026-12-02 en la spec («Definiciones» y «Consecuencias aceptadas»).
+- No publicado en devkeep. Falta la frase de Koichi y portar los commits a `motor-1125-devkeep`.
