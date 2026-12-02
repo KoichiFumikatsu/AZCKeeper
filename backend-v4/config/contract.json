@@ -1,5 +1,5 @@
 {
-  "source_sha256": "a6a199fb40eb9c07899def2913ba13a1ba2fff9ad04a195becfcef1010fbb67e",
+  "source_sha256": "72a5368eb9f832eacd17f39e55910635a1fc6cfbec2280c8a3c7e5832930813c",
   "paths": {
     "/me": {
       "get": {
@@ -38449,7 +38449,10 @@
             "suspicious_apps",
             "late_arrivals",
             "not_connected",
-            "absences"
+            "absences",
+            "source_down",
+            "source_blocked",
+            "source_recovered"
           ]
         },
         "group": {
@@ -38521,8 +38524,8 @@
         },
         "available": {
           "type": "array",
-          "description": "Secciones que esta cuenta puede ver (función comprada y permiso del rol).",
-          "maxItems": 5,
+          "description": "Secciones que esta cuenta puede ver (función comprada y permiso del rol). data_sources = aviso de fuentes (función one, integraciones.ver y alcance de empresa completa).",
+          "maxItems": 6,
           "items": {
             "type": "string",
             "enum": [
@@ -38530,13 +38533,14 @@
               "suspicious_apps",
               "late_arrivals",
               "not_connected",
-              "absences"
+              "absences",
+              "data_sources"
             ]
           }
         },
         "items": {
           "type": "array",
-          "maxItems": 5,
+          "maxItems": 8,
           "items": {
             "$ref": "#/components/schemas/PanelNotificationItem"
           }
