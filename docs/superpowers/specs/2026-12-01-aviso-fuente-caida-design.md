@@ -16,11 +16,13 @@ Del 2026-11-26 18:00 UTC al 2026-12-01 19:57 UTC, todas las vueltas contra la fu
 ## Definiciones
 
 - **Fuente vigilada:** las mismas que corre el cron (`DataSync::due`): `data_sources.active=TRUE`, `kind='rest'`, `interval_minutes IS NOT NULL`, empresa con la función `one`; además `mode='live'` (una fuente en simulación nunca tiene vueltas aplicadas y avisaría siempre).
-- **Vuelta buena:** `sync_runs.status='applied' AND error_code IS NULL`. Es más estricta que `data_sources.last_success_at`, que también se mueve cuando la vuelta se aplica con error en las entradas por puerta (`DataSync::run`, líneas 122-136). Así, si solo fallan las puertas, también avisa.
-- **Referencia de caída:** el `finished_at` de la última vuelta buena; si nunca hubo una, `data_sources.created_at`.
-- **Frenada:** la vuelta más reciente de la fuente tiene `status='blocked'`. Se cierra cuando una vuelta posterior es buena.
-- Mientras una fuente tiene un freno abierto, no se abre además una caída por la misma fuente (un freno de más de 2 horas no manda dos correos).
-- **Cierre de una caída:** existe una vuelta buena con `finished_at` posterior al `last_good_at` guardado al abrir (o cualquier vuelta buena si era NULL).
+- **Vuelta que cuenta:** solo las del cron: `trigger_kind='schedule' AND simulate=FALSE AND status<>'running'` (Koichi, 2026-12-02, «Solo las del cron»). Las manuales («Sincronizar ahora», refrescar una persona, la que corre al aprobar) no traen las entradas por puerta (`DataSync::run`, línea 88) y no cuentan ni como buenas ni como fallidas; una simulación tampoco.
+- **Vuelta buena:** una vuelta que cuenta con `status='applied' AND error_code IS NULL`. Es más estricta que `data_sources.last_success_at`, que también se mueve cuando la vuelta se aplica con error en las entradas por puerta (`DataSync::run`, líneas 122-136). Así, si solo fallan las puertas, también avisa.
+- **Referencia de caída (`since_at`):** el `finished_at` de la última vuelta buena; si nunca hubo una, el inicio de la primera vuelta del cron; sin vueltas del cron no se abre caída (Koichi, 2026-12-02, «Desde su primera vuelta real»: una fuente recién pasada a vivo no avisa por el tiempo que estuvo en simulación).
+- **Umbral de caída:** 2 horas o dos intervalos de la fuente (`interval_minutes`), lo que sea mayor (Koichi, 2026-12-02, «2 h o 2 intervalos»). Con AZC One a 10 minutos son 2 horas.
+- **Frenada:** la vuelta del cron más reciente tiene `status='blocked'`. Se cierra cuando una vuelta posterior es buena.
+- Mientras la última vuelta del cron siga frenada no se abre además una caída (un freno largo no manda dos correos). Si la fuente sigue con el freno abierto pero empieza a fallar por otra cosa (por ejemplo un 401), sí se abre la caída (Koichi, 2026-12-02, «Avisar caída si ya no frena»).
+- **Cierre de una caída o freno:** la primera vuelta buena con `finished_at` posterior al `last_good_at` guardado al abrir (o cualquier vuelta buena si era NULL). `closed_at` es el fin de esa primera vuelta; `noticed_closed_at`, la pasada que lo vio.
 
 ## Componentes
 
@@ -35,9 +37,11 @@ Tabla `source_alerts`, una fila por episodio:
 | `kind` ENUM(`stale`,`blocked`) | caída o freno |
 | `opened_at` | cuándo se abrió el episodio |
 | `last_good_at` | última vuelta buena al abrir (NULL si nunca hubo) |
+| `since_at` | desde cuándo: caída = referencia de caída; freno = su apertura (correo y campana) |
 | `last_error` | último `error_code` o `blocked_reason` visto (VARCHAR 80) |
-| `failed_runs` | vueltas no buenas desde `last_good_at`, actualizado en cada pasada |
-| `closed_at` | primera vuelta buena después de abrir; NULL = abierto |
+| `failed_runs` | vueltas del cron no buenas desde `last_good_at`, actualizado en cada pasada |
+| `closed_at` | fin de la primera vuelta buena después de abrir; NULL = abierto |
+| `noticed_closed_at` | la pasada que vio el cierre: «Nuevo» y ventana de 24 h en la campana, reintento del correo de cierre |
 | `open_mail`, `close_mail` ENUM(`pending`,`sent`,`skipped`,`failed`) | estado de cada correo |
 | `mail_attempts` | intentos del correo pendiente |
 
@@ -100,7 +104,9 @@ Sección nueva con la misma regla de las demás: función `one` y `AdminAccess` 
 
 ## Límites que agrega (decisión de Koichi o propuestos)
 
-- 2 horas sin vuelta buena para avisar caída (Koichi, 2026-12-01).
+- 2 horas sin vuelta buena para avisar caída (Koichi, 2026-12-01), o dos intervalos de la fuente si eso es más (Koichi, 2026-12-02).
+- `CronRun` marca atrasado el trabajo `source_alerts` a los 30 minutos (aprobado con el plan).
+- El nombre de la fuente se corta a 80 caracteres en los títulos de la campana (aprobado con el plan; el contrato limita el título a 160).
 - 24 horas de recuperación visible en la campana (propuesto).
 - 24 horas de reintento de un correo fallido (propuesto).
 - 10 s de espera SMTP por conexión y por respuesta (propuesto).
@@ -113,4 +119,4 @@ Sección nueva con la misma regla de las demás: función `one` y `AdminAccess` 
 
 ## Publicación (cuando Koichi dé la frase)
 
-Migración 0082, archivos nuevos y modificados, línea de cron nueva del usuario `keeper`, variables SMTP en el `.env` (Koichi) y un correo de prueba controlado. Frase sugerida: «autorizo publicar en devkeep el aviso de fuentes con la migración 0082».
+En este orden (revisión final, 2026-12-02): consulta previa de solo lectura en devkeep (cada fuente vigilada: última vuelta buena del cron y estado de la última vuelta del cron; lo que pase de 2 horas o esté frenado avisará en la primera pasada); migración 0082 ANTES de copiar los archivos (la campana consulta `source_alerts`: sin la tabla daría 500); archivos nuevos y modificados; variables SMTP en el `.env` (Koichi) y `--test-mail`; recién entonces la línea de cron nueva del usuario `keeper` (un episodio que se abre sin correo configurado queda `skipped` para siempre). Frase sugerida: «autorizo publicar en devkeep el aviso de fuentes con la migración 0082».

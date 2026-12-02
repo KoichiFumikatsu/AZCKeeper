@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - Rama `motor-1125` en `C:\Users\FumiWork\Documents\AZCKeeper-motor`. No se sube nada a GitHub (repositorio público). Nada se publica en devkeep: lo decide Koichi con su frase («autorizo publicar en devkeep el aviso de fuentes con la migración 0082»).
-- Vuelta buena = `sync_runs.status='applied' AND error_code IS NULL`.
+- Vuelta buena = `sync_runs.status='applied' AND error_code IS NULL`. (Revisión final, Koichi 2026-12-02: además solo cuentan las vueltas del cron, `trigger_kind='schedule' AND simulate=FALSE AND status<>'running'`; umbral = máx(2 h, 2 intervalos); una fuente sin vuelta buena cuenta desde su primera vuelta del cron; con freno abierto se abre caída si la última vuelta ya no es un freno. Ver la spec.)
 - Fuente vigilada = `data_sources.active=TRUE AND kind='rest' AND interval_minutes IS NOT NULL AND mode='live'` y la empresa con la función `one` en `tenant_features`.
 - Límites (únicos permitidos): caída a las **2 horas** (`SourceHealth::STALE_SECONDS = 7200`, decisión de Koichi); recuperación visible **24 horas** en la campana (`PanelNotifications::RECOVERED_SECONDS = 86400`); reintento de un correo durante **24 horas** (`SourceHealth::MAIL_RETRY_SECONDS = 86400`); **10 s** de espera SMTP (`SmtpMailer::TIMEOUT = 10`); `CronRun` marca atrasado el trabajo `source_alerts` a los **30 minutos** (como `health`); el nombre de la fuente se corta a **80 caracteres** en los títulos de la campana (el contrato limita el título a 160). Ninguno más; si hace falta otro, decirle a Koichi qué, archivo y línea.
 - Correo y registros sin datos de personas: empresa, fuente, qué pasó, desde cuándo, último error o motivo del freno, vueltas fallidas, duración y el enlace a Fuentes. Los errores SMTP son códigos `smtp_<paso>_<respuesta>`; nunca incluyen usuario ni contraseña.
@@ -1055,10 +1055,11 @@ git commit -m "Aviso de fuentes: caidas, frenos y recuperaciones en la campana d
 
 ## Publicación en devkeep (NO es parte de este plan; solo con la frase de Koichi)
 
-Frase: «autorizo publicar en devkeep el aviso de fuentes con la migración 0082». Antes de publicar se consulta la migración con Koichi.
+Frase: «autorizo publicar en devkeep el aviso de fuentes con la migración 0082». Antes de publicar se consulta la migración con Koichi. Orden corregido por la revisión final (2026-12-02):
 
 1. Portar los commits a `motor-1125-devkeep` (worktree `AZCKeeper-motor-dk`, sin pantallazos) y correr ahí la suite de iteración.
-2. Archivos al servidor: nuevos `migrations/0082_source_alerts.sql`, `src/SourceHealth.php`, `src/SmtpMailer.php`, `config/source-health.php`; cambiados `src/CronRun.php`, `src/PanelNotifications.php`, `src/DataSources.php`, `config/contract.json`. MD5 antes (contra el último publicado) y después; `artifacts/deploy-files.sh` con respaldo; migrar como `keeper`; recargar `php8.3-fpm`.
-3. Línea de cron del usuario `keeper` (Hestia): `5-59/10 * * * * /usr/bin/php /home/keeper/web/devkeep.azclegal.com/public_html/config/source-health.php >> /home/keeper/web/devkeep.azclegal.com/private/source-health.log 2>&1`.
-4. Koichi pone en el `.env` las variables `KEEPER_ALERT_*` de un buzón de supremebox (no pasan por el chat) y corre `php config/source-health.php --test-mail` como `keeper`. Esperado: `test_mail_sent` y el correo en el buzón destino.
-5. Vigilar `private/source-health.log` y Salud del servidor en las dos primeras pasadas.
+2. Consulta previa de solo lectura en devkeep (EXPLAIN antes, menos de 10 s): por cada fuente vigilada, última vuelta buena del cron y estado de la última vuelta del cron. Lo que pase del umbral o esté frenado avisará en la primera pasada: decírselo a Koichi antes.
+3. MD5 antes (contra el último publicado). Copiar al servidor y correr la migración 0082 como `keeper` ANTES de poner los archivos PHP en su lugar (la campana consulta `source_alerts`; sin la tabla devuelve 500). Archivos: nuevos `migrations/0082_source_alerts.sql`, `src/SourceHealth.php`, `src/SmtpMailer.php`, `config/source-health.php`; cambiados `src/CronRun.php`, `src/PanelNotifications.php`, `src/DataSources.php`, `config/contract.json`. `artifacts/deploy-files.sh` con respaldo; recargar `php8.3-fpm`; MD5 después.
+4. Koichi pone en el `.env` las variables `KEEPER_ALERT_*` de un buzón de supremebox (no pasan por el chat) y corre `php config/source-health.php --test-mail` como `keeper`. Esperado: `test_mail_sent` y el correo en el buzón destino. Ojo: `Config::load` rechaza cualquier línea del `.env` que no sea `NOMBRE=valor` y eso tumba la web y los crons; el `--test-mail` lo comprueba enseguida.
+5. Recién entonces la línea de cron del usuario `keeper` (Hestia): `5-59/10 * * * * /usr/bin/php /home/keeper/web/devkeep.azclegal.com/public_html/config/source-health.php >> /home/keeper/web/devkeep.azclegal.com/private/source-health.log 2>&1` (un episodio que se abre sin correo configurado queda `skipped` para siempre).
+6. Vigilar `private/source-health.log` y Salud del servidor en las dos primeras pasadas.
