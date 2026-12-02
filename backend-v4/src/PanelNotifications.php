@@ -97,12 +97,12 @@ final class PanelNotifications
             WHERE a.tenant_id=? AND a.status='approved' AND a.starts_at<? AND a.ends_at>? AND $scope", [$this->tenant, $end, $start, ...$args])['n'];
     }
 
-    /** Episodios de fuentes de la empresa (SourceHealth los abre y cierra): abiertos y cerrados en las ultimas 24 horas. */
+    /** Episodios de fuentes de la empresa (SourceHealth los abre y cierra): abiertos y cerrados que se vieron en las ultimas 24 horas. */
     private function sources(): array
     {
-        return $this->db->run('SELECT a.source_id,a.kind,a.closed_at,a.last_good_at,s.name,s.created_at source_created FROM source_alerts a
+        return $this->db->run('SELECT a.source_id,a.kind,a.closed_at,a.noticed_closed_at,a.since_at,s.name FROM source_alerts a
             JOIN data_sources s ON s.tenant_id=a.tenant_id AND s.id=a.source_id
-            WHERE a.tenant_id=? AND (a.closed_at IS NULL OR a.closed_at>UTC_TIMESTAMP(6)-INTERVAL ? SECOND) ORDER BY s.name,a.opened_at', [$this->tenant, self::RECOVERED_SECONDS])->fetchAll();
+            WHERE a.tenant_id=? AND (a.closed_at IS NULL OR a.noticed_closed_at>UTC_TIMESTAMP(6)-INTERVAL ? SECOND) ORDER BY s.name,a.opened_at', [$this->tenant, self::RECOVERED_SECONDS])->fetchAll();
     }
 
     /** Caidas y frenos abiertos (alertas, una cuenta por fuente) y fuentes recuperadas sin episodio abierto (jornada de hoy). */
@@ -113,11 +113,11 @@ final class PanelNotifications
         foreach ($rows as $a) { if ($a['closed_at'] === null) { $open[$a['kind']][] = $a; } }
         $busy = array_column(array_merge(...array_values($open)), 'source_id');
         foreach ($rows as $a) {
-            if ($a['closed_at'] !== null && !in_array($a['source_id'], $busy, true) && $a['closed_at'] > ($back[$a['source_id']]['closed_at'] ?? '')) { $back[$a['source_id']] = $a; }
+            if ($a['closed_at'] !== null && !in_array($a['source_id'], $busy, true) && $a['noticed_closed_at'] > ($back[$a['source_id']]['noticed_closed_at'] ?? '')) { $back[$a['source_id']] = $a; }
         }
         $items = [];
         if ($down = $open['stale'] ?? []) {
-            $since = new \DateTimeImmutable($down[0]['last_good_at'] ?? $down[0]['source_created'], new \DateTimeZone('UTC'));
+            $since = new \DateTimeImmutable($down[0]['since_at'], new \DateTimeZone('UTC'));
             $hours = intdiv(max(0, time() - $since->getTimestamp()), 3600);
             $items[] = ['type' => 'source_down', 'group' => 'alerts', 'count' => count($down), 'unseen' => true,
                 'title' => count($down) === 1 ? $name($down[0]) . " lleva $hours h sin sincronizar" : count($down) . ' fuentes llevan horas sin sincronizar', 'href' => '/fuentes.php'];
@@ -127,7 +127,7 @@ final class PanelNotifications
                 'title' => count($blocked) === 1 ? $name($blocked[0]) . ' tiene una vuelta frenada esperando aprobación' : count($blocked) . ' fuentes tienen vueltas frenadas esperando aprobación', 'href' => '/fuentes.php'];
         }
         if ($back !== []) {
-            $last = max(array_column($back, 'closed_at')); $first = reset($back);
+            $last = max(array_column($back, 'noticed_closed_at')); $first = reset($back);
             $items[] = ['type' => 'source_recovered', 'group' => 'today', 'count' => count($back), 'unseen' => $seenAt === null || $last > $seenAt,
                 'title' => count($back) === 1 ? $name($first) . ' volvió a sincronizar' : count($back) . ' fuentes volvieron a sincronizar', 'href' => '/fuentes.php'];
         }
