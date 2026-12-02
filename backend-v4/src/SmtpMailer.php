@@ -64,6 +64,8 @@ final class SmtpMailer
     /** Mensaje completo (cabeceras + cuerpo) con CRLF, listo para DATA. */
     public static function message(array $cfg, string $subject, string $body, string $date, string $messageId): string
     {
+        // El asunto lleva nombres que escribe un administrador: caracteres de control a espacios (sin cabeceras inyectadas).
+        $subject = trim(preg_replace('/\p{Cc}+/u', ' ', $subject) ?? '');
         $head = ['Date: ' . $date, 'From: ' . $cfg['from'], 'To: ' . implode(', ', $cfg['to']), 'Subject: ' . mb_encode_mimeheader($subject, 'UTF-8', 'B', "\r\n", 9),
             'Message-ID: ' . $messageId, 'MIME-Version: 1.0', 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64'];
         return implode("\r\n", $head) . "\r\n\r\n" . rtrim(chunk_split(base64_encode($body), 76, "\r\n"), "\r\n");
@@ -95,7 +97,7 @@ final class SmtpMailer
         ];
     }
 
-    private function command(array $io, string $line, string $step, array $ok): void
+    private function command(array $io, #[\SensitiveParameter] string $line, string $step, array $ok): void
     {
         ($io['write'])($line . "\r\n");
         $this->reply($io, $step, $ok);

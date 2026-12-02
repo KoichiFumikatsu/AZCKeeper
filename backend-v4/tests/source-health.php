@@ -67,6 +67,8 @@ function smtpMailerTests(): void
     check($e === 'smtp_auth_535' && !str_contains($e, 'clave') && $log['closed'], 'refused login: error code without the password, connection closed');
     check($fail(['421 ocupado']) === 'smtp_greeting_421', 'a 4xx greeting fails');
     check($fail(['220 listo', '250-hola', '250 STARTTLS', '220 adelante', '250 hola', '334 x', '334 y', '235 ok', '250 ok', '550 no existe']) === 'smtp_rcpt_550', 'a refused recipient fails');
+    $msg = SmtpMailer::message($cfg, "Asunto\r\nBcc: x@example.test", 'b', 'Mon, 01 Dec 2026 00:00:00 +0000', '<id@example.test>');
+    check(!str_contains($msg, "\r\nBcc:") && str_contains($msg, "\r\nSubject: Asunto Bcc: x@example.test\r\n"), 'control characters in the subject become spaces');
     echo 'PASS smtp mailer (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
 }
 
@@ -117,44 +119,74 @@ function sourceHealthStateTests(Database $db): void
     $r = $h->check($now->modify('+27 minutes'), $t);
     $a = $rows();
     check($r['opened'] === 0 && count($a) === 1 && (int) $a[0]['failed_runs'] === 2 && $a[0]['last_error'] === 'door_events_invalid_envelope', 'a manual simulation is neither a failed round nor a block');
-    // Recuperada con la primera vuelta buena.
+    // Las vueltas manuales y la de aprobar no traen las entradas por puerta: no cierran la caida ni cuentan como fallidas
+    // (Koichi 2026-12-02, «Solo las del cron»).
+    foreach (['manual' => '+28 minutes', 'approval' => '+29 minutes'] as $trigger => $when) {
+        $time = $now->modify($when)->format('Y-m-d H:i:s.u');
+        $db->run("INSERT INTO sync_runs (tenant_id,id,source_id,kind,trigger_kind,simulate,status,started_at,finished_at) VALUES (?,?,?,'incremental',?,0,'applied',?,?)", [$t, Util::bin(Util::uuid()), $s, $trigger, $time, $time]);
+    }
+    $r = $h->check($now->modify('+29 minutes +30 seconds'), $t);
+    $a = $rows();
+    check($r['closed'] === 0 && (int) $a[0]['abierta'] === 1 && (int) $a[0]['failed_runs'] === 2 && $a[0]['last_error'] === 'door_events_invalid_envelope', 'a manual or approval round neither closes the outage nor counts as failed');
+    // Recuperada con la primera vuelta buena del cron (aunque la pasada vea dos).
     $run('applied', $now->modify('+30 minutes'));
-    check($h->check($now->modify('+31 minutes'), $t)['closed'] === 1, 'the first good round closes it');
+    $run('applied', $now->modify('+35 minutes'));
+    check($h->check($now->modify('+36 minutes'), $t)['closed'] === 1, 'the first good round closes it');
     $a = $rows();
     check((int) $a[0]['abierta'] === 0 && (int) $a[0]['failed_runs'] === 2 && $a[0]['close_mail'] === 'skipped', 'closed with the failed rounds; close mail skipped without configuration');
-    check($db->one('SELECT closed_at FROM source_alerts WHERE tenant_id=? AND source_id=?', [$t, $s])['closed_at'] === $now->modify('+30 minutes')->format('Y-m-d H:i:s.u'), 'closed at the end of the good round');
-    // Freno: avisa enseguida; mientras esta abierto no se abre caida; una vuelta buena posterior lo cierra.
+    $c = $db->one('SELECT closed_at,noticed_closed_at FROM source_alerts WHERE tenant_id=? AND source_id=?', [$t, $s]);
+    check($c['closed_at'] === $now->modify('+30 minutes')->format('Y-m-d H:i:s.u') && $c['noticed_closed_at'] === $now->modify('+36 minutes')->format('Y-m-d H:i:s.u'), 'closed at the end of the first good round, noticed at the pass');
+    // Freno: avisa enseguida. Mientras la ultima vuelta siga frenada no se abre caida; si despues falla por otra cosa, si
+    // (Koichi 2026-12-02). Una vuelta buena posterior cierra los dos.
     $run('blocked', $now->modify('+40 minutes'), null, 'too_many_deactivations');
     check($h->check($now->modify('+41 minutes'), $t)['opened'] === 1, 'a blocked round opens at once');
     $b = $rows()[1];
     check($b['kind'] === 'blocked' && (int) $b['abierta'] === 1 && $b['last_error'] === 'too_many_deactivations', 'blocked with its reason');
-    $run('failed', $now->modify('+3 hours'), 'source_unreachable');
-    check($h->check($now->modify('+4 hours'), $t)['opened'] === 0 && count($rows()) === 2, 'with a blocked episode open no outage opens');
-    $run('applied', $now->modify('+4 hours +5 minutes'));
-    check($h->check($now->modify('+4 hours +10 minutes'), $t)['closed'] === 1 && (int) $rows()[1]['abierta'] === 0, 'a later good round closes the blocked episode');
-    // Fuente sin ninguna vuelta buena: cuenta desde que se creo.
+    $run('blocked', $now->modify('+3 hours'), null, 'too_many_deactivations');
+    check($h->check($now->modify('+4 hours'), $t)['opened'] === 0 && count($rows()) === 2, 'while the last round is still blocked no outage opens');
+    $run('failed', $now->modify('+4 hours +5 minutes'), 'source_http_401');
+    $r = $h->check($now->modify('+4 hours +6 minutes'), $t);
+    $a = $rows();
+    check($r['opened'] === 1 && count($a) === 3 && $a[2]['kind'] === 'stale' && (int) $a[2]['abierta'] === 1 && $a[2]['last_error'] === 'source_http_401', 'a block that then fails for another reason opens an outage too');
+    $run('applied', $now->modify('+4 hours +10 minutes'));
+    $r = $h->check($now->modify('+4 hours +15 minutes'), $t);
+    $a = $rows();
+    check($r['closed'] === 2 && (int) $a[1]['abierta'] === 0 && (int) $a[2]['abierta'] === 0, 'a later good round closes both');
+    // Fuente sin ninguna vuelta buena: cuenta desde su primera vuelta del cron; sin vueltas del cron no avisa (Koichi 2026-12-02).
     $fresh = Util::bin(Util::uuid());
     $db->run("INSERT INTO data_sources (tenant_id,id,name,kind,config_ciphertext,interval_minutes,mode,active,created_at) VALUES (?,?,'Nueva','rest','x',10,'live',TRUE,?)",
-        [$t, $fresh, $now->modify('-3 hours')->format('Y-m-d H:i:s.u')]);
+        [$t, $fresh, $now->modify('-30 days')->format('Y-m-d H:i:s.u')]);
     $r = $h->check($now, $t);
-    $n = $db->one('SELECT last_good_at,last_error,failed_runs FROM source_alerts WHERE tenant_id=? AND source_id=? AND closed_at IS NULL', [$t, $fresh]);
-    check($r['sources'] === 2 && $r['opened'] === 1 && $n['last_good_at'] === null && $n['last_error'] === null && (int) $n['failed_runs'] === 0, 'never a good round: counts from its creation');
+    check($r['sources'] === 2 && $r['opened'] === 0, 'a source just switched to live, without cron rounds yet, does not alert');
+    $first = $now->modify('-2 hours -5 minutes')->format('Y-m-d H:i:s.u');
+    $db->run("INSERT INTO sync_runs (tenant_id,id,source_id,kind,trigger_kind,simulate,status,started_at,finished_at,error_code) VALUES (?,?,?,'full','schedule',0,'failed',?,?,'source_http_401')", [$t, Util::bin(Util::uuid()), $fresh, $first, $first]);
+    $r = $h->check($now, $t);
+    $n = $db->one('SELECT last_good_at,since_at,last_error,failed_runs FROM source_alerts WHERE tenant_id=? AND source_id=? AND closed_at IS NULL', [$t, $fresh]);
+    check($r['opened'] === 1 && $n['last_good_at'] === null && $n['since_at'] === $first && $n['last_error'] === 'source_http_401' && (int) $n['failed_runs'] === 1, 'never a good round: counts from its first cron round');
     // Una fuente que deja de vigilarse pierde su episodio abierto; lo cerrado de las demas queda.
     $db->run("UPDATE data_sources SET mode='simulate' WHERE tenant_id=? AND id=?", [$t, $fresh]);
     $h->check($now, $t);
-    check(!$db->one('SELECT 1 x FROM source_alerts WHERE tenant_id=? AND source_id=?', [$t, $fresh]) && count($rows()) === 2, 'an unwatched source loses its open episode; closed history stays');
+    check(!$db->one('SELECT 1 x FROM source_alerts WHERE tenant_id=? AND source_id=?', [$t, $fresh]) && count($rows()) === 3, 'an unwatched source loses its open episode; closed history stays');
     // Una fuente descartada con episodios se puede borrar (sus episodios se van con ella).
-    $db->run("INSERT INTO source_alerts (tenant_id,id,source_id,kind,opened_at,closed_at,open_mail,close_mail) VALUES (?,?,?,'stale',UTC_TIMESTAMP(6)-INTERVAL 1 DAY,UTC_TIMESTAMP(6),'skipped','skipped')", [$t, Util::bin(Util::uuid()), $fresh]);
+    $db->run("INSERT INTO source_alerts (tenant_id,id,source_id,kind,opened_at,since_at,closed_at,noticed_closed_at,open_mail,close_mail) VALUES (?,?,?,'stale',UTC_TIMESTAMP(6)-INTERVAL 1 DAY,UTC_TIMESTAMP(6)-INTERVAL 1 DAY,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),'skipped','skipped')", [$t, Util::bin(Util::uuid()), $fresh]);
     $platform = sharedPlatform($db); $platform['tenant'] = $t;
     expect(adminRequest($platform, 'DELETE', '/data-sources/' . Util::id($fresh)), 204, 'delete a discarded source with episodes');
     check(!$db->one('SELECT 1 x FROM source_alerts WHERE tenant_id=? AND source_id=?', [$t, $fresh]), 'its episodes go with it');
-    // Sin la funcion One no se vigila; dos pasadas a la vez: la segunda no hace nada.
+    // Sin la funcion One no se vigila; dos pasadas a la vez (mismo candado de esta base): la segunda no hace nada.
     $db->run("DELETE FROM tenant_features WHERE tenant_id=? AND feature_code='one'", [$t]);
     check($h->check($now->modify('+1 day'), $t)['sources'] === 0, 'a company without the One connection is not watched');
     $db->run("INSERT INTO tenant_features (tenant_id,feature_code) VALUES (?,'one')", [$t]);
-    $db->run("SELECT GET_LOCK('source-health',0)"); $other = new Database();
+    $lock = SourceHealth::lockName($db);
+    check(str_starts_with($lock, 'source-health:') && strlen($lock) === 54, 'the lock name carries this database');
+    $db->run('SELECT GET_LOCK(?,0)', [$lock]); $other = new Database();
     check((new SourceHealth($other))->check($now, $t) === ['skipped' => true], 'two passes at once: the second is skipped');
-    $db->run("DO RELEASE_LOCK('source-health')");
+    $db->run('DO RELEASE_LOCK(?)', [$lock]);
+    // Intervalo largo: avisa a los dos intervalos cuando eso pasa de 2 horas (Koichi 2026-12-02).
+    [, $t5, $s5, $run5] = sourceHealthFixture($db, $now);
+    $db->run('UPDATE data_sources SET interval_minutes=180 WHERE tenant_id=? AND id=?', [$t5, $s5]);
+    $run5('applied', $now->modify('-3 hours'));
+    check($h->check($now, $t5)['opened'] === 0 && $h->check($now->modify('+2 hours +59 minutes'), $t5)['opened'] === 0, 'a 3-hour source does not alert before two intervals');
+    check($h->check($now->modify('+3 hours'), $t5)['opened'] === 1, 'and alerts at two intervals (6 h)');
     echo 'PASS source health state (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
 }
 
@@ -214,6 +246,14 @@ function sourceHealthMailTests(Database $db): void
     $r = $h->check($now, $t4);
     $db->run("UPDATE tenants SET timezone='America/Bogota' WHERE tenant_id=?", [$t4]);
     check($r['opened'] === 1 && $r['mail_failed'] === 1 && $db->one('SELECT open_mail FROM source_alerts WHERE tenant_id=? AND source_id=?', [$t4, $s4])['open_mail'] === 'pending', 'a mail that cannot be built counts as failed instead of stopping the pass');
+    // Nombres con saltos de linea (los escribe un administrador del cliente): no falsifican lineas del correo.
+    [, $t6, , $run6] = sourceHealthFixture($db, $now);
+    $db->run('UPDATE tenants SET name=? WHERE tenant_id=?', ["Empresa\r\nRevisar: https://otro.example", $t6]);
+    $run6('applied', $now->modify('-3 hours'));
+    $down = false; $h->check($now, $t6);
+    $last = end($sent);
+    check($last[0] === 'Keeper: AZC One lleva 3 h sin sincronizar (Empresa Revisar: https://otro.example)' && str_contains($last[1], "Empresa: Empresa Revisar: https://otro.example\r\n")
+        && substr_count($last[1], "\r\nRevisar: ") === 1, 'control characters in names become spaces');
     echo 'PASS source health mail (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
 }
 
@@ -258,9 +298,10 @@ function sourceHealthPanelTests(Database $db): void
     check($n['available'] === ['data_sources'] && $n['items'] === [] && $n['badge_count'] === 0, 'section available to integraciones.ver, nothing pending');
     check(!in_array('data_sources', $get($siteViewer, 'site-scoped integrations')['available'], true), 'the Fuentes screen is company-wide: a site scope does not see it');
     check(!in_array('data_sources', $get($reports, 'reports only')['available'], true), 'without integraciones.ver the section is hidden');
-    // Dos fuentes caidas: AZC One (ultima vuelta buena hace 5 h) y «Otra fuente» (nunca tuvo una; creada hace 30 dias).
-    $db->run("INSERT INTO data_sources (tenant_id,id,name,kind,config_ciphertext,interval_minutes,mode,active,created_at) VALUES (?,?,'Otra fuente','rest','x',10,'live',TRUE,?)",
-        [$t, Util::bin(Util::uuid()), $now->modify('-30 days')->format('Y-m-d H:i:s.u')]);
+    // Dos fuentes caidas: AZC One (ultima vuelta buena hace 5 h) y «Otra fuente» (nunca tuvo una; su primera vuelta del cron fue hace 30 dias).
+    $otherSource = Util::bin(Util::uuid()); $monthAgo = $now->modify('-30 days')->format('Y-m-d H:i:s.u');
+    $db->run("INSERT INTO data_sources (tenant_id,id,name,kind,config_ciphertext,interval_minutes,mode,active,created_at) VALUES (?,?,'Otra fuente','rest','x',10,'live',TRUE,?)", [$t, $otherSource, $monthAgo]);
+    $db->run("INSERT INTO sync_runs (tenant_id,id,source_id,kind,trigger_kind,simulate,status,started_at,finished_at,error_code) VALUES (?,?,?,'full','schedule',0,'failed',?,?,'source_http_401')", [$t, Util::bin(Util::uuid()), $otherSource, $monthAgo, $monthAgo]);
     $run('applied', $now->modify('-5 hours'));
     $run('failed', $now->modify('-150 minutes'), 'source_http_401');
     $h->check($now->modify('-2 hours'), $t);
@@ -282,10 +323,13 @@ function sourceHealthPanelTests(Database $db): void
     $n = $get($viewer, 'blocked');
     check(($byType($n)['source_blocked'] ?? null) === ['type' => 'source_blocked', 'group' => 'alerts', 'count' => 1, 'unseen' => true, 'title' => 'AZC One tiene una vuelta frenada esperando aprobación', 'href' => '/fuentes.php']
         && !isset($byType($n)['source_recovered']) && $n['badge_count'] === 2, 'blocked alert; no recovery while the source has an open episode');
-    // La recuperacion se ve 24 horas; sin la funcion One la seccion no existe.
+    // Una recuperacion que la pasada ve despues de abrir la lista vuelve a ser «Nuevo» (cuenta la hora en que se vio).
     $run('applied', $now->modify('-10 minutes'));
-    $h->check($now, $t);
-    $db->run('UPDATE source_alerts SET closed_at=closed_at-INTERVAL 25 HOUR WHERE tenant_id=? AND closed_at IS NOT NULL', [$t]);
+    $h->check(new DateTimeImmutable('now', new DateTimeZone('UTC')), $t);
+    $n = $get($viewer, 'recovery noticed after opening the list');
+    check(($byType($n)['source_recovered']['unseen'] ?? null) === true && $n['badge_count'] === 2, 'a recovery noticed after the list was opened is new again');
+    // La recuperacion se ve 24 horas; sin la funcion One la seccion no existe.
+    $db->run('UPDATE source_alerts SET closed_at=closed_at-INTERVAL 25 HOUR,noticed_closed_at=noticed_closed_at-INTERVAL 25 HOUR WHERE tenant_id=? AND closed_at IS NOT NULL', [$t]);
     $n = $get($viewer, 'old recovery');
     check(!isset($byType($n)['source_recovered']) && !isset($byType($n)['source_blocked']) && $byType($n)['source_down']['count'] === 1, 'recovery visible for 24 hours');
     $db->run("DELETE FROM tenant_features WHERE tenant_id=? AND feature_code='one'", [$t]);
