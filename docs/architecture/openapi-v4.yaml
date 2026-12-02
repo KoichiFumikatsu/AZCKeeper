@@ -26956,8 +26956,8 @@ components:
           - type: 'null'
         available:
           type: array
-          description: Secciones que esta cuenta puede ver (función comprada y permiso del rol).
-          maxItems: 5
+          description: Secciones que esta cuenta puede ver (función comprada y permiso del rol). data_sources = aviso de fuentes (función one, integraciones.ver y alcance de empresa completa).
+          maxItems: 6
           items:
             type: string
             enum:
@@ -26966,9 +26966,10 @@ components:
             - late_arrivals
             - not_connected
             - absences
+            - data_sources
         items:
           type: array
-          maxItems: 5
+          maxItems: 8
           items:
             $ref: '#/components/schemas/PanelNotificationItem'
     PanelNotificationItem:
@@ -26990,6 +26991,9 @@ components:
           - late_arrivals
           - not_connected
           - absences
+          - source_down
+          - source_blocked
+          - source_recovered
         group:
           type: string
           enum:

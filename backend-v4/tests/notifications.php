@@ -75,7 +75,7 @@ function notificationTests(Database $db): void
 
     $all = $get($platform, 'platform notifications');
     check($all['day'] === $today && $all['seen_at'] === null, 'today in company zone, never opened');
-    check($all['available'] === ['dual_job', 'suspicious_apps', 'late_arrivals', 'not_connected', 'absences'], 'every purchased section available');
+    check($all['available'] === ['dual_job', 'suspicious_apps', 'late_arrivals', 'not_connected', 'absences', 'data_sources'], 'every purchased section available');
     check($counts($all) === $withNc(['dual_job' => 2, 'suspicious_apps' => 2, 'late_arrivals' => 2, 'absences' => 2], $ncAll), 'platform counts: pending alerts, late, not connected, absent today');
     check($all['badge_count'] === 6 + $nc, 'badge = 4 pending alerts + unseen day summaries');
     if ($nc) {
@@ -153,12 +153,12 @@ function notificationTests(Database $db): void
     // Funciones no compradas: esa parte no aparece (tampoco para superadmin). Sin nada: estado vacio.
     $db->run("DELETE FROM tenant_features WHERE tenant_id=? AND feature_code IN ('cumplimiento','ausencias')", [$t]);
     $p = $get($platform, 'without compliance and absences');
-    check($p['available'] === ['late_arrivals', 'not_connected'] && array_column($p['items'], 'type') === ($nc ? ['late_arrivals', 'not_connected'] : ['late_arrivals']), 'unpurchased compliance and absences hidden');
+    check($p['available'] === ['late_arrivals', 'not_connected', 'data_sources'] && array_column($p['items'], 'type') === ($nc ? ['late_arrivals', 'not_connected'] : ['late_arrivals']), 'unpurchased compliance and absences hidden');
     check($get($coord, 'coordinator without features')['available'] === ['late_arrivals', 'not_connected'], 'hidden for client accounts too');
-    $db->run("DELETE FROM tenant_features WHERE tenant_id=? AND feature_code='presencia'", [$t]);
+    $db->run("DELETE FROM tenant_features WHERE tenant_id=? AND feature_code IN ('presencia','one')", [$t]);
     $p = $get($platform, 'nothing purchased');
     check($p['available'] === [] && $p['items'] === [] && $p['badge_count'] === 0, 'empty state when nothing applies');
-    foreach (['cumplimiento', 'ausencias', 'presencia'] as $code) { $db->run('INSERT INTO tenant_features (tenant_id,feature_code) VALUES (?,?)', [$t, $code]); }
+    foreach (['cumplimiento', 'ausencias', 'presencia', 'one'] as $code) { $db->run('INSERT INTO tenant_features (tenant_id,feature_code) VALUES (?,?)', [$t, $code]); }
 
     // El recalculo diario de cumplimiento conserva lo revisado y rehace lo pendiente.
     $dev = $device('juan'); $da = Util::bin(Util::uuid());

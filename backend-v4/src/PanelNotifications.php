@@ -7,6 +7,8 @@ namespace Keeper;
  * Alertas: doble empleo y apps sospechosas sin revisar de los ultimos 30 dias (hasta mañana), en el alcance de la cuenta.
  * Jornada de hoy: resumen del dia (llegadas tarde y sin conectarse con la regla de /reports/presence, ausencias registradas),
  * no una por persona.
+ * Fuentes de datos (aviso de fuentes, spec 2026-12-01): caidas y frenos abiertos de source_alerts como alertas y las
+ * recuperadas de las ultimas 24 horas en la jornada de hoy. Solo con alcance de empresa completa, como la pantalla Fuentes.
  * Cada seccion pasa por el mismo AdminAccess que su pantalla (permiso del rol, funcion comprada, alcance) y, ademas, por la
  * funcion del cliente (tambien para superadmin: lo que el cliente no compro no aparece).
  * badge_count = alertas sin revisar + resumenes del dia que esta cuenta no ha visto. Lo visto se guarda por cuenta del panel
@@ -18,6 +20,8 @@ final class PanelNotifications
     public const OPERATIONS = ['listNotifications', 'markNotificationsSeen'];
     private const TTL = 300;
     private const WINDOW_DAYS = 30;
+    /** La recuperacion de una fuente se ve en la jornada de hoy durante 24 horas. */
+    public const RECOVERED_SECONDS = 86400;
     private string $tenant;
 
     public function __construct(private Database $db, private array $c) { $this->tenant = $c['tenant_id']; }
@@ -41,13 +45,14 @@ final class PanelNotifications
         $today = (new \DateTimeImmutable('now', new \DateTimeZone($this->c['timezone'])))->format('Y-m-d');
         $from = (new \DateTimeImmutable($today))->modify('-' . (self::WINDOW_DAYS - 1) . ' days')->format('Y-m-d');
         $to = (new \DateTimeImmutable($today))->modify('+1 day')->format('Y-m-d');
-        $out = ['day' => $today, 'from' => $from, 'to' => $to, 'dual_job' => null, 'suspicious_apps' => null, 'late' => null, 'not_connected' => null, 'absent' => null];
+        $out = ['day' => $today, 'from' => $from, 'to' => $to, 'dual_job' => null, 'suspicious_apps' => null, 'late' => null, 'not_connected' => null, 'absent' => null, 'sources' => null];
         if ($access = $this->section('cumplimiento', 'cumplimiento.ver', 'listDualJobAlerts')) {
             $out['dual_job'] = $this->pending('dual_job_alerts', $access, $from, $to);
             $out['suspicious_apps'] = $this->pending('suspicious_app_detections', $access, $from, $to);
         }
         if ($access = $this->section('presencia', 'reportes.ver', 'getPresenceReport')) { ['late' => $out['late'], 'not_connected' => $out['not_connected']] = $this->today($access, $state, $today); }
         if ($access = $this->section('ausencias', 'presencia.ver', 'listAbsences')) { $out['absent'] = $this->absent($access, $today, $to); }
+        if (($access = $this->section('one', 'integraciones.ver', 'listDataSources')) && $access->full()) { $out['sources'] = $this->sources(); }
         return $out;
     }
 
@@ -92,6 +97,43 @@ final class PanelNotifications
             WHERE a.tenant_id=? AND a.status='approved' AND a.starts_at<? AND a.ends_at>? AND $scope", [$this->tenant, $end, $start, ...$args])['n'];
     }
 
+    /** Episodios de fuentes de la empresa (SourceHealth los abre y cierra): abiertos y cerrados en las ultimas 24 horas. */
+    private function sources(): array
+    {
+        return $this->db->run('SELECT a.source_id,a.kind,a.closed_at,a.last_good_at,s.name,s.created_at source_created FROM source_alerts a
+            JOIN data_sources s ON s.tenant_id=a.tenant_id AND s.id=a.source_id
+            WHERE a.tenant_id=? AND (a.closed_at IS NULL OR a.closed_at>UTC_TIMESTAMP(6)-INTERVAL ? SECOND) ORDER BY s.name,a.opened_at', [$this->tenant, self::RECOVERED_SECONDS])->fetchAll();
+    }
+
+    /** Caidas y frenos abiertos (alertas, una cuenta por fuente) y fuentes recuperadas sin episodio abierto (jornada de hoy). */
+    private static function sourceItems(array $rows, ?string $seenAt): array
+    {
+        $name = static fn (array $a): string => mb_substr($a['name'], 0, 80);
+        $open = []; $back = [];
+        foreach ($rows as $a) { if ($a['closed_at'] === null) { $open[$a['kind']][] = $a; } }
+        $busy = array_column(array_merge(...array_values($open)), 'source_id');
+        foreach ($rows as $a) {
+            if ($a['closed_at'] !== null && !in_array($a['source_id'], $busy, true) && $a['closed_at'] > ($back[$a['source_id']]['closed_at'] ?? '')) { $back[$a['source_id']] = $a; }
+        }
+        $items = [];
+        if ($down = $open['stale'] ?? []) {
+            $since = new \DateTimeImmutable($down[0]['last_good_at'] ?? $down[0]['source_created'], new \DateTimeZone('UTC'));
+            $hours = intdiv(max(0, time() - $since->getTimestamp()), 3600);
+            $items[] = ['type' => 'source_down', 'group' => 'alerts', 'count' => count($down), 'unseen' => true,
+                'title' => count($down) === 1 ? $name($down[0]) . " lleva $hours h sin sincronizar" : count($down) . ' fuentes llevan horas sin sincronizar', 'href' => '/fuentes.php'];
+        }
+        if ($blocked = $open['blocked'] ?? []) {
+            $items[] = ['type' => 'source_blocked', 'group' => 'alerts', 'count' => count($blocked), 'unseen' => true,
+                'title' => count($blocked) === 1 ? $name($blocked[0]) . ' tiene una vuelta frenada esperando aprobación' : count($blocked) . ' fuentes tienen vueltas frenadas esperando aprobación', 'href' => '/fuentes.php'];
+        }
+        if ($back !== []) {
+            $last = max(array_column($back, 'closed_at')); $first = reset($back);
+            $items[] = ['type' => 'source_recovered', 'group' => 'today', 'count' => count($back), 'unseen' => $seenAt === null || $last > $seenAt,
+                'title' => count($back) === 1 ? $name($first) . ' volvió a sincronizar' : count($back) . ' fuentes volvieron a sincronizar', 'href' => '/fuentes.php'];
+        }
+        return $items;
+    }
+
     private function render(array $d, ?array $state): array
     {
         $seenDay = $state['seen_day'] ?? null;
@@ -128,6 +170,10 @@ final class PanelNotifications
             if ($d['absent'] > 0) { $items[] = ['type' => 'absences', 'group' => 'today', 'count' => $d['absent'], 'unseen' => $fresh($d['absent'], 'seen_absent'),
                 'title' => $plural($d['absent'], 'ausencia hoy', 'ausencias hoy'),
                 'href' => '/ausencias.php?dia=' . $d['day']]; }
+        }
+        if ($d['sources'] !== null) {
+            $available[] = 'data_sources';
+            array_push($items, ...self::sourceItems($d['sources'], $state['seen_at'] ?? null));
         }
         $badge = 0; foreach ($items as $item) { $badge += $item['group'] === 'alerts' ? $item['count'] : (int) $item['unseen']; }
         return ['generated_at' => Util::now(), 'day' => $d['day'], 'badge_count' => $badge,

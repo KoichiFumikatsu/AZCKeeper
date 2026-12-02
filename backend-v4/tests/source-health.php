@@ -10,6 +10,7 @@ function sourceHealthTests(Database $db): void
     sourceHealthStateTests($db);
     sourceHealthMailTests($db);
     sourceHealthCronTests($db);
+    sourceHealthPanelTests($db);
 }
 
 /** Servidor SMTP falso: respuestas guionadas; registra lo escrito, si se subio a TLS y si se cerro. */
@@ -233,4 +234,63 @@ function sourceHealthCronTests(Database $db): void
     [$exit, $err] = cronScript('source-health.php', ['--test-mail']);
     check($exit === 1 && trim($err) === 'mail_not_configured', 'test mail without configuration says so and sends nothing');
     echo 'PASS source health cron (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
+}
+
+function sourceHealthPanelTests(Database $db): void
+{
+    $before = $GLOBALS['checks'];
+    $now = new DateTimeImmutable('now', new DateTimeZone('UTC'));
+    [$u, $t, , $run] = sourceHealthFixture($db, $now);
+    $person = function (string $name) use ($db, $u, $t): array {
+        $id = Util::bin(Util::uuid());
+        $db->run('INSERT INTO users (tenant_id,id,display_name,firm_id,site_id,area_id,position_id,schedule_id) VALUES (?,?,?,?,?,?,?,?)', [$t, $id, $name, $u['firm_id'], $u['site_id'], $u['area_id'], $u['position_id'], $u['schedule_id']]);
+        return ['tenant_id' => $t, 'id' => $id];
+    };
+    accessResetPreloginQuota();
+    $viewer = adminFixture($db, $u, ['integraciones.ver']);
+    $siteViewer = adminFixture($db, $person('integraciones de una sede'), ['integraciones.ver'], false, 'site', [$u['site_id']]);
+    $reports = adminFixture($db, $person('solo reportes'), ['reportes.ver']);
+    $get = fn (array $a, string $label) => expect(adminRequest($a, 'GET', '/notifications'), 200, $label);
+    $byType = fn (array $n) => array_column($n['items'], null, 'type');
+    $h = new SourceHealth($db, null, 'https://keeper.test');
+
+    $n = $get($viewer, 'integrations viewer without episodes');
+    check($n['available'] === ['data_sources'] && $n['items'] === [] && $n['badge_count'] === 0, 'section available to integraciones.ver, nothing pending');
+    check(!in_array('data_sources', $get($siteViewer, 'site-scoped integrations')['available'], true), 'the Fuentes screen is company-wide: a site scope does not see it');
+    check(!in_array('data_sources', $get($reports, 'reports only')['available'], true), 'without integraciones.ver the section is hidden');
+    // Dos fuentes caidas: AZC One (ultima vuelta buena hace 5 h) y «Otra fuente» (nunca tuvo una; creada hace 30 dias).
+    $db->run("INSERT INTO data_sources (tenant_id,id,name,kind,config_ciphertext,interval_minutes,mode,active,created_at) VALUES (?,?,'Otra fuente','rest','x',10,'live',TRUE,?)",
+        [$t, Util::bin(Util::uuid()), $now->modify('-30 days')->format('Y-m-d H:i:s.u')]);
+    $run('applied', $now->modify('-5 hours'));
+    $run('failed', $now->modify('-150 minutes'), 'source_http_401');
+    $h->check($now->modify('-2 hours'), $t);
+    $n = $get($viewer, 'two sources down');
+    check(($byType($n)['source_down'] ?? null) === ['type' => 'source_down', 'group' => 'alerts', 'count' => 2, 'unseen' => true, 'title' => '2 fuentes llevan horas sin sincronizar', 'href' => '/fuentes.php']
+        && $n['badge_count'] === 2, 'open outages are alerts that count one per source');
+    // AZC One se recupera; la otra sigue caida.
+    $run('applied', $now->modify('-1 hour'));
+    $h->check($now, $t);
+    $n = $get($viewer, 'one recovered');
+    check($byType($n)['source_down']['count'] === 1 && $byType($n)['source_down']['title'] === 'Otra fuente lleva 720 h sin sincronizar', 'a single source by name and hours');
+    check(($byType($n)['source_recovered'] ?? null) === ['type' => 'source_recovered', 'group' => 'today', 'count' => 1, 'unseen' => true, 'title' => 'AZC One volvió a sincronizar', 'href' => '/fuentes.php']
+        && $n['badge_count'] === 2, 'recovery in the day group, unseen');
+    $n = expect(adminRequest($viewer, 'POST', '/notifications/seen'), 200, 'open the list');
+    check($n['badge_count'] === 1 && $byType($n)['source_recovered']['unseen'] === false, 'opening the list marks the recovery seen');
+    // Freno en AZC One: mientras la fuente tenga un episodio abierto no se muestra su recuperacion.
+    $run('blocked', $now->modify('-30 minutes'), null, 'too_many_deactivations');
+    $h->check($now, $t);
+    $n = $get($viewer, 'blocked');
+    check(($byType($n)['source_blocked'] ?? null) === ['type' => 'source_blocked', 'group' => 'alerts', 'count' => 1, 'unseen' => true, 'title' => 'AZC One tiene una vuelta frenada esperando aprobación', 'href' => '/fuentes.php']
+        && !isset($byType($n)['source_recovered']) && $n['badge_count'] === 2, 'blocked alert; no recovery while the source has an open episode');
+    // La recuperacion se ve 24 horas; sin la funcion One la seccion no existe.
+    $run('applied', $now->modify('-10 minutes'));
+    $h->check($now, $t);
+    $db->run('UPDATE source_alerts SET closed_at=closed_at-INTERVAL 25 HOUR WHERE tenant_id=? AND closed_at IS NOT NULL', [$t]);
+    $n = $get($viewer, 'old recovery');
+    check(!isset($byType($n)['source_recovered']) && !isset($byType($n)['source_blocked']) && $byType($n)['source_down']['count'] === 1, 'recovery visible for 24 hours');
+    $db->run("DELETE FROM tenant_features WHERE tenant_id=? AND feature_code='one'", [$t]);
+    $n = $get($viewer, 'without One');
+    check($n['available'] === [] && $n['items'] === [], 'a company without the One connection does not see the section');
+    $db->run("INSERT INTO tenant_features (tenant_id,feature_code) VALUES (?,'one')", [$t]);
+    echo 'PASS source health panel (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
 }
