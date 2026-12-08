@@ -891,6 +891,10 @@ final class DataSync
     }
 
     // ---- Cron: vueltas vencidas de todas las empresas ----------------------------------------------------------------------
+    /** El cron corre al minuto en punto y last_run_at es el FIN de la vuelta, unos segundos despues: sin este margen el cron
+     *  siguiente la ve sin vencer y se salta un turno (intervalo de 10 min -> vueltas cada 20). Koichi 2026-12-08. */
+    private const DUE_SLACK_SECONDS = 60;
+
     public function due(): array
     {
         $out = [];
@@ -902,7 +906,7 @@ final class DataSync
             $lastFull = $s['last_full_at'] === null ? null : new \DateTimeImmutable($s['last_full_at'] . ' UTC');
             $lastRun = $s['last_run_at'] === null ? null : new \DateTimeImmutable($s['last_run_at'] . ' UTC');
             if ($lastFull === null || ($now >= $fullAt && $lastFull < $fullAt)) { $out[] = [$s, 'full']; }
-            elseif ($lastRun === null || $lastRun->getTimestamp() + 60 * (int) $s['interval_minutes'] <= time()) { $out[] = [$s, 'incremental']; }
+            elseif ($lastRun === null || $lastRun->getTimestamp() + 60 * (int) $s['interval_minutes'] - self::DUE_SLACK_SECONDS <= time()) { $out[] = [$s, 'incremental']; }
         }
         return $out;
     }
