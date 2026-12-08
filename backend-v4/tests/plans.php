@@ -139,6 +139,14 @@ function planJobsTests(Database $db): void
     check(!in_array($source, $dueIds(), true), 'source is not due without One');
     $db->run("INSERT INTO tenant_features (tenant_id,feature_code) VALUES (?,'one')", [$tenant]);
     check(in_array($source, $dueIds(), true), 'source is due again with One');
+    // Cadencia (Koichi 2026-12-08): last_run_at es el FIN de la vuelta, unos segundos despues del minuto del cron. Una vuelta que
+    // termino 6 s despues del cron anterior ya esta vencida en el cron siguiente (antes salia cada 2 intervalos); una de hace medio intervalo, no.
+    $kindOf = function () use ($db, $source): ?string { foreach ((new Keeper\DataSync($db))->due() as [$s, $kind]) { if ($s['id'] === $source) { return $kind; } } return null; };
+    $db->run('UPDATE data_sources SET last_full_at=UTC_TIMESTAMP(6),last_run_at=UTC_TIMESTAMP(6) - INTERVAL 294 SECOND WHERE tenant_id=? AND id=?', [$tenant, $source]);
+    check($kindOf() === 'incremental', 'run that ended a few seconds after the previous cron tick is due at the next tick');
+    $db->run('UPDATE data_sources SET last_run_at=UTC_TIMESTAMP(6) - INTERVAL 150 SECOND WHERE tenant_id=? AND id=?', [$tenant, $source]);
+    check($kindOf() === null, 'run half an interval ago is not due yet');
+    $db->run('UPDATE data_sources SET last_full_at=NULL,last_run_at=NULL WHERE tenant_id=? AND id=?', [$tenant, $source]);
     // Cumplimiento: un dia con 2 h registradas y 80 % inactivo genera la senal suspicious_idle.
     $day = gmdate('Y-m-d');
     $assignment = $db->one('SELECT id FROM user_assignments WHERE tenant_id=? AND user_id=?', [$tenant, $u['id']])['id'];
