@@ -79,7 +79,7 @@ function featureExternalAndCommandTests(Database $db): void
     $u = secondTenant($db); $tenant = $u['tenant_id']; $uid = Util::id($u['id']);
     $data = externalData($db, $u, 120); adminMember($db, $u);
     $key = externalCredential($db, $u, 'api_key', Keeper\ExternalAuth::SCOPES);
-    $range = '?from=2026-09-10&to=2026-09-12';
+    ['d0' => $d0, 'd2' => $d2] = externalDays(); $range = "?from=$d0&to=$d2";
     $activity = '/ext/v1/members/' . $uid . '/activity' . $range;
     check(externalRequest('/ext/v1/plans', $key['headers'])[0] === 200, 'external API works while contracted');
     check(externalRequest($activity . '&include_titles=true', $key['headers'])[0] === 200, 'titles served while contracted');
