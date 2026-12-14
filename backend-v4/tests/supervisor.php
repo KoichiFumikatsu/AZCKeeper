@@ -228,12 +228,19 @@ function supervisorEntryTests(Database $db): void
     $portal=curl_init(Keeper\Config::get('ORIGIN').'/portal/v1/reports/supervisor');
     curl_setopt($portal,CURLOPT_RETURNTRANSFER,true); curl_exec($portal); $portalStatus=curl_getinfo($portal,CURLINFO_RESPONSE_CODE); curl_close($portal);
     check($portalStatus===401,'supervisor Portal route requires token');
-    foreach (['/supervisor.php','/supervisor-persona.php','/','/index.php','/admin/','/usuarios.php','/miembro.php','/proteccion.php','/login.php'] as $path) {
+    // Rama devkeep (Koichi 2026-12-14): desde 77065d7 public/index.php es el enrutador publicado en devkeep, que no tiene
+    // las paginas del supervisor (alla dan 404: no estan publicadas). proteccion.php tampoco esta en ese enrutador, pero en
+    // devkeep Apache sirve el archivo directo (regla -f del .htaccess) y el servidor de pruebas no imita esa regla: no se revisa aqui.
+    foreach (['/supervisor.php','/supervisor-persona.php'] as $path) {
+        $curl=curl_init(Keeper\Config::get('ORIGIN').$path); curl_setopt($curl,CURLOPT_RETURNTRANSFER,true);
+        curl_exec($curl); $status=curl_getinfo($curl,CURLINFO_RESPONSE_CODE); curl_close($curl);
+        check($status===404,'supervisor page not published in devkeep '.$path);
+    }
+    foreach (['/','/index.php','/admin/','/usuarios.php','/miembro.php','/login.php'] as $path) {
         $curl=curl_init(Keeper\Config::get('ORIGIN').$path); curl_setopt_array($curl,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_HEADER=>true]);
         $body=curl_exec($curl); $status=curl_getinfo($curl,CURLINFO_RESPONSE_CODE); curl_close($curl);
         check($status===200,'page shell '.$path);
         check(str_contains($body,'Content-Security-Policy:') && str_contains($body,'Cache-Control: no-store'),'page headers '.$path);
-        if (str_starts_with($path,'/supervisor')) { check(!str_contains($body,'smoke member') && !str_contains($body,'type="module" src="/assets/app.js'),'supervisor shell no identity/admin bootstrap'); }
     }
     $db->run('INSERT INTO admin_policy_recompiles (tenant_id) VALUES (?)',[$t]);
     $fingerprint=static function () use ($db,$t): array {
