@@ -35,25 +35,35 @@ function externalToken(array $c, ?string $scope=null): array
 {
     return externalRequest('/v1/oauth/token',$c['headers'],'POST','grant_type=client_credentials'.($scope===null?'':'&scope='.urlencode($scope)));
 }
+/** Dias de la fixture (Koichi 2026-12-14): antes eran fijos (2026-09-10) y el trigger de episodes los rechazo dos veces al salir
+ *  de la llegada tardia (30 dias el 2026-10-11; 90 dias el 2026-12-09). Ahora el dia base es el jueves (como 2026-09-10)
+ *  de hace 14 a 20 dias: siempre dentro de la llegada tardia y nunca en el futuro. */
+function externalDays(): array
+{
+    $utc=new DateTimeZone('UTC'); $base=new DateTimeImmutable('2026-09-10',$utc);
+    $weeks=intdiv((int)$base->diff(new DateTimeImmutable('today',$utc))->days,7)-2;
+    $d0=$base->modify(($weeks>=0?'+':'').$weeks.' weeks');
+    return ['start'=>$d0->modify('-9 days')->format('Y-m-d'),'d0'=>$d0->format('Y-m-d'),'d1'=>$d0->modify('+1 day')->format('Y-m-d'),'d2'=>$d0->modify('+2 days')->format('Y-m-d')];
+}
 function externalData(Database $db,array $u,int $active): array
 {
     $t=$u['tenant_id']; $id=$u['id']; $device=Util::bin(Util::uuid()); $assignment=$db->one('SELECT id FROM user_assignments WHERE tenant_id=? AND user_id=?',[$t,$id])['id'];
-    // Fixture con fechas fijas (2026-09-10): con la llegada tardia por defecto (30 dias) el trigger de episodes la rechaza desde 2026-10-11.
+    ['start'=>$start,'d0'=>$d0,'d1'=>$d1,'d2'=>$d2]=externalDays();
     $db->run('UPDATE retention_settings SET late_arrival_days=90 WHERE tenant_id=?',[$t]);
-    $db->run("UPDATE user_assignments SET starts_at='2026-09-01' WHERE tenant_id=? AND id=?",[$t,$assignment]);
+    $db->run('UPDATE user_assignments SET starts_at=? WHERE tenant_id=? AND id=?',[$start,$t,$assignment]);
     $db->run("INSERT INTO devices (tenant_id,id,user_id,hostname,agent_version,os_edition,cpu,ram_bytes,capabilities,last_seen_at) VALUES (?,?,?,'external-device','4.0','test','test',1024,'[]',UTC_TIMESTAMP(6))",[$t,$device,$id]);
-    $da=Util::bin(Util::uuid()); $db->run("INSERT INTO device_assignments (tenant_id,id,device_id,user_id,starts_at,reason) VALUES (?,?,?,?,'2026-09-01','fixture')",[$t,$da,$device,$id]);
-    $db->run("INSERT INTO episode_daily (tenant_id,day,user_id,user_assignment_id,device_id,process_name,category,active_seconds,idle_seconds,episode_count,calculation_version,calculated_at,data_through) VALUES (?,'2026-09-10',?,?,?,'editor','productive',999,1,1,'ext-test','2026-09-11','2026-09-10 23:00:00'),(?,'2026-09-11',?,?,?,'editor','productive',60,0,1,'ext-test','2026-09-12','2026-09-11 23:00:00')",[$t,$id,$assignment,$device,$t,$id,$assignment,$device]);
-    $db->run("INSERT INTO day_summary (tenant_id,day,user_id,user_assignment_id,active_seconds,idle_seconds,productive_seconds,expected_seconds,coverage_percent,productivity_percent,calculation_version,timezone,calculated_at,data_through) VALUES (?,'2026-09-10',?,?,?,30,90,240,50,75,'ext-test','America/Bogota','2026-09-11','2026-09-10 23:00:00')",[$t,$id,$assignment,$active]);
-    $db->run("INSERT INTO focus_daily (tenant_id,day,user_id,user_assignment_id,focus_seconds,focus_score,calculation_version,calculated_at,data_through) VALUES (?,'2026-09-10',?,?,80,66.5,'ext-test','2026-09-11','2026-09-10 22:00:00')",[$t,$id,$assignment]);
+    $da=Util::bin(Util::uuid()); $db->run("INSERT INTO device_assignments (tenant_id,id,device_id,user_id,starts_at,reason) VALUES (?,?,?,?,?,'fixture')",[$t,$da,$device,$id,$start]);
+    $db->run("INSERT INTO episode_daily (tenant_id,day,user_id,user_assignment_id,device_id,process_name,category,active_seconds,idle_seconds,episode_count,calculation_version,calculated_at,data_through) VALUES (?,?,?,?,?,'editor','productive',999,1,1,'ext-test',?,?),(?,?,?,?,?,'editor','productive',60,0,1,'ext-test',?,?)",[$t,$d0,$id,$assignment,$device,$d1,"$d0 23:00:00",$t,$d1,$id,$assignment,$device,$d2,"$d1 23:00:00"]);
+    $db->run("INSERT INTO day_summary (tenant_id,day,user_id,user_assignment_id,active_seconds,idle_seconds,productive_seconds,expected_seconds,coverage_percent,productivity_percent,calculation_version,timezone,calculated_at,data_through) VALUES (?,?,?,?,?,30,90,240,50,75,'ext-test','America/Bogota',?,?)",[$t,$d0,$id,$assignment,$active,$d1,"$d0 23:00:00"]);
+    $db->run("INSERT INTO focus_daily (tenant_id,day,user_id,user_assignment_id,focus_seconds,focus_score,calculation_version,calculated_at,data_through) VALUES (?,?,?,?,80,66.5,'ext-test',?,?)",[$t,$d0,$id,$assignment,$d1,"$d0 22:00:00"]);
     // Plan propio de la persona (los tiers se retiraron en 0049).
     $plan=$db->one("SELECT id FROM person_plans WHERE tenant_id=0x00000000000040008000000000000001 AND name='Completo'")['id'];
     $db->run('UPDATE users SET plan_tenant_id=0x00000000000040008000000000000001,plan_id=? WHERE tenant_id=? AND id=?',[$plan,$t,$id]);
-    foreach (['2026-09-10 04:59:59','2026-09-10 05:00:00','2026-09-11 04:59:59','2026-09-11 05:00:00'] as $at) {
+    foreach (["$d0 04:59:59","$d0 05:00:00","$d1 04:59:59","$d1 05:00:00"] as $at) {
         $db->run("INSERT INTO check_ins (tenant_id,id,event_id,source_identity,user_id,source,direction,occurred_at,latitude,longitude,accuracy_m,body_hash) VALUES (?,?,?,?,?,'manual','in',?,4.1,-74.2,10,?)",[$t,Util::bin(Util::uuid()),Util::bin(Util::uuid()),'fixture',$id,$at,hash('sha256','fixture',true)]);
     }
     $event=Util::bin(Util::uuid());
-    $db->run("INSERT INTO episodes (tenant_id,device_id,event_id,user_id,device_assignment_id,user_assignment_id,event_date,started_at,ended_at,process_name,window_title,active_seconds,idle_seconds,body_hash) VALUES (?,?,?,?,?,?,'2026-09-10','2026-09-10 12:00:00','2026-09-10 12:01:00','editor','PRIVATE TITLE',30,30,?)",[$t,$device,$event,$id,$da,$assignment,hash('sha256','fixture',true)]);
+    $db->run("INSERT INTO episodes (tenant_id,device_id,event_id,user_id,device_assignment_id,user_assignment_id,event_date,started_at,ended_at,process_name,window_title,active_seconds,idle_seconds,body_hash) VALUES (?,?,?,?,?,?,?,?,?,'editor','PRIVATE TITLE',30,30,?)",[$t,$device,$event,$id,$da,$assignment,$d0,"$d0 12:00:00","$d0 12:01:00",hash('sha256','fixture',true)]);
     foreach (['device.status_changed','subscription.changed','private.unknown'] as $type) { $db->run('INSERT INTO notifications (tenant_id,id,user_id,type,resource_type,resource_id,title) VALUES (?,?,?,?,?,?,?)',[$t,Util::bin(Util::uuid()),$id,$type,'user',$id,'PRIVATE EMAIL / GPS / TITLE']); }
     return ['device'=>$device,'assignment'=>$assignment,'plan'=>$plan];
 }
@@ -74,7 +84,7 @@ function externalTests(Database $db): void
     expect(externalRequest('/v1/oauth/token',['Content-Type'=>'application/json'],'POST','{}'),415,'OAuth media type');
     expect(externalRequest('/v1/oauth/token',$oauth['headers']+$key['headers'],'POST','grant_type=client_credentials'),400,'ambiguous OAuth credentials');
     expect(externalRequest('/v1/oauth/token',$oauth['headers']+['X-Tenant-ID'=>Util::id($v['tenant_id'])],'POST','grant_type=client_credentials'),400,'OAuth cannot select tenant');
-    $range='?from=2026-09-10&to=2026-09-12'; $day='?from=2026-09-10&to=2026-09-11';
+    ['d0'=>$d0,'d1'=>$d1,'d2'=>$d2]=externalDays(); $range="?from=$d0&to=$d2"; $day="?from=$d0&to=$d1";
     $routes=['/dashboard'.$range,'/my-team'.$range,'/members/'.$uid.$range,'/members/'.$uid.'/devices','/members/'.$uid.'/activity'.$range,'/members/'.$uid.'/check-ins'.$range,'/members/'.$uid.'/plan','/plans','/productivity'.$range,'/organization','/notifications'];
     foreach ([$bearer,$key['headers']] as $headers) {
         foreach ($routes as $route) { $r=externalRequest('/ext/v1'.$route,$headers); expect($r,200,'external route '.$route); check(isset($r[2]['ratelimit-limit'],$r[2]['ratelimit-remaining'],$r[2]['ratelimit-reset'],$r[2]['x-ratelimit-scope']),'external quota headers'); check($r[2]['cache-control']==='private, max-age=30' && str_contains($r[2]['vary'],'X-API-Key'),'private credential cache'); }
@@ -101,7 +111,7 @@ function externalTests(Database $db): void
     expect(externalRequest('/ext/v1/my-team'.$range.'&limit=1&cursor='.$cursor,$key['headers']),404,'foreign integration cursor');
     expect(externalRequest('/ext/v1/my-team'.$day.'&limit=1&cursor='.$cursor,$bearer),404,'changed filter cursor');
     expect(externalRequest('/ext/v1/organization?limit=1&cursor='.$cursor,$bearer),404,'changed path cursor');
-    foreach (['?from=2026-09-12&to=2026-09-10','?from=2026-02-30&to=2026-03-01','?from=2026-01-01&to=2026-03-01'] as $invalid) { expect(externalRequest('/ext/v1/dashboard'.$invalid,$bearer),422,'invalid date range'); }
+    foreach (["?from=$d2&to=$d0",'?from=2026-02-30&to=2026-03-01','?from=2026-01-01&to=2026-03-01'] as $invalid) { expect(externalRequest('/ext/v1/dashboard'.$invalid,$bearer),422,'invalid date range'); }
     expect(externalRequest('/ext/v1/productivity?from=2026-01-01&to=2027-01-01',$bearer),200,'366-day report');
     expect(externalRequest('/ext/v1/my-team'.$range.'&status=active',$bearer),422,'undeclared filter');
     // Planes de persona en lugar de tiers (0049): catalogo del cliente, plan efectivo y plan_id en el equipo.
@@ -125,7 +135,7 @@ function externalTests(Database $db): void
     $report=expect(externalRequest('/ext/v1/productivity'.$range,$bearer),200,'rollups');
     // Formulas 2026-10-09: el horario de la fixture no tiene dias laborables; sin jornada, productividad y focus son null.
     check($report['series'][0]['active_seconds']===120 && $report['series'][1]['active_seconds']===60 && $report['series'][0]['workday_expected_seconds']===0 && $report['series'][0]['focus_score']===null && $report['series'][0]['productivity_percent']===null && $report['productivity_percent']===null,'summary precedence, daily fallback, focus, productivity');
-    check($report['data_through']==='2026-09-10T22:00:00.000000Z','oldest contributing freshness');
+    check($report['data_through']===$d0.'T22:00:00.000000Z','oldest contributing freshness');
     $dashboard=expect(externalRequest('/ext/v1/dashboard'.$range,$bearer),200,'tenant dashboard'); check($dashboard['active_seconds']===180 && $dashboard['total_members']===2 && $dashboard['online_members']===1,'fleet totals tenant only');
     $db->run('RENAME TABLE episodes TO external_test_hidden_episodes');
     try { foreach (['/dashboard','/my-team','/members/'.$uid,'/productivity'] as $path) { expect(externalRequest('/ext/v1'.$path.$range,$bearer),200,'aggregate requires no raw '.$path); } }
