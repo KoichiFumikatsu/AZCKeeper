@@ -552,6 +552,7 @@ try {
     protectionEvaluateTests();
     protectionApiTests($db);
     effectiveRulesComposeTests();
+    usbSingleSettingComposeTests();
     effectiveRulesApiTests($db);
     computerRenameTests($db);
     commandCancelTests($db);

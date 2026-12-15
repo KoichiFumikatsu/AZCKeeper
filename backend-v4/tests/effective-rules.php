@@ -32,6 +32,37 @@ function effectiveRulesComposeTests(): void
     echo 'PASS effective rules compose (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
 }
 
+// USB es un solo ajuste del equipo (bloquear, solo lectura o permitir): «solo lectura» (write) y «todo» (*) compiten por
+// la misma clave y la regla más específica gana entera. Antes viajaban los dos y el agente (UsbEnforcer) rechazaba la
+// mezcla y soltaba todo el control de USB del equipo (caso «Admins» de Sistemas sobre «Bloqueo General», 2026-12-15).
+function usbSingleSettingComposeTests(): void
+{
+    $before = $GLOBALS['checks'];
+    $rule = fn (string $effect, string $target) => (object) ['id' => Util::uuid(), 'kind' => 'usb', 'effect' => $effect, 'targets' => [$target], 'schedule_id' => null, 'priority' => 0];
+    $at = fn (string $scope, array $rules) => ['id' => Util::uuid(), 'scope' => $scope, 'priority' => 0, 'rules' => $rules, 'management_hosts' => []];
+    $input = fn (array $assignments) => ['tenant_id' => Util::uuid(), 'device_id' => Util::uuid(), 'reported_version' => 0, 'functions' => ['usb'], 'assignments' => $assignments, 'work_schedule' => null, 'rule_schedules' => []];
+    $usb = fn (object $doc) => array_values(array_map(fn ($r) => $r->effect . ':' . implode(',', $r->targets), array_filter($doc->rules, fn ($r) => $r->kind === 'usb')));
+    $readOnly = $at('tenant', [$rule('deny', 'write')]);
+
+    $doc = PolicyComposer::compose($input([$readOnly, $at('area', [$rule('allow', '*')])]), $prov, $explain);
+    check($usb($doc) === ['allow:*'], 'area allows USB over the company read-only: only the allow travels, got ' . implode(' ', $usb($doc)));
+    $entries = array_values(array_filter($explain['entries'], fn ($e) => $e['kind'] === 'usb'));
+    $c = $explain['candidates'];
+    check(count($entries) === 1 && $c[$entries[0]['winners'][0]]['level'] === 'area' && array_map(fn ($i) => $c[$i]['level'], $entries[0]['others']) === ['tenant'], 'one USB entry: the area wins, the company read-only loses');
+
+    $doc = PolicyComposer::compose($input([$at('tenant', [$rule('deny', '*')]), $at('user', [$rule('deny', 'write')])]));
+    check($usb($doc) === ['deny:write'], 'a person read-only beats the company block');
+
+    $doc = PolicyComposer::compose($input([$readOnly, $at('tenant', [$rule('deny', '*')])]));
+    check($usb($doc) === ['deny:*'], 'same level, both deny: the stricter (block) wins, got ' . implode(' ', $usb($doc)));
+
+    try { PolicyComposer::compose($input([$at('area', [$rule('allow', '*')]), $at('area', [$rule('deny', 'write')])])); check(false, 'same level allow and read-only must conflict'); }
+    catch (PolicyConflict $e) { check($e->kind === 'usb' && $e->level === 'area', 'same level allow and read-only is a conflict'); }
+
+    check($usb(PolicyComposer::compose($input([$readOnly]))) === ['deny:write'], 'company read-only alone is unchanged');
+    echo 'PASS usb single setting compose (' . ($GLOBALS['checks'] - $before) . " assertions)\n";
+}
+
 function effectiveRulesApiTests(Database $db): void
 {
     $before = $GLOBALS['checks'];

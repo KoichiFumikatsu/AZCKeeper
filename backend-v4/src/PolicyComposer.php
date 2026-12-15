@@ -57,8 +57,11 @@ final class PolicyComposer
         foreach ($candidates as $index => $candidate) {
             $rule = $candidate['rule'];
             foreach ($rule->targets as $target) {
-                $key = Util::json([$rule->kind, $target]);
-                $touches[$key][] = $index;
+                // USB es un solo ajuste del equipo (bloquear «*», solo lectura «write» o permitir «*»): todo compite por la
+                // misma clave para que la regla mas especifica gane entera. El agente (UsbEnforcer) rechaza recibir dos
+                // ajustes de USB distintos y suelta todo el control (permiso del area sobre la solo lectura de la empresa).
+                $key = Util::json($rule->kind === 'usb' ? ['usb', '*'] : [$rule->kind, $target]);
+                if (!in_array($index, $touches[$key] ?? [], true)) { $touches[$key][] = $index; }
                 $bucket = Util::json([$candidate['rank'], $rule->priority, $key]);
                 $side = $rule->effect === 'deny' ? 'deny' : 'permit';
                 $opposite = $side === 'deny' ? 'permit' : 'deny';
@@ -67,10 +70,13 @@ final class PolicyComposer
                 }
                 $seen[$bucket][$side] ??= $index;
                 $precedence = [$candidate['rank'], $rule->priority];
-                if (!isset($winners[$key]) || $precedence > $winners[$key]['precedence']) {
+                // Mismo nivel y prioridad con otro destino solo pasa en USB y entre dos bloqueos (bloquear y permitir ya
+                // chocaron arriba): gana el mas estricto, bloquear todo («*») sobre solo lectura («write»).
+                $stricter = isset($winners[$key]) && $precedence === $winners[$key]['precedence'] && $target !== $winners[$key]['target'] && $target === '*';
+                if (!isset($winners[$key]) || $precedence > $winners[$key]['precedence'] || $stricter) {
                     $winners[$key] = ['precedence' => $precedence, 'indices' => [], 'target' => $target];
                 }
-                if ($precedence === $winners[$key]['precedence']) { $winners[$key]['indices'][] = $index; }
+                if ($precedence === $winners[$key]['precedence'] && $target === $winners[$key]['target'] && !in_array($index, $winners[$key]['indices'], true)) { $winners[$key]['indices'][] = $index; }
             }
         }
         $explain['candidates'] = $candidates;
